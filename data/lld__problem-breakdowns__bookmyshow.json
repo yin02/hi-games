@@ -1,0 +1,369 @@
+{
+ "key": "lld__problem-breakdowns__bookmyshow",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Movie Ticket Booking (BookMyShow)",
+ "title_zh": "电影票预订系统",
+ "level": "medium",
+ "brief": "这题的灵魂是 Showtime.book：检查座位和占用座位必须在同一个临界区里完成、全有或全无。先靠澄清把 Screen 和 Seat 降成字符串，再用数字论证按场次的锁就够，细粒度锁等实测瓶颈再上。",
+ "challenges": [
+  {
+   "id": "bms-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计一个类似 BookMyShow 的电影票预订系统，用户能找电影、选影院和场次、订票、管理订单。",
+   "ask": "写出 5 个澄清问题，每个问题说明答案会怎样砍掉或增加一个设计要素。",
+   "answer": "①搜索是全文检索还是简单标题匹配——答案是简单匹配，所以内存线性扫描就行，不需要搜索引擎；②选座是用户从座位图自选还是系统自动分配，能不能一次订多个——自选多座，所以要 per-seat 的可用性和一次订单多个座位；③单影院还是多影院、每个影院有几块屏——多影院多屏，决定了入口有两个（按电影搜、按影院看）；④各屏座位布局是否相同——统一布局，Screen 可以降级成一个标签字符串，Seat 也可以是字符串；⑤「管理订单」包含什么——只取消，不改签；支付、座位类型/价格是否做——都不做；⑥并发——两人抢同一座位，必须恰好一人成功。",
+   "must": [
+    "至少问到：搜索粒度、选座与多座、多影院多屏、座位布局是否统一、取消/改签范围、并发要求",
+    "能说出某个问题的答案如何消去一个实体或简化一个类（如统一布局→Screen/Seat 不用建类）"
+   ],
+   "bonus": [],
+   "traps": [
+    "不问并发，等做完才发现",
+    "问了价格、会员、优惠券一堆没被要求的功能"
+   ],
+   "pushback": "统一布局这个假设如果面试官不给呢？你的实体会怎么变？",
+   "diff": 1
+  },
+  {
+   "id": "bms-02",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官确认了上面的答案：标题简单匹配；多影院多屏，统一布局 A–Z 行、每行座位 0–20；自选座位、一次订多个，订单返回确认号；同一座位并发订只能一人成功；凭确认号取消并释放座位；支付与座位类型不做。",
+   "ask": "写出最终需求清单（含 out of scope），并说明哪一条决定了整个设计的难点。",
+   "answer": "需求：按标题搜索电影；按影院浏览放映；每屏统一布局（26 行 × 21 座 = 546 座）；查看某场次可用座位并自选；一次订多个座位、返回确认号；并发订同一座位恰好一人成功；凭确认号取消并释放座位。Out of scope：支付、变长布局和座位类型、改签（取消再订）、UI 渲染。难点是「并发恰好一人成功」：它要求「检查座位是否可用」和「占用座位」是一个原子步骤，并且多座位订单要全有或全无，这决定了 Showtime 是状态与并发的中心。",
+   "must": [
+    "清单覆盖搜索、按影院浏览、选座与多座订单、确认号、并发规则、取消",
+    "写明 546 座（26×21）这一量级或统一布局",
+    "指出并发（原子的 check-and-book，全有或全无）是最难的需求"
+   ],
+   "bonus": [],
+   "traps": [
+    "把并发当成后期优化",
+    "把支付状态机写进需求"
+   ],
+   "pushback": "多座订单中有一个座位被占了，已经检查过的其它座位要怎么处理？",
+   "diff": 1
+  },
+  {
+   "id": "bms-03",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：从需求里找实体。候选人一口气建了 Theater、Movie、Screen、Seat、Showtime、Reservation、BookingSystem 七个类。",
+   "ask": "你认为哪些该是类、哪些不该，为什么？再写出它们之间的关系。",
+   "answer": "该是类：BookingSystem（编排者，持有 theaters，提供跨影院的搜索和订单路由）、Theater（持有 showtimes）、Movie（搜索对象，把不同影院的场次串起来）、Showtime（实际可订的单元，座位状态和并发控制都在这里）、Reservation（确认号和座位列表，取消时用）。不该是类：Screen——统一布局后它没有状态也没有规则，只是场次上的标签字符串；Seat——座位不变化、不执行规则，只是 \"A5\" 这样的标识，字符串自带相等与哈希。关系：BookingSystem→Theater→Showtime；Showtime 引用 Movie 和 Theater（便于导航）；Showtime 持有自己的 Reservation 列表；Reservation 反向引用 Showtime，取消时按它路由。",
+   "must": [
+    "区分出 Screen 与 Seat 因为没有状态/规则而降级为字符串",
+    "说出 Showtime 是可预订单元，持有座位状态",
+    "给出 Reservation 到 Showtime 的反向引用及其用途（取消路由）"
+   ],
+   "bonus": [],
+   "traps": [
+    "所有名词都建类，Seat 和 Screen 也有各自的类",
+    "把座位状态散落在 Theater 或 Movie 上"
+   ],
+   "pushback": "如果各屏布局不同了，Screen 要不要升级成类？",
+   "diff": 1
+  },
+  {
+   "id": "bms-04",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "类设计到 Showtime。它要回答「这个座位被订了吗」「还有哪些座位」，还要支持订和取消。你要决定座位状态怎么存。",
+   "ask": "选一个方案，说明为什么，以及代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Showtime 只存 reservations 列表，Reservation 带着座位 ID，可用性由列表推导",
+     "tier": "great",
+     "why": "单一真相来源，book/cancel 只改一个结构，原子性最容易保证。"
+    },
+    {
+     "id": "b",
+     "text": "Showtime 额外维护 bookedSeats 集合，book/cancel 时与 reservations 同步更新",
+     "tier": "good",
+     "why": "O(1) 判断，但多了一份必须与列表保持一致的可变状态，漏同步就会不一致。"
+    },
+    {
+     "id": "c",
+     "text": "每个座位建一个 Seat 对象，带锁和 bookedBy，546 个对象/场次",
+     "tier": "good",
+     "why": "可做到细粒度并发，但座位变成有状态对象，对象和死锁风险暴增，还要与 reservations 同步。"
+    },
+    {
+     "id": "d",
+     "text": "BookingSystem 维护一个全局 Map<showtimeId+seat, 是否已订>",
+     "tier": "bad",
+     "why": "把场次内部状态散落到全局，所有场次共享一个热点结构，也破坏了封装。"
+    }
+   ],
+   "correct": "a",
+   "answer": "选 a：Showtime 只持有 reservations 列表，每个 Reservation 里有它订的座位，座位是否被占完全由列表推导（isAvailable 扫描、getAvailableSeats 用布局减去已订集合）。订座就是往列表加一个 reservation，取消就是移除，状态只有唯一的一份真相，没有需要同步的第二份数据，原子性也好做（只保护一个结构）。代价：每次判断要扫描（546 座规模下可忽略）；b 的 bookedSeats 同样可行，但要在 book/cancel 里保持与 reservations 同步。c 每个座位一个对象+锁会带来巨量对象和死锁风险。",
+   "must": [
+    "说出 reservations 就是座位状态的唯一真相来源",
+    "说出避免第二份可变状态/不需要同步",
+    "承认代价（扫描）并用规模说明可接受"
+   ],
+   "bonus": [],
+   "traps": [
+    "说多存一份 bookedSeats 一定更好，因为 O(1)",
+    "没有提到同步两份状态的风险"
+   ],
+   "pushback": "如果一个场次有上千个 reservation，你会怎么优化 isAvailable？",
+   "diff": 2
+  },
+  {
+   "id": "bms-05",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "需求 6：同一座位并发订，恰好一人成功。Showtime.book(reservation) 里需要「检查所有座位可用 → 存下 reservation」。你要选并发控制方式。流量模型是普通场次平稳，偶尔有首映日抢票。",
+   "ask": "选一个方案，说明为什么，以及什么时候你会换另一个。",
+   "options": [
+    {
+     "id": "a",
+     "text": "先遍历检查所有座位是否可用，通过后再添加 reservation，不加锁",
+     "tier": "bad",
+     "why": "检查与存储之间有窗口，两个线程都通过检查，同一座位被订两次。"
+    },
+    {
+     "id": "b",
+     "text": "每个 Showtime 内用一把锁，持锁完成校验、检查全部座位可用、保存 reservation",
+     "tier": "great",
+     "why": "原子且全有或全无；锁只在场次内，临界区短，不同场次互不影响。"
+    },
+    {
+     "id": "c",
+     "text": "BookingSystem 上一把全局锁，所有订票和取消都串行执行",
+     "tier": "good",
+     "why": "正确，但不同场次互相阻塞，所有影院共用一个瓶颈。"
+    },
+    {
+     "id": "d",
+     "text": "每个座位一把锁，订座时按顺序锁全部要订的座位",
+     "tier": "good",
+     "why": "能让同一场次不同座位并行，但座位要变成对象、需要排序避免死锁，复杂度高，除非有实测瓶颈。"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b：每个 Showtime 内用 synchronized(this)（每场次一把锁）包住「校验座位合法 → 全部检查可用 → 存 reservation」整段，检查和占用成为原子步骤，失败时没有任何状态变化（全有或全无）。临界区只是一次列表扫描加一次追加，持锁时间很短；锁是按场次的，不同场次互不阻塞。何时换：某场次真正成为实测瓶颈（首映日），再考虑每座位一把锁，但要按排序加锁防死锁，Seat 变成带锁对象，代价大。a 是 check-then-act，会双订；c 全局锁让所有场次互相阻塞。",
+   "must": [
+    "说出检查与占用必须在同一临界区，保证原子和全有或全无",
+    "说出锁粒度按 Showtime，不同场次互不影响",
+    "说出每座位锁的收益（同场次不同座位并行）与代价（复杂度、死锁、双份状态），仅在实测瓶颈时换"
+   ],
+   "bonus": [],
+   "traps": [
+    "说用并发集合就自动线程安全了",
+    "说全局锁最简单所以最好而不考虑多场次互相阻塞"
+   ],
+   "pushback": "如果换成每座位一把锁，两个人订 A5-A6 和 A6-A5 会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "bms-06",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "BookingSystem 要支持两个高频操作：book(showtimeId, seatIds) 要根据 id 找到 Showtime；cancelReservation(confirmationId) 要根据确认号找到该订单属于哪个场次。影院、场次数量在启动后基本不变。",
+   "ask": "选一个查找方式，说明理由，并说出该方案的代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每次调用都遍历所有影院的所有场次，按 id 匹配",
+     "tier": "bad",
+     "why": "每次 O(t×s)，高频操作被重复扫描。"
+    },
+    {
+     "id": "b",
+     "text": "把所有场次放一个全局 List，用二分按 id 找",
+     "tier": "bad",
+     "why": "场次 id 本身无序，要先排序并在新增时保持有序，还得为确认号另做一套，没解决路由问题。"
+    },
+    {
+     "id": "c",
+     "text": "构造时建 showtimesById 等索引，订单成功后写入 reservationsById，Reservation 保存对 Showtime 的反向引用",
+     "tier": "great",
+     "why": "查找 O(1)，取消可路由；代价是动态增删时要同步多份索引。"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 c：构造时一次遍历 theaters 建立 showtimesById、moviesById、showtimesByMovieId 三个索引；reservationsById 初始为空，订单成功后写入。book 与 cancel 变成 O(1) 查找，Reservation 里的 showtime 反向引用负责路由取消。代价：索引是冗余数据，新增或删除场次时每个索引都要同步更新（addShowtime/removeShowtime），否则 search 或 book 会找不到；订单成功后才能登记 reservationsById。a 每次 O(影院数 × 场次数) 扫描。",
+   "must": [
+    "说出构造时建立索引使 book/cancel 查找为 O(1)",
+    "说出反向引用让取消能路由到正确 Showtime",
+    "承认代价：动态增删场次时要同步多个索引"
+   ],
+   "bonus": [],
+   "traps": [
+    "说扫描也很快所以不需要索引（不考虑每次订票都扫全量）",
+    "把 reservationsById 在构造时就建好"
+   ],
+   "pushback": "新增一个场次时，哪些索引需要更新？漏掉一个会出什么症状？",
+   "diff": 2
+  },
+  {
+   "id": "bms-07",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 Showtime.book，没有加任何锁：\nbook(reservation)\n    for seatId in reservation.getSeatIds()\n        if !isAvailable(seatId)\n            throw SeatUnavailableException\n    reservations.add(reservation)\n\n首映日 A5 座位只剩这一个，Alice 和 Bob 同时点「订 A5」。",
+   "ask": "写出让 A5 被订两次的具体线程交错，说明后果，再给出修法和理由。",
+   "answer": "交错：T_Alice 检查 A5 → 可用；T_Bob 检查 A5 → 仍然可用（Alice 还没存）；T_Alice 把 reservation 加入列表；T_Bob 也把 reservation 加入列表。结果两个 reservation 都含 A5，两位顾客拿到同一座位的确认号，违反「恰好一人成功」。根源是 check-then-act：检查与存储不是原子的。修法：在同一个 Showtime 上用 synchronized(this)（或同一把 Lock）包住「校验座位 + 检查全部可用 + 存 reservation」整段，Bob 进入临界区时 Alice 的 reservation 已经在列表里，检查失败并抛 SeatUnavailable。锁按场次而不是全局，所以不同场次的订票互不阻塞。",
+   "must": [
+    "写出两个线程都通过检查再都写入的具体交错",
+    "指出后果：同一座位两张有效订单，违反恰好一人成功",
+    "修法：检查和写入放进同一把按场次的锁里，并解释为什么不是全局锁、也不是只锁 add"
+   ],
+   "bonus": [
+    "提到 Node.js 单线程在 await 点也会交错，要靠数据库事务/条件更新"
+   ],
+   "traps": [
+    "说给 reservations 换成线程安全列表（CopyOnWrite）就够了",
+    "只在 reservations.add 上加锁而检查在锁外"
+   ],
+   "pushback": "锁加在 book 上，那 getAvailableSeats 要不要也加锁？不加会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "bms-08",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人为了追求「更细的并发」，写了一个按座位占用的版本，bookedSeats 是 Showtime 上的 Set：\nbook(reservation)\n    for seatId in reservation.getSeatIds()\n        synchronized(bookedSeats)\n            if bookedSeats.contains(seatId)\n                throw SeatUnavailableException\n            bookedSeats.add(seatId)\n    reservations.add(reservation)\n用户订 A5、A6、A7，A7 已经被别人订了。",
+   "ask": "指出会留下什么脏状态、会造成什么线上现象，以及怎么修。",
+   "answer": "座位是一个个检查并占用的，没有全有或全无：A5、A6 先被加进 bookedSeats，到 A7 才抛异常，此时 reservation 并没有存下来，但 A5、A6 已经永久被标记为占用，没有任何订单对应它们，也没有人能取消——这两个座位成了幽灵座位，别人再也订不到。另外 reservations.add 在循环之外未加锁，和 bookedSeats 是两份状态。修法：在同一个临界区里先对所有座位只读检查，全部通过后再一起写入；或者失败时回滚已添加的座位。更简单的做法是回到单一真相来源：只用 reservations 推导可用性，整段在 synchronized(this) 中完成。",
+   "must": [
+    "指出逐个占用导致失败时前面的座位残留（缺少全有或全无）",
+    "说出后果：幽灵占座、座位永久不可订",
+    "修法：先检查全部再统一写入，或失败回滚；推荐单一状态来源 + 单一临界区"
+   ],
+   "bonus": [],
+   "traps": [
+    "说在 catch 里打日志就行",
+    "说只要把整个 for 循环套上 synchronized(bookedSeats) 就解决了而不处理失败时的回滚（实际检查与写入仍交错）"
+   ],
+   "pushback": "如果必须保留 bookedSeats，cancel 要怎么保证两份状态一致？",
+   "diff": 2
+  },
+  {
+   "id": "bms-09",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 BookingSystem.book：\nbook(showtimeId, seatIds)\n    showtime = showtimesById[showtimeId]\n    reservation = Reservation(genId(), showtime, seatIds)\n    reservationsById[reservation.id] = reservation\n    showtime.book(reservation)\n    return reservation",
+   "ask": "这段代码在座位被占时留下了什么问题？还有哪些校验缺失？怎么改。",
+   "answer": "先把 reservation 登记进 reservationsById，再调用 showtime.book；当座位不可用时 showtime.book 抛异常，但索引里已经留下了一条从未真正生效的 reservation。之后如果有人拿这个确认号取消，会路由到 showtime.cancel，它在列表里找不到——要么静默失败，要么把别人的状态弄乱；索引也会不断积累垃圾。修法：把登记放到 showtime.book 成功返回之后（失败则不登记）。其它缺失：没有校验 showtimeId/seatIds 为空，showtime 为 null 会空指针，应抛 ShowtimeNotFound/InvalidRequest。cancel 也要对称：Showtime.cancel 成功后再移出索引。",
+   "must": [
+    "指出先登记索引、后订座，失败时索引里留下幽灵 reservation",
+    "修法：成功之后才登记 reservationsById",
+    "指出缺少入参与 showtime 为 null 的校验"
+   ],
+   "bonus": [],
+   "traps": [
+    "说先登记是为了保证确认号不丢",
+    "只加 try/catch 吞掉异常"
+   ],
+   "pushback": "两个线程同时取消同一个确认号，现在的 cancelReservation 会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "bms-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官问：「per-showtime 一把锁，首映日会不会卡？」假设首映场 546 个座位，开票后 1 分钟内涌入 5000 人同时尝试订票；一次 Showtime.book（校验 + 扫描 reservations + 追加）持锁约 0.1 毫秒，请求串行通过这把锁。",
+   "ask": "先算：①这把锁每秒最多处理多少次 book；②开票首分钟平均每秒有多少次尝试；③余量有多少倍，说明锁够不够，什么时候才需要每座位锁。",
+   "answer": "①持锁 0.1ms → 每秒最多 1000 / 0.1 = 10000 次；②5000 人 / 60 秒 ≈ 83 次/秒；③10000 / 83 ≈ 120 倍余量（即使瞬时峰值是平均的 10 倍仍有 10 倍以上余量）。所以单场次一把锁足够，等待会是微秒到毫秒级，用户感知不到；每座位锁要付出 Seat 变对象、排序加锁、两份状态同步的复杂度，只有当实测持锁时间变长（比如要远程调用）或并发到万级以上才值得。注意：真正的瓶颈在数据库，不在这把锁。",
+   "must": [
+    "算出锁最大约 10000 次/秒、需求约 83 次/秒",
+    "得出约 100 倍量级的余量，结论是按场次的粗锁足够",
+    "说出何时才升级到每座位锁（持锁变长、实测瓶颈）"
+   ],
+   "bonus": [],
+   "traps": [
+    "把 0.1ms 当成 100ms 得出会卡住",
+    "忽略一场次内只有 546 个座位，最终最多 546 次成功"
+   ],
+   "pushback": "如果 book 里还要同步调用 200ms 的支付接口，你会怎么办？",
+   "diff": 2,
+   "num": {
+    "value": 120,
+    "unit": "倍",
+    "tol": 0.3,
+    "facts": [
+     "开票首分钟 5000 人尝试",
+     "一次 book 持锁 0.1ms",
+     "串行通过同一把场次锁",
+     "每场次 546 座"
+    ]
+   }
+  },
+  {
+   "id": "bms-11",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官追问：「如果你把每个座位都做成带锁对象来支持细粒度并发，内存和复杂度的代价是多少？」假设一个影院 12 块屏，每块屏每天 6 个场次，系统同时保留未来 7 天的场次；每个场次 546 个座位对象，每个座位对象（id + lock + bookedBy 引用）约 100 字节。",
+   "ask": "先算一个影院会有多少个场次、多少个座位对象、大约占多少内存；再说明这对「座位用字符串」的决定意味着什么。",
+   "answer": "场次 = 12 × 6 × 7 = 504；座位对象 = 504 × 546 = 275,184 ≈ 27.5 万个；内存 ≈ 27.5 万 × 100B ≈ 27.5 MB / 影院。若系统有 500 家影院约 13.7 GB，还没算每个对象上的 Lock 内部结构。相比之下只存 reservations（订单数远少于座位数）和字符串座位 ID 几乎没成本。结论：每座位对象并发更细，但要付内存、对象数量、排序加锁和第二份状态的代价，所以默认用字符串座位 + 场次锁，等实测瓶颈再升级。",
+   "must": [
+    "算出场次 504、座位对象约 27.5 万、约 27.5MB/影院",
+    "换算到多影院规模（约 10 GB 量级）",
+    "得出结论：默认字符串座位 + 场次锁，细粒度锁是实测瓶颈后的优化"
+   ],
+   "bonus": [],
+   "traps": [
+    "漏乘 7 天或每天场次数导致数量级偏小",
+    "说内存便宜所以无所谓"
+   ],
+   "pushback": "这些座位状态如果放进数据库，并发控制会怎么变？",
+   "diff": 2,
+   "num": {
+    "value": 27.5,
+    "unit": "MB",
+    "tol": 0.3,
+    "facts": [
+     "12 块屏 × 每天 6 场 × 7 天",
+     "每场 546 座",
+     "每个座位对象约 100 字节",
+     "一个影院"
+    ]
+   }
+  },
+  {
+   "id": "bms-12",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：产品要加「选完座位后 5 分钟内锁座，等用户付款」，也就是临时占座。你现在的 book 是一步到位的。",
+   "ask": "说明要改哪几处，为什么「过期」不能只靠一个后台线程来清，并说出这里为什么可能用 State 模式。",
+   "answer": "改动：Showtime 增加 holds（holdId → SeatHold{seatIds, expiresAt}），座位从「可用/已订」变成「可用/占用中/已订」三态；isAvailable 要同时检查 reservations 和未过期的 holds；book 拆成两步：holdSeats（在同一个场次锁里检查并创建 hold，原子）和 confirm（付款成功后把 hold 转成 reservation，校验 hold 未过期、归属正确，也在锁内）。过期处理：判断 isAvailable 时按 expiresAt 与当前时间比较（惰性过期），这样即使清理线程晚了，过期 hold 也不会阻塞别人；后台线程只负责回收内存。因为过期判断依赖时间，只靠后台线程会有窗口：已经过期但还没被清掉的 hold 仍会挡住座位。若状态和合法转换继续增长（支付中、退款中），把每个状态建成对象并显式规定合法转换，才是 State 模式的用武之地；三个状态时属于过度设计。",
+   "must": [
+    "说出 Showtime 增加 holds 并让 isAvailable 同时看 reservations 与未过期 holds",
+    "说出 hold 创建与确认都要在场次锁内原子完成",
+    "说出用 expiresAt 惰性判断过期，而不是只依赖后台清理"
+   ],
+   "bonus": [],
+   "traps": [
+    "把占座直接写成一个布尔标志不带过期时间",
+    "只用定时线程清理，期间座位仍不可订"
+   ],
+   "pushback": "确认付款时发现 hold 刚好过期、而座位又被别人订了，用户怎么处理？",
+   "diff": 3
+  },
+  {
+   "id": "bms-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：你面的是 Senior，订票这题，哪些点你得主动讲，而不是等我问？",
+   "ask": "列出 4–5 个主动要讲的点，每点带一个取舍或一个数字。",
+   "answer": "①通过澄清把 Screen 和 Seat 降级为字符串，不是所有名词都建类（546 座、统一布局）；②Showtime 是状态与并发的中心，用 reservations 作为唯一真相来源，避免两份状态；③book 的 check-then-act 竞态：两个人抢 A5 的具体交错，用场次级锁让检查+写入原子，全有或全无；④锁粒度用数字论证（0.1ms 持锁 vs 约 83 次/秒的需求，约 100 倍余量），并说明每座位锁何时才值得（Seat 变对象、排序加锁、27MB/影院）；⑤BookingSystem 索引的写入顺序（成功后才登记）、动态增删场次要同步多个索引、临时占座怎么扩。Senior 的标志是主动把竞态和失败路径讲清楚，而不只是功能能跑。",
+   "must": [
+    "说出 book 的 check-then-act 竞态及原子修法",
+    "说出锁粒度的取舍并给出数字或量级",
+    "说出单一状态来源/失败时不留脏状态"
+   ],
+   "bonus": [],
+   "traps": [
+    "把重点放在搜索、UI、设计模式堆砌",
+    "不讲并发，等面试官问"
+   ],
+   "pushback": "如果面试官要你现场写 Showtime.book，你会先写哪几行？为什么？",
+   "diff": 3
+  }
+ ]
+}

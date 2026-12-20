@@ -1,0 +1,328 @@
+{
+ "key": "case__definitions-30s",
+ "section": "case",
+ "group": "interview-review",
+ "title": "Definitions in 30 Seconds",
+ "title_zh": "定义题秒答",
+ "level": "easy",
+ "brief": "定义题被问两遍，就说明第一遍答虚了。每个词都练成「一句话定义 + 一个具体例子 + 一句和相邻概念的区别」，30 秒内说完。例子要具体到实体、字段、时间窗口，不要说「一切为模型服务的东西」。",
+ "challenges": [
+  {
+   "id": "rvdf-01",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：你一直提到 feature store。我想确认一下——在你看来，什么叫一个 feature？「某人 12 月 3 日打开了一封邮件」算不算 feature？",
+   "ask": "30 秒内：一句话定义 feature，给一个具体例子，再回答那条事件算不算、为什么。",
+   "answer": "feature 是以某个实体为键、截至某个时间点计算出来、直接作为模型输入的一个数值或类别值。例子：customer_id 在过去 7 天里打开邮件的次数，截至 2026-12-03 00:00 是 5。「12 月 3 日打开了一封邮件」是一条原始事件，不是 feature；把很多条事件按实体和时间窗口聚合（次数、频率、距今天数）之后得到的值才是 feature。之所以强调时间点，是因为训练时必须用预测那一刻之前能拿到的值，否则会穿越。",
+   "must": [
+    "定义包含三要素：实体键、时间点、作为模型输入的值",
+    "给出具体例子（实体 + 窗口 + 聚合方式）",
+    "区分原始事件和 feature：事件经聚合/变换后才是 feature"
+   ],
+   "bonus": [
+    "提到 point-in-time 正确性，避免训练穿越",
+    "提到同一个 feature 在离线和在线要用同一份定义计算"
+   ],
+   "traps": [
+    "「feature 就是一切为模型服务的东西」",
+    "「feature 是实体有代表性的、有意义的特征」——没有例子、说不清和原始事件的区别"
+   ],
+   "pushback": "那 feature store 里存的是什么？离线和在线两份有什么区别？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-02",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：你听说过 medallion architecture 吗？bronze、silver、gold 各是什么？你的管道产出的是哪一层？",
+   "ask": "30 秒内：一句话定义 medallion，再分别说三层「进来什么、做了什么、谁用」，每层带一个例子。",
+   "answer": "medallion 是把湖里的数据按质量分成三层、每层只做一类加工的分层方式。bronze：原样落下的原始数据，只加接收时间和来源，不改内容，例如 Kafka 里的点击事件按小时原样存成 Parquet，用来回放和追溯。silver：清洗、去重、统一 schema、和维表 join 补全后的明细，例如去重后带客户属性的点击事件表，给数据工程和分析用。gold：按业务口径聚合好的表，例如每个客户每天的互动次数、训练用的特征表，给报表和模型用。",
+   "must": [
+    "一句话定义：按数据质量/加工程度分三层",
+    "三层各自说出做了什么加工（原样 / 清洗去重补全 / 业务聚合）",
+    "每层至少有一个具体例子或使用方"
+   ],
+   "bonus": [
+    "bronze 保持不可变，是回放和 provenance 的依据",
+    "说清楚自己的管道覆盖从哪层到哪层"
+   ],
+   "traps": [
+    "「bronze 是原始数据，然后 silver 或者 gold」——没说层与层之间做了什么"
+   ],
+   "pushback": "如果 silver 层的去重逻辑有 bug，你怎么修复已经产出的 gold 层？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-03",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：lineage 和 provenance 你会怎么区分？",
+   "ask": "30 秒内：各给一句话定义和一个例子，说出最关键的区别。",
+   "answer": "lineage 是数据集或字段级别的依赖关系：这张表由哪些上游表经过哪些作业生成，例如 gold.daily_engagement 来自 silver.clicks 和 silver.customers 的 join 作业。provenance 是单条记录级别的出处：这一行具体来自哪个源文件、哪一行、哪个版本，例如训练集里第 123 行带着 source_uri、offset 和 ingest_id，可以一路追回原始文件。区别：lineage 回答「这张表怎么来的」，provenance 回答「这一行从哪来的」；模型出问题要查具体用了哪些原始数据时，需要的是 provenance。",
+   "must": [
+    "lineage：数据集/字段级的依赖关系，带例子",
+    "provenance：单条记录级的出处（源文件、位置、版本），带例子",
+    "点出粒度不同：表怎么来 vs 这一行从哪来"
+   ],
+   "bonus": [
+    "说出 provenance 要靠每行一个稳定 ID 在各层间传递"
+   ],
+   "traps": [
+    "「provenance 就是 lineage」，两者混为一谈"
+   ],
+   "pushback": "一行 gold 数据是 1000 行 silver 聚合出来的，它的 provenance 怎么记？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-04",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：你说你的写入是幂等的。幂等是什么意思？举个你会怎么做的例子。",
+   "ask": "30 秒内：一句话定义 + 一个幂等写法的例子 + 一个不幂等写法的反例。",
+   "answer": "幂等是同一个操作执行一次和执行多次，结果完全一样。例子：回填 2026-12-01 这一天时，用 WRITE_TRUNCATE 覆盖整个分区，或者用 MERGE 按 event_id 写入，作业重跑多少遍表里都只有一份数据。反例：INSERT/append 追加写，作业失败后重跑，已经写进去的那部分就重复了。幂等的价值是让「失败就重试」变得安全。",
+   "must": [
+    "定义：执行一次和多次结果相同",
+    "给出幂等写法的具体例子（分区覆盖 / 按主键 MERGE）",
+    "给出不幂等的反例（append 重跑产生重复）"
+   ],
+   "bonus": [
+    "点出幂等是安全重试和至少一次投递的前提"
+   ],
+   "traps": [
+    "「幂等就是不会出错」"
+   ],
+   "pushback": "MERGE 按 event_id 写入，如果上游重发时 event_id 变了怎么办？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-05",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "面试官问：「你们的管道是 exactly-once 吗？」下面哪种说法最准确？",
+   "ask": "选一个，并用一句话加一个例子说明。",
+   "options": [
+    {
+     "id": "a",
+     "text": "exactly-once 是指每条消息在网络上只被发送一次"
+    },
+    {
+     "id": "b",
+     "text": "exactly-once 是指每条记录对最终结果的影响恰好一次；底层通常还是至少一次投递，再靠幂等写入或事务性提交去重"
+    },
+    {
+     "id": "c",
+     "text": "只要用了 Kafka 就自动是 exactly-once"
+    },
+    {
+     "id": "d",
+     "text": "exactly-once 是指处理失败的消息会被丢弃，不会重试"
+    }
+   ],
+   "correct": "b",
+   "answer": "exactly-once 讲的是效果：每条记录对结果只生效一次。网络和重试决定了底层几乎总是至少一次，所以要靠幂等写入（按 event_id MERGE）或事务性提交（Kafka 事务、Flink 两阶段提交）来去重。例子：Dataflow 内部对每条记录去重，但如果 sink 是 append 到外部数据库，重试仍会重复，端到端 exactly-once 还要 sink 幂等。",
+   "must": [
+    "选 b，说出「至少一次投递 + 幂等/事务 = 效果上恰好一次」，并带一个例子"
+   ],
+   "bonus": [
+    "指出端到端 exactly-once 取决于 sink 是否幂等"
+   ],
+   "traps": [
+    "以为 exactly-once 是消息只发一次"
+   ],
+   "pushback": "",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-06",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：你提到下游的 SLA。SLA、SLO、SLI 有什么区别？",
+   "ask": "30 秒内：三个词各一句话定义，用同一个数据管道的例子把三者串起来。",
+   "answer": "SLI 是被测量的指标，例如「T-1 分区的发布时间」或「数据新鲜度（事件时间到可查询的延迟）」。SLO 是团队给这个指标定的内部目标，例如「99% 的日子 05:00 前发布」。SLA 是对外承诺、违约有后果的约定，例如「06:00 前发布，月达标率低于 99% 要给对方说明和补偿」。SLO 通常比 SLA 更严，中间留出发现和修复的时间。",
+   "must": [
+    "SLI = 指标，SLO = 内部目标，SLA = 对外承诺且有后果",
+    "用同一个管道例子串起三者，带具体数字",
+    "说出 SLO 比 SLA 严、留缓冲"
+   ],
+   "bonus": [
+    "提到 error budget 由 SLO 推出"
+   ],
+   "traps": [
+    "把 SLA 说成「我们的作业要跑多久」"
+   ],
+   "pushback": "数据管道的 SLI 除了新鲜度，还应该有哪些？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-07",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：你们给新鲜度定的 SLO 是：滚动 30 天内，99.5% 的分钟里数据新鲜度低于 5 分钟。这个月已经因为两次事故超标了 150 分钟。",
+   "ask": "先算：①30 天的 error budget 是多少分钟？②还剩多少？③这个数字怎么影响你接下来的决定？",
+   "answer": "①30 天 = 43,200 分钟，× 0.5% = 216 分钟。②216 − 150 = 66 分钟，已经用掉近 70%。③剩余预算不多：有风险的变更（升级 Beam 版本、改分区逻辑）先缓一缓或放到低峰加灰度；优先做能减少事故时长的事——告警更早触发、回滚更快；如果预算耗尽，就冻结功能变更、只做可靠性工作。error budget 的意义就是把「稳定 vs 迭代速度」变成一个可以算的数字。",
+   "num": {
+    "value": 216,
+    "unit": "分钟",
+    "tol": 0.2,
+    "facts": [
+     "滚动窗口 30 天",
+     "SLO 为 99.5% 的分钟达标"
+    ]
+   },
+   "must": [
+    "算出 43,200 × 0.5% = 216 分钟",
+    "算出剩约 66 分钟",
+    "说出预算紧张时要放缓风险变更、优先可靠性工作"
+   ],
+   "bonus": [
+    "解释 error budget 是在稳定和迭代速度之间做取舍的工具"
+   ],
+   "traps": [
+    "把 0.5% 算成 0.05%，得出二十几分钟"
+   ],
+   "pushback": "SLO 从 99.5% 提到 99.9%，预算变成多少？团队要付出什么代价？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-08",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：流式管道里经常说 late data 和 watermark。各是什么意思？",
+   "ask": "30 秒内：分别一句话定义 late data、watermark、allowed lateness，用同一个例子串起来。",
+   "answer": "late data 是事件时间早于当前 watermark、到达得太晚的数据。watermark 是系统对「事件时间到哪了」的估计：watermark 到 12:05，意味着系统认为 12:05 之前的数据基本到齐了，可以关闭对应的窗口出结果。allowed lateness 是窗口关闭后还愿意接收迟到数据、更新结果的时长。例子：按 1 分钟窗口统计点击，12:00–12:01 的窗口在 watermark 过了 12:01 时先出结果；allowed lateness 设 30 分钟，期间迟到的点击会触发更新；超过 30 分钟的点击进 side output，交给批处理补。",
+   "must": [
+    "late data：事件时间落后于 watermark 的数据",
+    "watermark：对事件时间进度的估计，用来决定窗口何时出结果",
+    "allowed lateness：窗口关闭后继续接收迟到数据的时长，并用同一个例子串起来"
+   ],
+   "bonus": [
+    "说出超过 allowed lateness 的数据不要静默丢，进 side output 再补"
+   ],
+   "traps": [
+    "把 late data 理解成「处理得慢的数据」"
+   ],
+   "pushback": "allowed lateness 设得越长越好吗？代价是什么？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-09",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "训练一个「客户 30 天内会不会流失」的模型，label 时间点是 2026-11-01。下面哪种 feature 计算方式是 point-in-time 正确的？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "用今天的客户画像表（最新快照）里的「近 30 天登录次数」"
+    },
+    {
+     "id": "b",
+     "text": "用截至 2026-11-01 00:00 之前的事件，计算「近 30 天登录次数」"
+    },
+    {
+     "id": "c",
+     "text": "用 2026-11-01 到 2026-12-01 之间的登录次数"
+    },
+    {
+     "id": "d",
+     "text": "用全量历史登录次数，因为数据越多越准"
+    }
+   ],
+   "correct": "b",
+   "answer": "point-in-time 正确是指每个训练样本的 feature 只用 label 时间点之前就能拿到的数据。a 用了未来的快照，c 直接用了 label 窗口内的数据，d 包含了 11 月 1 日之后的数据，都会穿越，离线效果很好、上线就掉。",
+   "must": [
+    "选 b，并说出 feature 只能用 label 时间点之前可得的数据"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-10",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：你说你和下游团队定 data contract。data contract 里具体写什么？",
+   "ask": "30 秒内：一句话定义，再列出至少四项具体内容，并举一个它挡住事故的例子。",
+   "answer": "data contract 是数据生产方和消费方之间关于一个数据集的明确约定，像 API 的接口定义一样。内容：schema（字段名、类型、是否可空）和允许的演进规则；语义（每个字段的含义、单位、时区）；质量要求（主键唯一、空值率上限、行数范围）；交付（分区方式、到达时间 SLA、完成标记）；负责人和变更流程。例子：生产方想把 amount 从「元」改成「分」，contract 规定语义变更要提前通知并发新版本，CI 里的 contract 校验会拦住直接上线。",
+   "must": [
+    "定义：生产方和消费方之间的明确约定",
+    "列出至少四项：schema、语义、质量、交付 SLA、负责人/变更流程",
+    "给出一个具体的被拦住的变更例子"
+   ],
+   "bonus": [
+    "contract 校验放进生产方的 CI，而不是事后在下游发现"
+   ],
+   "traps": [
+    "只说「约定好 schema」"
+   ],
+   "pushback": "生产方是外部合作方，不接受你的 CI 检查，你怎么执行 contract？",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "下面哪种 schema 变更是向后兼容的（用新 schema 能读老数据，老的消费者不会挂）？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "把字段 user_id 改名为 customer_id"
+    },
+    {
+     "id": "b",
+     "text": "把字段 amount 的类型从 double 改成 string"
+    },
+    {
+     "id": "c",
+     "text": "新增一个可空字段 channel，带默认值 null"
+    },
+    {
+     "id": "d",
+     "text": "删除一个必填字段 region"
+    }
+   ],
+   "correct": "c",
+   "answer": "新增带默认值的可空字段：读老数据时用默认值填上，老消费者忽略新字段即可。改名等于删一个加一个，改类型会让解析失败，删必填字段会让依赖它的消费者挂掉。",
+   "must": [
+    "选 c，并说出老数据可用默认值补、老消费者可忽略新字段"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  },
+  {
+   "id": "rvdf-12",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：每天 1 亿条事件。测下来 99% 在事件发生 2 分钟内到达，99.9% 在 30 分钟内到达，剩下的最晚两天才到。你把 allowed lateness 设成 30 分钟。",
+   "ask": "先算：①每天有多少条事件会超过 allowed lateness？②这些事件你怎么处理？③为什么不直接把 allowed lateness 设成两天？",
+   "answer": "①1 亿 × 0.1% = 10 万条/天超过 30 分钟。②不能静默丢：进 side output 落到一张迟到表，由每天的批作业按事件时间合并进对应分区并重算受影响的聚合；同时监控迟到量，突然变多说明上游出了问题。③allowed lateness 两天意味着每个窗口的状态要保留两天：1 分钟窗口 × 每个 key，状态量是 30 分钟方案的约 100 倍，内存和 checkpoint 成本暴涨，而只多覆盖了 0.1% 的数据——这部分交给批处理更便宜。",
+   "num": {
+    "value": 100000,
+    "unit": "条/天",
+    "tol": 0.2,
+    "facts": [
+     "每天 1 亿条事件",
+     "99.9% 在 30 分钟内到达",
+     "allowed lateness 设为 30 分钟"
+    ]
+   },
+   "must": [
+    "算出约 10 万条/天",
+    "超时数据进 side output，由批处理补，不静默丢",
+    "说出 allowed lateness 拉长会让状态量成倍增长（两天约是 30 分钟的近 100 倍）"
+   ],
+   "bonus": [
+    "监控迟到量作为上游健康信号"
+   ],
+   "traps": [
+    "认为 allowed lateness 越长越好，没有代价"
+   ],
+   "pushback": "如果下游要求所有数据最终都准确，你的流和批怎么对账？",
+   "diff": 2
+  }
+ ]
+}

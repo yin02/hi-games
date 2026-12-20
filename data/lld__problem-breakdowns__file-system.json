@@ -1,0 +1,377 @@
+{
+ "key": "lld__problem-breakdowns__file-system",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "File System",
+ "title_zh": "内存文件系统",
+ "level": "medium",
+ "brief": "一棵树的题，难点全在边界：为什么用 parent 指针而不是存路径、为什么用 Map、rename 和 move 如何先校验后改状态、如何防环。并发再加两层：createFile 的 check-then-act 和 move 双锁的死锁。",
+ "challenges": [
+  {
+   "id": "lldfs-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计一个内存文件系统，支持创建文件和目录、按路径导航、基本文件操作。大家天天用文件系统，你直接开始？",
+   "ask": "写出你要问的 4–5 个澄清问题，每个说一句它会改变哪个设计决定。",
+   "answer": "①单根（Unix 风格 /home/user）还是多盘符——决定路径解析是不是只有一棵树；②支持哪些操作、是否含 move/rename——决定要不要处理环和 map 键；③文件存内容吗、什么类型——决定 File 有没有 content；④出错怎么办（父目录不存在、删根）——决定异常类型体系；⑤规模（几十个还是几万个条目）——决定 children 用什么结构；⑥权限、时间戳、软链接算不算范围——防止过度设计。越熟悉的题越要问，因为你的心智模型未必和面试官一致。",
+   "must": [
+    "至少问到：单根、支持的操作（含 move/rename）、文件内容、错误处理、规模",
+    "能说出规模问题会影响 children 的数据结构选择",
+    "主动问 out of scope（权限、软链接、相对路径）"
+   ],
+   "bonus": [],
+   "traps": [
+    "因为太熟悉所以直接动手",
+    "问了很多（权限、加密、磁盘持久化）但与设计决定无关"
+   ],
+   "pushback": "面试官说「几万个条目、层级可以很深」，你马上想到哪两个设计点？",
+   "diff": 1
+  },
+  {
+   "id": "lldfs-02",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官给了答案：Unix 风格单根，文件存字符串内容，需要创建/删除/列目录/按路径取/重命名/移动，并能从任意节点得到完整路径；父目录不存在、删根这类错误要抛不同类型的异常；规模几万条目；权限、时间戳、软链接、搜索、相对路径都不做。",
+   "ask": "写出最终的需求清单和 out of scope，并说明「异常要用具体类型」对类设计有什么影响。",
+   "answer": "需求：单根层级；File 存字符串；Folder 含文件与子目录；创建/删除；列目录；解析绝对路径；rename 与 move；从任意引用取完整路径；几万条目内存内。Out of scope：搜索、相对路径、权限/时间戳、软链接、持久化、UI。异常用具体类型（InvalidPath、NotFound、AlreadyExists、NotADirectory）是因为调用方要按失败原因分别处理，所以每个失败路径都要对应一个明确的异常，辅助方法（resolvePath）也必须在合适的位置抛对类型，而不是返回 null。",
+   "must": [
+    "清单覆盖创建/删除/列/按路径取/rename/move/取路径",
+    "说明规模要求（几万条）会影响数据结构",
+    "说出具体异常类型让调用方区分失败原因，设计时每条失败路径要有明确异常"
+   ],
+   "bonus": [],
+   "traps": [
+    "把 search、权限写进功能需求",
+    "只写「出错就报错」，不区分类型"
+   ],
+   "pushback": "删除非空目录允许吗？你会怎么问面试官？",
+   "diff": 1
+  },
+  {
+   "id": "lldfs-03",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：从需求里找名词，列出你的实体。有人会说 Path 也是一个类。",
+   "ask": "写出最终实体与关系，并说明 Path 为什么不建类。",
+   "answer": "实体：FileSystem（编排者，持有 root，对外提供按路径的 API）、Folder（容器，持有子节点）、File（叶子，持有内容）。Path 只是标识位置的字符串，作为输入参数被解析，本身没有状态和行为，所以不建类。关系是一棵树：FileSystem 拥有 root Folder，Folder 可以含任意多个 File 和 Folder，File 是叶子。后面发现 File 和 Folder 有共同的 name/parent/getPath，需要抽象出共同父类。",
+   "must": [
+    "列出 FileSystem / Folder / File，并描述树形关系",
+    "说出 Path 只是输入字符串，没有状态和行为所以不建类",
+    "说出 File 是叶子、Folder 是容器"
+   ],
+   "bonus": [],
+   "traps": [
+    "把 Path 建成带解析逻辑的类并让每个节点持有",
+    "没有 FileSystem 层，让调用方自己拿着 root 去导航"
+   ],
+   "pushback": "FileSystem 这一层只是 root 的包装，真的有必要吗？",
+   "diff": 1
+  },
+  {
+   "id": "lldfs-04",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "进入类设计。面试官：「外部代码怎么用这个文件系统？」比如要创建 /home/user/docs/report.txt，中间目录已经存在。",
+   "ask": "选一个对外 API 的形态，并说明为什么胜过其它选项。",
+   "options": [
+    {
+     "id": "a",
+     "text": "新建 FileSystem 类，所有操作都以绝对路径为参数，由它解析路径并委托给对应节点",
+     "tier": "great",
+     "why": "路径解析只写一处，调用方只关心路径，树结构被封装。"
+    },
+    {
+     "id": "b",
+     "text": "直接暴露 root Folder，调用方自己 root.createFolder('home') 一级级创建和导航",
+     "tier": "bad",
+     "why": "每个调用方都得重复写路径解析和缺失中间目录的处理，没有统一入口。"
+    },
+    {
+     "id": "c",
+     "text": "一个 create(path, type, content) 方法用 type 参数区分文件与目录",
+     "tier": "good",
+     "why": "能工作，但把两种语义不同的操作塞进一个带标志参数的方法，接口含糊，类型也容易传错。"
+    }
+   ],
+   "correct": "a",
+   "answer": "选 a：FileSystem 作为 Facade，对外只暴露 createFile(path, content)、delete(path)、list(path) 这类以绝对路径为参数的方法，由它统一解析路径、导航、校验再委托给 Folder/File。路径解析只写一次，调用方不需要自己 root→home→user→docs 一级级走，也不需要保留 root 引用。b 把导航成本推给每个调用方，导致重复实现；c 把两种概念混进一个方法，参数语义含糊。",
+   "must": [
+    "说出路径解析集中在 FileSystem 一处，避免每个调用方重复实现",
+    "说出调用方不需要关心树结构（Facade）",
+    "对比出 b 的重复与耦合问题"
+   ],
+   "bonus": [],
+   "traps": [
+    "说 b 更面向对象所以更好",
+    "说为了性能"
+   ],
+   "pushback": "Facade 之后，FileSystem 会不会变成上帝类？怎么防？",
+   "diff": 1
+  },
+  {
+   "id": "lldfs-05",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "需求有一条「从任意文件或文件夹拿到完整路径」。面试官：「rename /home 到 /house 之后，/home/user/docs/report.txt 的路径要立即正确。你的节点怎么知道自己的路径？」",
+   "ask": "选一种存法，并说明为什么、代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每个节点存一个完整路径字符串，getPath() 直接返回",
+     "tier": "bad",
+     "why": "读 O(1)，但重命名/移动目录要更新所有后代的路径，成本随子树大小增长。"
+    },
+    {
+     "id": "b",
+     "text": "FileSystem 维护一个 Map<节点, 路径>，rename 时只改该节点的映射",
+     "tier": "bad",
+     "why": "后代的路径依然会过期，还多出一份需同步的全局状态。"
+    },
+    {
+     "id": "c",
+     "text": "每个节点只存 name 和 parent 引用，getPath 沿父链向上拼接",
+     "tier": "great",
+     "why": "rename/move 只改本节点，后代路径自然正确；读是 O(深度)，代价可接受。"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 c：每个节点存 parent 引用，getPath() 沿 parent 一路走到 root 动态拼接。rename 和 move 只改本节点的 name 或 parent，所有后代的路径自动正确。代价是 getPath 是 O(深度)（一般 10–20 层可忽略）、要维护双向引用（children 里有子，子里有 parent），move 时两边必须同步。a 在重命名大目录时要更新所有后代的路径字符串，O(后代数)。",
+   "must": [
+    "说出 parent 指针让 rename/move 是 O(1) 的，路径按需计算",
+    "承认代价：getPath O(深度)、要同步双向引用",
+    "说出存字符串路径会导致整棵子树更新"
+   ],
+   "bonus": [],
+   "traps": [
+    "说存字符串路径最简单、查询 O(1) 所以最好",
+    "忽略 move 时需要同时更新 parent 与 children"
+   ],
+   "pushback": "getPath 被频繁调用时怎么办？缓存要怎么失效？",
+   "diff": 2
+  },
+  {
+   "id": "lldfs-06",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "Folder 要保存子节点。路径解析时每一级都要「在这个目录里按名字找子节点」，目录里可能有上万个条目，而且同一目录里名字不能重复。",
+   "ask": "选一个 children 的数据结构，并说明为什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "List<FileSystemEntry>，查找时遍历比较名字",
+     "tier": "bad",
+     "why": "每一级是 O(子节点数)，要靠扫描；几万条目时拖慢，也不能自然防重名。"
+    },
+    {
+     "id": "b",
+     "text": "Map<String, FileSystemEntry>，key 为名字，private 并通过 addChild/removeChild/getChild 访问",
+     "tier": "great",
+     "why": "O(1) 查找，key 唯一性保证不重名，封装使不变式集中在 Folder。"
+    },
+    {
+     "id": "c",
+     "text": "按名字排序的数组，二分查找",
+     "tier": "good",
+     "why": "查找 O(log n)，但插入删除要搬移元素，且没有 map 那样直接的唯一性保证，复杂度没换来收益。"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b：Map<String, FileSystemEntry>，key 是名字。路径每一级查找都是 O(1)，与同层有多少兄弟无关；同时 map 的 key 唯一性天然保证同目录不重名。同时把 map 设为私有，只暴露 addChild/removeChild/getChild，由 Folder 维护不变式（例如 addChild 设置 parent 指针）。代价：重命名时因为 key 是名字，必须先 remove 再 add 才能让 key 与 name 一致。",
+   "must": [
+    "说出按名字查找是路径解析的核心操作，Map 为 O(1)",
+    "说出 map key 天然保证同目录名字唯一",
+    "map 私有、通过方法暴露，维护 parent 指针等不变式"
+   ],
+   "bonus": [],
+   "traps": [
+    "说用 List 因为实现简单且文件不多",
+    "忽略 rename 时需要同步更新 key"
+   ],
+   "pushback": "如果要求 list() 按字典序返回，你怎么处理？",
+   "diff": 1
+  },
+  {
+   "id": "lldfs-07",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "实现类的时候你发现 File 和 Folder 都有 name、parent、getName/getParent/setParent/getPath、isDirectory。Folder 的 children 类型也不知道该写什么（是 File 还是 Folder？）。",
+   "ask": "选一个消除重复并统一 children 类型的方案，说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "定义 FileSystemEntry 接口只含 getName() 和 isDirectory()，两个类各自实现并各自存 name/parent",
+     "tier": "good",
+     "why": "解决了 children 的类型问题，但 name、parent、getPath 的重复实现仍然存在。"
+    },
+    {
+     "id": "b",
+     "text": "定义抽象类 FileSystemEntry 持有 name、parent 并实现 getPath()，File 与 Folder 继承并只实现 isDirectory()",
+     "tier": "great",
+     "why": "共享的状态与行为都放一处，节点天然多态，对应 Composite。"
+    },
+    {
+     "id": "c",
+     "text": "只写 Folder，文件用 children 里 content 不为空的 Folder 表示",
+     "tier": "bad",
+     "why": "把叶子和容器混为一类，空目录与空文件无法区分，每个操作都要判断内容。"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b：抽象基类 FileSystemEntry，放 name、parent、getPath，isDirectory 作为抽象方法；File 和 Folder 继承它，children 就是 Map<String, FileSystemEntry>。这里两个子类共享的是行为（尤其 getPath），而且这个层次不会变（树的节点总是有名字和父亲），符合「is-a」。a 的接口只解决了类型问题，name/parent/getPath 仍然要在两个类里各写一遍。这就是 Composite 模式。",
+   "must": [
+    "说出共享的是行为不只是数据，接口无法消除重复实现",
+    "说出 is-a、层次稳定，所以继承合理",
+    "children 类型因此可以写成 Map<String, FileSystemEntry>"
+   ],
+   "bonus": [],
+   "traps": [
+    "说继承一律不好应该用组合",
+    "说因为要用设计模式"
+   ],
+   "pushback": "什么时候你会反对在这里用继承？",
+   "diff": 2
+  },
+  {
+   "id": "lldfs-08",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：你为什么用 parent 指针而不是在节点里存完整路径字符串？假设 /home 下有 30000 个后代条目（文件和子目录），平均深度 12 层。",
+   "ask": "先算：把 /home 改名为 /house，如果每个节点都存路径字符串，需要更新多少个节点？用 parent 指针方案要改多少个节点？再算 getPath() 要走多少步，并说明这个交换是否划算。",
+   "answer": "存路径字符串方案：/home 自己加上 30000 个后代都要把前缀 /home 换成 /house，约 30001 次字符串更新，成本和子树大小成正比；parent 指针方案只改 /home 自己的 name（还要在 map 里 remove 再 add），1 个节点。代价是 getPath() 要沿 parent 走约 12 步，几乎是常数。要换 30000 次更新，只付出 12 步的读成本，非常划算；如果路径读取极其频繁还可以做缓存。",
+   "must": [
+    "算出路径字符串方案约 30000 次更新，parent 方案 1 次",
+    "算出 getPath 约 12 步（O(深度)）并说明可忽略",
+    "由数字得出结论：写时省了 4 个数量级，读时只多十几步"
+   ],
+   "bonus": [],
+   "traps": [
+    "把 getPath 的 O(深度) 当成严重问题",
+    "说两种方案都是 O(1)"
+   ],
+   "pushback": "如果某个目录非常深（几千层）呢？",
+   "diff": 2,
+   "num": {
+    "value": 30000,
+    "unit": "次更新",
+    "tol": 0.3,
+    "facts": [
+     "/home 下 30000 个后代",
+     "每个后代存完整路径字符串",
+     "把 /home 改名为 /house"
+    ]
+   }
+  },
+  {
+   "id": "lldfs-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官要你量化 children 选 List 还是 Map：解析 /a/b/c/d/e/f/g/h/file.txt，一共 9 级，假设每一级目录平均有 1000 个子节点，List 查找平均需要扫到一半才命中。",
+   "ask": "先算：用 List 解析这条路径平均要做多少次名字比较？用 Map 呢？再说清楚 10 万次/秒路径解析时意味着什么。",
+   "answer": "List：每级平均扫 1000 / 2 = 500 次比较，9 级约 4500 次（量级数千）；Map：每级一次哈希查找，9 次。相差约 500 倍。若每秒要做 10 万次路径解析，List 方案约 4.5 亿次比较/秒，单核基本扛不住；Map 约 90 万次哈希查找/秒，很轻松。所以「几万条目、保持响应」的要求决定了必须用 Map；小目录时差别不明显，但最坏情况和规模决定设计。",
+   "must": [
+    "算出 List 约 500 × 9 ≈ 4500 次，Map 9 次",
+    "说出约 500 倍的差距，并用 QPS 换算出 List 不可行",
+    "说出规模要求（几万条目）是选 Map 的依据"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说 Map 是 O(1)、List 是 O(n)，不代入数字",
+    "把每级 1000 的子节点当成整棵树 1000 个节点"
+   ],
+   "pushback": "文件系统里目录的子节点数通常很偏斜，这对结论有影响吗？",
+   "diff": 2,
+   "num": {
+    "value": 4500,
+    "unit": "次比较",
+    "tol": 0.3,
+    "facts": [
+     "路径共 9 级",
+     "每级平均 1000 个子节点",
+     "List 平均扫描一半",
+     "Map 每级 1 次查找"
+    ]
+   }
+  },
+  {
+   "id": "lldfs-10",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 rename：\nrename(path, newName)\n    parent = resolveParent(path)\n    entry = parent.getChild(extractName(path))\n    entry.setName(newName)\n    return\n\n测试：createFile(\"/a/old.txt\") 之后 rename(\"/a/old.txt\", \"new.txt\")。",
+   "ask": "这段代码有哪些问题？分别会造成什么现象，怎么修。",
+   "answer": "主要问题：Folder 的 children 是以名字为 key 的 map，只改 entry.name 而不更新 map，entry 还挂在 old.txt 这个 key 下。于是 get(\"/a/new.txt\") 找不到，get(\"/a/old.txt\") 却还能找到、而且返回的 entry.getName() 是 new.txt，getPath() 与 key 不一致。次要问题：没有校验 newName（空串、含 /）、没有检查同目录同名冲突（可能覆盖已有文件）、没有处理源不存在。修法：校验 newName；检查 parent 不含 newName；entry = parent.removeChild(oldName)；entry.setName(newName)；parent.addChild(entry)，由 addChild 重新设置 parent 并以新名字为 key。",
+   "must": [
+    "指出只改 name 不改 map key，导致用新名字找不到、用旧名字能找到",
+    "给出 remove → setName → addChild 的顺序",
+    "指出还缺少名字校验和同名冲突检查"
+   ],
+   "bonus": [
+    "先做所有校验再改状态，或在失败时回滚"
+   ],
+   "traps": [
+    "说在 Entry 里增加一个 path 字段同步更新就行",
+    "忽略同名覆盖导致的数据丢失"
+   ],
+   "pushback": "remove 之后 addChild 失败怎么办？如何保证不丢这个节点？",
+   "diff": 1
+  },
+  {
+   "id": "lldfs-11",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 move：\nmove(src, dest)\n    srcParent = resolveParent(src);  name = extractName(src)\n    entry = srcParent.removeChild(name)\n    destParent = resolveParent(dest)\n    if destParent.hasChild(extractName(dest))\n        throw AlreadyExistsException\n    entry.setName(extractName(dest))\n    destParent.addChild(entry)\n",
+   "ask": "找出这段代码至少两个问题，各举一个会触发的调用，并给出修法。",
+   "answer": "问题一：状态已被修改后才校验。先 removeChild 再检查目标冲突，冲突时异常抛出，源节点已经从原目录删掉，文件凭空消失。问题二：没有环检测。move(\"/home\", \"/home/user/stuff\")：先把 /home 从 root 摘下，目标父目录 /home/user 在被摘下的子树里，把 /home 加进自己的后代，整棵子树脱离 root、成为不可达的环。问题三：没有检查 src 不存在/是 root。修法：先做全部校验（src 存在且非 root、目标父目录存在、目标无冲突、沿目标父目录一路向上看是否遇到 entry 本身），最后再 remove → setName → add。",
+   "must": [
+    "指出先修改后校验，冲突时源节点丢失",
+    "指出缺少环检测并给出例子（把 /home 移入自己后代）",
+    "修法：校验全部在前、环检测沿目标父链向上比较"
+   ],
+   "bonus": [],
+   "traps": [
+    "说用 try/catch 把节点放回去就行而没提顺序",
+    "认为移动到自己后代只是边界情况无需处理"
+   ],
+   "pushback": "环检测为什么是沿目标父目录往上走，而不是遍历源子树？",
+   "diff": 2
+  },
+  {
+   "id": "lldfs-12",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "面试官：现在要多线程。候选人为了提高并发，给每个 Folder 一把锁，move 这样写：\nmove(src, dest)\n    srcParent = resolveParent(src);  destParent = resolveParent(dest)\n    synchronized(srcParent)\n        synchronized(destParent)\n            ... 检查并移动 ...\n线程 A 执行 move(\"/alice/f1\", \"/bob/f1\")，线程 B 同时执行 move(\"/bob/f2\", \"/alice/f2\")。",
+   "ask": "描述会出什么问题（具体交错），怎么修，并说明为什么「全局一把锁」是更保守但常常足够的选择。",
+   "answer": "交错：A 先锁 /alice，B 先锁 /bob；A 要锁 /bob 等 B，B 要锁 /alice 等 A，循环等待，死锁。修法：全局约定加锁顺序，如按父目录路径字典序（或 id）先锁小的再锁大的，两个线程都先抢 /alice，不会循环等待。另一个选择是整个 FileSystem 用一把粗粒度锁（或读写锁：get/list 用读锁，修改用写锁），完全没有死锁风险，代码简单，对「几万条目、中等并发」的场景通常够用；细粒度锁换来并发度，但要付出死锁、锁顺序约定的复杂度。注意 createFile 也有 check-then-act：hasChild 与 addChild 必须在同一把锁里。",
+   "must": [
+    "说出 A、B 互相持有对方需要的锁的循环等待",
+    "给出统一加锁顺序（按路径/ID 排序）的修法",
+    "对比粗粒度/读写锁与每目录锁的取舍，并提到 createFile 的 check-then-act"
+   ],
+   "bonus": [],
+   "traps": [
+    "说多加几个 synchronized 就好了",
+    "说用 volatile 解决"
+   ],
+   "pushback": "按路径排序加锁时，如果在你加锁的同时另一个线程重命名了这个目录呢？",
+   "diff": 3
+  },
+  {
+   "id": "lldfs-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：你面的是 Senior，这道题有哪些点你应该不等我问就主动说到？",
+   "ask": "列出 4–5 个主动要讲的点，并说明每点为什么体现层级。",
+   "answer": "①为什么用 parent 指针而不是存路径：说出 rename/move 子树更新的代价和 getPath O(深度) 的交换；②抽出 FileSystemEntry 作为 Composite，并说明什么时候继承合理；③Folder 用 Map 保证 O(1) 查找和名字唯一，并留意 rename 需要 remove+add；④move 的环检测，以及「先校验后改状态」防止节点丢失；⑤线程安全：createFile 的 check-then-act、move 双目录锁的死锁和加锁顺序，以及先给粗粒度锁再讨论细粒度。Mid 能把功能做对，Senior 会主动暴露这些隐蔽的边界并给出取舍。",
+   "must": [
+    "至少说出：parent 指针 vs 存路径、Composite 抽象、move 环检测、线程安全",
+    "每点带取舍/代价，而不是只说结论"
+   ],
+   "bonus": [],
+   "traps": [
+    "只描述 API 和 happy path",
+    "把线程安全留到面试官问"
+   ],
+   "pushback": "如果要加 search（按名字查文件），你会用什么索引、在 rename 时怎么维护？",
+   "diff": 3
+  }
+ ]
+}

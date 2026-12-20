@@ -1,0 +1,415 @@
+{
+ "key": "lld__problem-breakdowns__logging-service",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Logging Service",
+ "title_zh": "日志服务（Logger）",
+ "level": "medium",
+ "brief": "这题表面是写日志，真正考的是把两条独立变化轴（格式、输出）拆成组合，以及把锁放在被保护资源旁边：每个目的地一把锁、只包写 sink，故障在 Destination 内隔离，既不拖垮别的目的地也不抛给业务。异步写要的是有界队列和溢出策略，不是再加一把锁。",
+ "challenges": [
+  {
+   "id": "logsvc-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官只说了一句：「设计一个日志服务（logger），你自己定叫法。」你准备开始画类图。",
+   "ask": "写出你要先问的 4 个澄清问题，并说明每一个答案会怎样改变你的类设计。",
+   "answer": "先问范围：是进程内的库，还是把日志发到中心聚合的服务——答成进程内库就不用考虑队列、schema、跨服务 fan-out。再问：级别有哪几个、有没有顺序（五级枚举）；能不能同时写多个目的地、过滤级别是全局还是每个目的地各自一个（决定 level 过滤放在 Destination 而不是 Logger）；格式和目的地是否独立变化（独立就要组合，不能给每个组合建一个类）；并发要求（每条记录字节不能交错）和配置是否热更新（静态就能让 destinations 不可变）。",
+   "must": [
+    "先确认是进程内库而不是网络日志管道，并说明这砍掉了哪些设计空间",
+    "问了每个目的地独立的 min level，并推出过滤要放在 Destination",
+    "问了格式与目的地是否独立变化，并推出用组合避免 N×M 个类",
+    "问了并发/配置是否静态，并说明各自对锁和可变性的影响"
+   ],
+   "bonus": [
+    "主动把异步写、日志轮转、网络目的地列为 out of scope，并说明设计要给它们留扩展点"
+   ],
+   "traps": [
+    "一上来就开始画类图，不问范围",
+    "只问『要不要支持 JSON』这类细节，不问影响结构的问题"
+   ],
+   "pushback": "如果还要支持异步写入或热更新，你的设计要改哪里？",
+   "diff": 1
+  },
+  {
+   "id": "logsvc-02",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "需求已定：五个级别、一次调用写到多个目的地、每个目的地有自己的 min level 和格式、并发安全、配置启动时固定。面试官：「核心实体有哪些？」",
+   "ask": "列出你会建的类/枚举，并说出 2 个你『故意不建成类』的名词和理由。",
+   "answer": "建：Logger（对外唯一入口，持有不可变的 destinations 列表，每次调用捕获时间戳和线程名、建 LogRecord、分发）、LogRecord（不可变值对象，时间戳/级别/消息/线程名）、Formatter（序列化接口）、Destination（min level + formatter + 写出，并且是锁的归属），LogLevel 是带顺序的枚举。不建的：应用本身和线程（外部的，只读线程名）；级别不做 DebugLevel/InfoLevel 类层级，五个值没有各自的行为，枚举就够；时间戳、消息只是字段。",
+   "must": [
+    "列出 Logger / LogRecord / Destination / Formatter / LogLevel",
+    "LogLevel 用枚举而不是类层级，理由是没有 per-level 行为",
+    "LogRecord 是不可变值对象，所有目的地共享同一条"
+   ],
+   "bonus": [
+    "说出以后加 request ID / logger name 时，只改 LogRecord 和构造它的地方，不改 Destination 和 Formatter 的签名"
+   ],
+   "traps": [
+    "给每个级别建一个子类",
+    "把 Application、Thread 也建成实体"
+   ],
+   "pushback": "LogRecord 为什么要单独成类，而不是 log() 里直接传四个参数？",
+   "diff": 1
+  },
+  {
+   "id": "logsvc-03",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「Destination 要支持 Console 和 File 两种输出，以后还要加远程输出。你怎么设计 Destination 这个类？」",
+   "ask": "选一个方案，并说明它为什么比另外几个更能应对『再加一种输出』。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Destination 一个具体类，里面有 type 字段，write() 里 if CONSOLE … else if FILE … 分支",
+     "tier": "bad",
+     "why": "每加一种输出就要改 write 里的分支，filePath 等字段对别的类型是 null，违反开闭原则。"
+    },
+    {
+     "id": "b",
+     "text": "抽象基类 Destination 实现过滤+格式化+加锁，子类 ConsoleDestination / FileDestination 只实现 doWrite",
+     "tier": "good",
+     "why": "把过滤不变式收在一处，比分支好；但子类和父类没有共享数据，要包装缓冲/重试时只能再继承，层级会变深。"
+    },
+    {
+     "id": "c",
+     "text": "Destination 是具体类，持有 formatter、minLevel 和一个 Sink 接口；Console/File/Remote 各是 Sink 的实现",
+     "tier": "great",
+     "why": "输出方式变化轴独立成接口，新输出只加一个 Sink，Destination 不动，且好测、好包装。"
+    },
+    {
+     "id": "d",
+     "text": "每种 (格式, 输出) 组合一个类：JsonFileDestination、PlainConsoleDestination……",
+     "tier": "bad",
+     "why": "格式和输出独立变化，组合建类是 N×M 爆炸。"
+    }
+   ],
+   "correct": "c",
+   "answer": "选把写字节这一步抽成 Sink 接口、Destination 做成一个具体类，通过组合持有 formatter、minLevel、sink。过滤和格式化的不变式只在 Destination.write 一处，新输出只是新 Sink 实现，不需要新的 Destination 子类；测试时塞一个假 Sink 即可；想包一层缓冲或重试也是装饰 Sink，而不是继承再覆盖。代价是多了一个接口、结构稍多一点。继承+模板方法也能用，但 Console/File 子类和父类没有共享数据，只是借了一个方法，包装时组合性差。",
+   "must": [
+    "说出输出方式是一条独立变化轴，应抽成接口并用组合",
+    "说明 type 分支会随新目的地膨胀、违反开闭原则",
+    "说明过滤和格式化放在 Destination 一处，新增输出不改它"
+   ],
+   "bonus": [
+    "指出模板方法也能守住过滤不变式，选组合是因为包装（缓冲、重试）更自然"
+   ],
+   "traps": [
+    "说『用继承更面向对象』却不能讲清包装/缓冲场景下的问题",
+    "为一个实现再加 IDestination 接口，属于过度抽象"
+   ],
+   "pushback": "如果面试官坚持要继承版，你怎么在不改过滤逻辑的前提下接受它？",
+   "diff": 2
+  },
+  {
+   "id": "logsvc-04",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「多个线程同时调用 logger.info()，要求同一个目的地上每条记录的字节不能互相穿插。锁你放在哪？」",
+   "ask": "选一种加锁方案，并说明为什么它不会让一个慢目的地拖垮别的目的地。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Logger.log() 加 synchronized，所有调用串行",
+     "tier": "bad",
+     "why": "磁盘慢时连控制台也被阻塞，还把无需加锁的格式化串行化了。"
+    },
+    {
+     "id": "b",
+     "text": "每个 Destination 一把锁，只包 sink.write；过滤和格式化在锁外",
+     "tier": "great",
+     "why": "锁与受保护资源同在，互不拖累，临界区最小。"
+    },
+    {
+     "id": "c",
+     "text": "不加锁，依赖 stdout 和文件本身的写入是原子的",
+     "tier": "bad",
+     "why": "多线程同时写缓冲，字节会交错；『系统调用原子』不能当作应用层保证。"
+    },
+    {
+     "id": "d",
+     "text": "每个 Logger 调用创建一个全新的 Destination 副本，各用各的",
+     "tier": "bad",
+     "why": "同一个文件句柄被多份副本共享时仍会竞争，反而浪费资源。"
+    }
+   ],
+   "correct": "b",
+   "answer": "每个 Destination 一把锁，临界区只包 sink.write。共享状态是各自的文件句柄 / stdout 缓冲，锁应该跟着被保护的资源走；过滤和格式化用的是不可变的 LogRecord 和纯函数式 Formatter，不需要锁，放在锁外。这样磁盘写慢只阻塞写同一文件的线程，控制台输出照常。Logger.log() 上的全局锁最简单，但慢文件会堵住所有目的地，还把不需要锁的格式化也串行化了。",
+   "must": [
+    "说出共享状态在各目的地的 sink 上，所以锁属于 Destination",
+    "说出全局锁会让慢目的地阻塞其它目的地",
+    "说出过滤/格式化不需要锁，因为 record 不可变、formatter 无状态"
+   ],
+   "bonus": [
+    "指出锁内格式化只是更简单，只有格式化昂贵且争用高时才值得挪出"
+   ],
+   "traps": [
+    "说『synchronized 整个 log() 最安全，所以最好』而不谈代价",
+    "把锁放在 Logger 上，理由只是『线程安全是 logger 的事』"
+   ],
+   "pushback": "如果格式化很贵（比如序列化一个大对象），你会把格式化也放进锁里吗？",
+   "diff": 2
+  },
+  {
+   "id": "logsvc-05",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「磁盘满了，FileSink.write 每次都抛 IOException。Destination.write 的 catch 里你怎么处理？」",
+   "ask": "选一个处理方式，并说明它对调用方和对运维分别意味着什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "不 catch，让异常一路抛出 Logger.log()",
+     "tier": "bad",
+     "why": "后面的目的地丢记录，业务代码被日志故障搞崩。"
+    },
+    {
+     "id": "b",
+     "text": "catch 后什么都不做",
+     "tier": "good",
+     "why": "不崩调用方，也不影响别的目的地，但失败完全不可见。"
+    },
+    {
+     "id": "c",
+     "text": "catch 后往 stderr 写一行诊断，然后正常返回",
+     "tier": "great",
+     "why": "隔离故障又留下信号，生产 logger 的通行做法。"
+    },
+    {
+     "id": "d",
+     "text": "catch 后把异常包装成 RuntimeException 抛给 Logger 去统一处理",
+     "tier": "bad",
+     "why": "Logger 循环仍被打断，本质和不 catch 一样。"
+    }
+   ],
+   "correct": "c",
+   "answer": "捕获异常，不让它传出 Destination.write，同时往 stderr 打一行诊断。让异常传播会中断 Logger.log() 的循环，后面的目的地收不到记录，还可能把日志问题变成业务 try/catch 里的 payment 问题；吞掉但不吭声，文件已经空了三天也没人知道。stderr 诊断两头兼顾，生产里要对诊断本身限频（只打第一次或退避），免得每条记录一行刷屏。stderr 也坏了就只能接受沉默。",
+   "must": [
+    "说出 logger 不能把自己的失败抛给调用方",
+    "说出一个目的地失败不能影响其它目的地",
+    "说出纯吞掉会静默失败，所以要带诊断，并提到诊断需要限频"
+   ],
+   "bonus": [
+    "提到 Log4j StatusLogger / Python logging 的 stderr 默认行为"
+   ],
+   "traps": [
+    "说『抛出去让调用方处理，这样最诚实』",
+    "说『catch 里空着最简单就行』而不意识到静默失败"
+   ],
+   "pushback": "诊断本身每条记录一行，会出什么问题？",
+   "diff": 2
+  },
+  {
+   "id": "logsvc-06",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人写的 Destination.write：\n  write(record):\n    if record.level < minLevel: return\n    lock.acquire()\n    formatted = formatter.format(record)\n    sink.write(formatted)\n    lock.release()\n某天磁盘满了，FileSink.write 开始抛 IOException。",
+   "ask": "指出这段代码在磁盘故障时会怎样、哪些线程受影响、怎么修。",
+   "answer": "没有 try/finally：sink.write 抛异常时 lock.release() 被跳过，锁永远不释放，之后所有写这个目的地的线程都卡在 lock.acquire() 上，应用里每个调 logger 的线程都会挂死——一个磁盘故障变成全站卡死。修法：acquire 之后立刻 try { sink.write } catch { stderr 诊断 } finally { release }。另外 format 可以挪到锁外，缩小临界区。",
+   "must": [
+    "指出异常路径不会释放锁，后续线程全部死等",
+    "给出 try/finally（异常时也释放）",
+    "说明故障后果是调用 logger 的业务线程被拖死"
+   ],
+   "bonus": [
+    "指出 lock 的 try 要紧跟 acquire，中间不能放可能抛异常的代码"
+   ],
+   "traps": [
+    "说加个超时重试就行，不解决没释放锁的根因",
+    "只说『要捕获异常』却没提到锁"
+   ],
+   "pushback": "修好后，format 放锁里还是锁外？取舍是什么？",
+   "diff": 1
+  },
+  {
+   "id": "logsvc-07",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人的 Logger 和 Destination：\n  class Logger:\n    destinations = new ArrayList()      // 提供 addDestination(d)\n    log(level, msg):\n      for d in destinations: d.write(level, msg)\n  class Destination:\n    write(level, msg):\n      record = new LogRecord(now(), level, msg, currentThread().name)\n      ...\n需求是配置只在启动时设置一次。",
+   "ask": "这段设计有哪些问题？分别会造成什么后果、怎么改。",
+   "answer": "两个问题。一是时间戳和线程名在每个 Destination 里各取一次：同一次 log() 的记录在控制台和文件里时间戳差几微秒，也有『写进文件时已经不在原线程』的风险（异步化后线程名就错了）；应在 Logger.log() 顶部只构造一次 LogRecord，再把同一个不可变对象交给所有目的地。二是 destinations 是可变 ArrayList 且开放 addDestination：并发迭代时有人 add 会抛 ConcurrentModificationException 或读到半更新状态；需求本来是静态配置，构造时复制成不可变列表、不提供 add，迭代就无需任何锁。",
+   "must": [
+    "指出 now()/线程名应在 Logger.log() 顶部只取一次，所有目的地共享同一 record",
+    "指出可变列表在并发迭代下会出错，需求静态所以应不可变",
+    "说出不可变列表让迭代无需加锁"
+   ],
+   "bonus": [],
+   "traps": [
+    "说给 ArrayList 外面套 synchronized 就完事，没意识到需求本不需要可变",
+    "认为时间戳差几微秒无所谓而放过线程名问题"
+   ],
+   "pushback": "如果产品真要运行时增删目的地，你的方案怎么改？",
+   "diff": 2
+  },
+  {
+   "id": "logsvc-08",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：「我们要给文件目的地加异步写：log() 只把记录放进有界队列，一个 worker 线程负责写盘。」线上数据：应用峰值每秒 20,000 条日志；磁盘偶尔卡顿时 worker 只能每秒写 5,000 条，卡顿一般持续 3 秒；每条记录约 200 字节。",
+   "ask": "先估算一次 3 秒卡顿期间队列会积压多少条、占多少内存，再说队列容量怎么定、满了怎么办。",
+   "answer": "积压速度 = 20,000 − 5,000 = 15,000 条/秒，3 秒共 45,000 条，约 45,000 × 200 B ≈ 9 MB。容量至少要放得下这个量级，实际留 2 倍余量取 10 万条左右（约 20 MB），内存很便宜。队列满了要决定策略：阻塞生产者会让异步失去意义；丢最新 + 往 stderr 报丢了多少条是多数 logger 的默认；丢最旧或抛异常各有问题。还要说明 shutdown 时要 drain 队列，否则缓冲里的记录随进程退出丢失。",
+   "must": [
+    "算出积压条数 ≈ (20,000−5,000)×3 = 4.5 万，量级正确",
+    "把条数换算成内存（约 9 MB）并留余量定容量",
+    "说出满队列的策略取舍（阻塞/丢新/丢旧/抛异常）并选一个"
+   ],
+   "bonus": [
+    "提到 shutdown 时先停收、再 drain、再 join worker"
+   ],
+   "traps": [
+    "把容量定成 100 条或 100 万条而没有依据",
+    "说无界队列最保险——卡顿变长时会 OOM"
+   ],
+   "pushback": "如果卡顿持续 60 秒，同样的队列会怎样？你还会选丢新吗？",
+   "diff": 2,
+   "num": {
+    "value": 45000,
+    "unit": "条（3 秒卡顿期间的积压）",
+    "tol": 0.25,
+    "facts": [
+     "峰值生产 20,000 条/秒",
+     "卡顿时消费 5,000 条/秒",
+     "卡顿持续 3 秒"
+    ]
+   }
+  },
+  {
+   "id": "logsvc-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：「FileSink 每次 write 后都 flush，磁盘 IOPS 扛不住。我们想用缓冲。」参数：平均每秒 10,000 条日志，每条约 200 字节，缓冲区 64 KB，缓冲写满就刷盘（另外设最长间隔兜底）。",
+   "ask": "先算每秒约多少次刷盘，再算进程崩溃时最坏会丢多少条日志，最后说明为什么还需要一个『最长间隔』。",
+   "answer": "吞吐 = 10,000 × 200 B = 2 MB/s；64 KB 缓冲每 ≈ 33 ms 写满，所以约 31 次刷盘/秒，比『每条一次 flush』的 10,000 次少了 300 多倍。崩溃时缓冲里最多约 64 KB ÷ 200 B ≈ 330 条丢失（约 33 ms 的日志）。仅靠『写满才刷』在低流量时可能几分钟都不刷，崩溃前最后的线索全在内存里，所以要加一个最长间隔（如 1 秒）强制刷盘，并让 ERROR/FATAL 级别立刻 flush。",
+   "must": [
+    "算出约 30 次/秒的刷盘量级，并与逐条 flush 对比",
+    "算出崩溃最多丢 ~300 条（缓冲/记录大小）",
+    "说明低流量时只靠写满触发会让最近日志长时间不落盘，所以要定时刷"
+   ],
+   "bonus": [
+    "提到 fsync 与 flush 的区别：flush 只到 OS 缓存，掉电仍可能丢"
+   ],
+   "traps": [
+    "说缓冲越大越好，不提崩溃丢失",
+    "默认语言的 close 时才 flush 就够了"
+   ],
+   "pushback": "哪些日志必须绕过缓冲、写完立刻 flush？",
+   "diff": 2,
+   "num": {
+    "value": 31,
+    "unit": "次刷盘/秒",
+    "tol": 0.3,
+    "facts": [
+     "10,000 条/秒，每条约 200 字节",
+     "缓冲区 64 KB，写满即刷",
+     "忽略定时兜底刷盘"
+    ]
+   }
+  },
+  {
+   "id": "logsvc-10",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "候选人把 format() 放在锁外、sink.write() 放在锁内。面试官：「格式化也是写日志的一部分，为什么不把整个 write 都放进锁里？更简单，也不会有人质疑。」",
+   "ask": "为这个选择辩护，并说清楚什么情况下你会接受面试官的做法。",
+   "answer": "格式化只读不可变的 LogRecord、Formatter 是无状态纯函数，没有共享可变状态，不需要保护；放锁外让多个线程并行格式化，只有真正碰共享资源的 sink.write 串行，临界区最小。把它放进锁里更简单，在格式化很便宜（拼一行字符串）或争用很低时吞吐差异可忽略，也完全合理。当格式化昂贵（序列化大对象的 JSON）且同一目的地争用很高时，锁外格式化才有可测的收益。关键是能讲清这个取舍，两种答案都能过。",
+   "must": [
+    "说出 record 不可变、formatter 纯函数，所以无需锁",
+    "说出锁内格式化会把可并行的工作串行化",
+    "承认在格式化便宜或争用低时锁内版本也可接受"
+   ],
+   "bonus": [],
+   "traps": [
+    "说『锁越小越好』却不说明为什么这里安全",
+    "声称锁外格式化一定更快，不考虑场景"
+   ],
+   "pushback": "如果将来 Formatter 加了一个有内部状态的缓存，这个选择还成立吗？",
+   "diff": 2
+  },
+  {
+   "id": "logsvc-11",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "实现完成后，面试官追问：「现在要加两样东西：一个 CSV 格式，一个把日志发到远程服务的目的地。你的设计各要改几处？再说一个你会怎么支持 com.app.service 这种层级的命名 logger。」",
+   "ask": "分别回答两个扩展要改哪几个类，以及层级 logger 你准备怎么做。",
+   "answer": "CSV 是新增一个 Formatter 实现，其余类零修改；远程目的地是新增一个 RemoteSink 实现，Destination、Logger 都不动——这正是 Formatter/Sink 两个接口的价值。层级 logger：给 Logger 加 name 和 parent 指针，前面放一个 LoggerFactory，用注册表按名字返回同一实例，按点号前缀找父节点、找不到就回到 root；有效级别/目的地沿父链回退。热路径上要缓存 effective level，配置变化时失效，避免每次 log() 爬父链；工厂是少数合理的全局状态。",
+   "must": [
+    "CSV 只新增一个 Formatter 实现，远程只新增一个 Sink 实现",
+    "层级 logger 需要 name + parent + 工厂注册表",
+    "说出要缓存有效级别避免热路径上爬父链"
+   ],
+   "bonus": [],
+   "traps": [
+    "说加 CSV 要改 Destination 和 Logger",
+    "说层级 logger 就是每个名字 new 一个独立 Logger，不共享配置"
+   ],
+   "pushback": "远程 sink 慢或不可用时，你会在哪一层加重试和缓冲？",
+   "diff": 2
+  },
+  {
+   "id": "logsvc-12",
+   "kind": "write",
+   "stage": "level",
+   "scene": "你面的是 Senior 岗，30 分钟里要把 Logger 做完。面试官最后问：「你觉得哪些点你必须主动讲，不用我问？」",
+   "ask": "列出你会主动讲到的 5 个点，每个点一句话理由。",
+   "answer": "主动讲：①Formatter 与 Sink 都是独立变化轴，用组合避免 N×M，并主动对比继承+模板方法；②时间戳和线程名在 Logger.log() 顶部只取一次，所有目的地共享同一个不可变 LogRecord；③每个 Destination 一把锁、只包 sink.write，说明为什么不用 Logger 全局锁，format 在锁外；④sink 抛异常要在 Destination 内捕获、写 stderr 诊断并保证 finally 释放锁，一个目的地故障不影响其它和调用方；⑤扩展：异步写（有界队列、单 consumer、溢出策略、shutdown drain）和层级 logger（注册表 + 有效级别缓存）。",
+   "must": [
+    "组合优于继承 + 能讲清取舍",
+    "锁的粒度和位置，以及异常时释放锁和故障隔离",
+    "捕获时间的位置和不可变 record",
+    "至少一个扩展（异步写 / 层级 logger）并说出代价"
+   ],
+   "bonus": [],
+   "traps": [
+    "只讲类图，不讲并发和失败路径",
+    "把所有扩展都实现一遍而没有时间验证"
+   ],
+   "pushback": "如果只剩 5 分钟，你会拿哪个场景做 verification？",
+   "diff": 3
+  },
+  {
+   "id": "logsvc-13",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "快问：为什么 Formatter 要从 Destination 里拆成独立接口？",
+   "ask": "选一个，并用一句话说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "生产环境里格式化和目的地通常由不同团队负责",
+     "tier": "bad",
+     "why": "组织归属不是类设计的依据。"
+    },
+    {
+     "id": "b",
+     "text": "JSON 序列化太复杂，不适合放在 Destination 的一个方法里",
+     "tier": "bad",
+     "why": "复杂度可以用私有方法解决，不是拆接口的原因。"
+    },
+    {
+     "id": "c",
+     "text": "格式和目的地类型独立变化，耦合会让类数量按 N×M 增长",
+     "tier": "great",
+     "why": "这就是正交变化轴用组合的标准理由。"
+    },
+    {
+     "id": "d",
+     "text": "Formatter 需要 Destination 无法暴露的线程局部上下文",
+     "tier": "bad",
+     "why": "Formatter 只需要 LogRecord，线程名已在 record 里。"
+    }
+   ],
+   "correct": "c",
+   "answer": "格式和目的地类型独立变化。如果把格式写在 Destination 里，每个 (格式, 输出) 组合都要一个类，两种格式×两种输出就是 4 个类，各加一种就是 9 个，组合是 N×M。拆成 Formatter 后，一个 Destination 通过构造参数组合任意格式，新增格式是新增一个实现。其它选项（不同团队负责、JSON 太复杂、需要线程局部上下文）都不是设计上的理由。",
+   "must": [
+    "说出格式与目的地独立变化",
+    "说出组合避免 N×M 类爆炸"
+   ],
+   "bonus": [],
+   "traps": [
+    "以『JSON 序列化太复杂』作为理由"
+   ],
+   "pushback": "Formatter 为什么可以被多个 Destination 共享同一个实例？",
+   "diff": 1
+  }
+ ]
+}

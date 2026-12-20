@@ -1,0 +1,381 @@
+{
+ "key": "lld__problem-breakdowns__inventory-management",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Inventory Management",
+ "title_zh": "库存管理系统",
+ "level": "hard",
+ "brief": "这题是『不变式 + 并发』：库存不能为负、调拨不能让货消失或重复、告警不能刷屏。核心判断是用最简单的粗粒度仓库锁，把读-改-写和告警收集放在同一临界区，调拨按序加双锁防死锁，而且回调一定在放锁后触发。预留和在途库存是自然的扩展。",
+ "challenges": [
+  {
+   "id": "lldinv-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：「设计一个库存管理系统，跟踪商品在多个仓库里的库存，能加库存、扣库存、仓库间调拨，低库存要告警。」",
+   "ask": "写出你要澄清的 5 个问题，每个说明答案如何改变设计，并写出最终的 in-scope / out-of-scope。",
+   "answer": "问：①仓库是启动时固定还是动态增删（固定，砍掉仓库生命周期）；②告警粒度（每个商品每个仓库各自的阈值，所以告警配置挂在 Warehouse 上）；③通知方式（可插拔回调，系统只负责触发，不负责发邮件）；④负库存（拒绝，扣减和调拨要校验且失败返回 false）；⑤并发（要线程安全，且同时有收货和发货，所以锁要从一开始就设计）。in-scope：加/扣库存、按商品+数量查哪些仓库能满足、调拨、低库存告警、禁止负库存、线程安全；out-of-scope：商品目录、订单与支付、持久化。",
+   "must": [
+    "问到告警是 per-product per-warehouse 并推出配置挂在 Warehouse",
+    "问到通知可插拔并推出 listener 接口",
+    "问到负库存拒绝与并发要求，并推出校验和锁",
+    "明确列出 out-of-scope（商品目录/订单/持久化）"
+   ],
+   "bonus": [],
+   "traps": [
+    "默认要做订单、支付和持久化",
+    "没问并发，写完单线程再补"
+   ],
+   "pushback": "『告警』和『调拨』在并发下各有什么最容易出错的地方？",
+   "diff": 1
+  },
+  {
+   "id": "lldinv-02",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "需求里的名词：Product、Warehouse、Inventory、Alert、Threshold、Listener、Manager。",
+   "ask": "列出你会建的实体，并回答：Product 为什么不建成类？告警的『阈值 + 回调』为什么要打包成一个小对象？",
+   "answer": "建：InventoryManager（入口，持有 warehouseId→Warehouse，负责跨仓库的编排：调拨、查可满足的仓库）、Warehouse（一个仓库的 productId→数量，守『不能为负』，持有自己的告警配置并在扣减后触发）、AlertConfig（阈值 + listener 的值对象）、AlertListener（回调接口，实现可以是邮件/webhook/日志）。Product 的目录在系统外，这里只需要一个 ID 当 key，没有行为也没有要守的规则。AlertConfig 把阈值和 listener 配对，List<AlertConfig> 一眼可读，不用 Map<int, Listener> 之类需要猜含义的并行结构。",
+   "must": [
+    "Warehouse 持有库存和告警配置，守不为负的不变式",
+    "Product 只是 key；AlertListener 是接口（Observer）",
+    "AlertConfig 把阈值与 listener 绑在一起的理由"
+   ],
+   "bonus": [],
+   "traps": [
+    "给 Product 建带库存的类，导致库存分散在商品对象里",
+    "让 InventoryManager 直接管告警配置"
+   ],
+   "pushback": "为什么告警配置放在 Warehouse 而不是 Manager？",
+   "diff": 1
+  },
+  {
+   "id": "lldinv-03",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「同一个仓库里，一边在收货 addStock，一边在发货 removeStock，还有人在改告警配置。你怎么让 Warehouse 线程安全？」",
+   "ask": "选一种加锁方案，并说明为什么它在这个题的规模下比更细的锁更合适。",
+   "options": [
+    {
+     "id": "a",
+     "text": "不加锁，靠 HashMap 本身",
+     "tier": "bad",
+     "why": "两个线程同时读到 20，各加 10 和 5，写回 30 和 25，丢了更新。"
+    },
+    {
+     "id": "b",
+     "text": "整个 InventoryManager 一把全局锁",
+     "tier": "good",
+     "why": "正确，但不同仓库的操作也互相阻塞，调拨以外没有理由跨仓库串行。"
+    },
+    {
+     "id": "c",
+     "text": "每个 Warehouse 一把锁，所有 public 方法（读写）在锁内完成",
+     "tier": "great",
+     "why": "临界区微秒级，简单可证明正确，仓库间并行。"
+    },
+    {
+     "id": "d",
+     "text": "每个 productId 一把锁，放在 ConcurrentHashMap 里按需创建",
+     "tier": "good",
+     "why": "吞吐更高，但锁生命周期难管，多商品操作要排序加锁，在本题规模下过度设计。"
+    }
+   ],
+   "correct": "c",
+   "answer": "每个 Warehouse 一把锁，所有读写 inventory 和 alertConfigs 的 public 方法（包括读）都用同一把。库存更新是 读-算-写，加库存和扣库存、告警检查要在同一临界区里完成，临界区只有几次 map 操作，微秒级；一个仓库每秒几百到几千次操作远不会成为瓶颈。按商品拆锁需要 ConcurrentHashMap、锁的生命周期管理，调拨涉及多个商品时又要锁顺序，复杂度高于收益，除非压测显示该锁是瓶颈。",
+   "must": [
+    "说出读-改-写必须在同一临界区",
+    "说出所有触碰共享状态的方法（含读）都要用同一把锁",
+    "说出细粒度锁的代价（锁管理、多商品死锁）及什么时候才值得"
+   ],
+   "bonus": [],
+   "traps": [
+    "说用 ConcurrentHashMap 就够了",
+    "一把全局锁锁住所有仓库"
+   ],
+   "pushback": "如果压测显示仓库锁成为瓶颈，你下一步具体怎么拆？",
+   "diff": 2
+  },
+  {
+   "id": "lldinv-04",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「调拨 transfer(product, from, to, qty)。要保证库存不凭空消失也不凭空出现，并发下也一样。」",
+   "ask": "选一种实现，并说明为什么另外两种在并发下会错。",
+   "options": [
+    {
+     "id": "a",
+     "text": "先 checkAvailability(from, qty)，通过后 removeStock，再 addStock",
+     "tier": "bad",
+     "why": "check 和 remove 之间别的线程可以先扣光，导致丢更新或幻影库存。"
+    },
+    {
+     "id": "b",
+     "text": "直接 removeStock，返回 true 再 addStock；不额外加锁",
+     "tier": "good",
+     "why": "去掉了 TOCTOU，但扣和加之间别人会看到库存凭空少了一块；add 失败还无法回滚。"
+    },
+    {
+     "id": "c",
+     "text": "按仓库 ID 排序后依次获取两个仓库的锁，在锁内扣源、加目标",
+     "tier": "great",
+     "why": "对外原子，排序加锁避免死锁。"
+    },
+    {
+     "id": "d",
+     "text": "先锁 from 再锁 to（按参数顺序），在锁内扣和加",
+     "tier": "bad",
+     "why": "A→B 和 B→A 并发会互相持有对方需要的锁，死锁。"
+    }
+   ],
+   "correct": "c",
+   "answer": "同时持有两个仓库的锁，并按固定顺序（比如仓库 ID 字典序）获取，在两把锁内完成『扣源仓库、加目标仓库』。这样从外部看是一个原子步骤，没有哪个时刻库存同时不在两边，也不会重复；固定顺序避免 A→B 与 B→A 两个调拨互相等待的死锁。要求锁可重入，否则内部调用 Warehouse 方法会自锁。代价是持锁期间两个仓库的其它商品也被阻塞。先检查 checkAvailability 再扣减，检查和扣减之间锁已释放，是经典 TOCTOU。",
+   "must": [
+    "说出 check 与 remove 分离会产生 TOCTOU，不能只靠先检查",
+    "说出需要同时持有两个仓库的锁才能原子",
+    "说出按固定顺序加锁防死锁，并提到可重入"
+   ],
+   "bonus": [],
+   "traps": [
+    "说只要检查返回值就够了，没提到中间状态可见",
+    "锁顺序按参数顺序，不排序"
+   ],
+   "pushback": "如果锁不可重入（比如 Python 的 threading.Lock），这个实现要怎么改？",
+   "diff": 3
+  },
+  {
+   "id": "lldinv-05",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「阈值是 10。库存从 12 扣到 8，要告警。接下来再扣到 5、3 呢？库存补回到 15 之后又掉到 9 呢？」",
+   "ask": "选一种告警触发规则，并说明它如何同时解决『重复轰炸』和『恢复后再次告警』。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每次变更后只要 newQty < threshold 就通知",
+     "tier": "bad",
+     "why": "库存 5 时每扣 1 个就通知一次，通知系统被淹没。"
+    },
+    {
+     "id": "b",
+     "text": "AlertConfig 里放 hasFired 标志，触发后置 true，库存回升到阈值以上再置 false",
+     "tier": "good",
+     "why": "能去重，但多了一份要在并发下维护的状态，且要处理补货时的复位。"
+    },
+    {
+     "id": "c",
+     "text": "比较扣减前后的库存：previous>=threshold 且 new<threshold 才触发",
+     "tier": "great",
+     "why": "无状态，去重和复位都是判断式本身的性质。"
+    },
+    {
+     "id": "d",
+     "text": "每分钟起一个定时任务扫描所有库存，低于阈值就通知",
+     "tier": "bad",
+     "why": "通知延迟，且同样会重复通知，还要全表扫描。"
+    }
+   ],
+   "correct": "c",
+   "answer": "只在『跨越阈值』时触发：previousQty >= threshold 且 newQty < threshold。12→8 触发；8→5、5→3 因为 previous 已经低于阈值，不再触发；补回 15 后 15→9 又满足条件，自然再次触发。不需要 hasFired 之类的状态位，规则自带复位。告警只会在扣减时产生，所以检查放在 removeStock，addStock 不需要。每次低于阈值都发会刷爆通知；带标志位的版本要在补货时手动复位，多一份状态也多一份并发问题。",
+   "must": [
+    "说出触发条件是 previous>=阈值 且 new<阈值",
+    "解释 8→5 不重复、补货后再次下穿能重新触发，无需状态位",
+    "说出告警只在扣减时检查，addStock 无需检查"
+   ],
+   "bonus": [],
+   "traps": [
+    "说每次低于阈值都通知更保险",
+    "在 addStock 里也做告警检查"
+   ],
+   "pushback": "阈值边界：刚好等于阈值的那一刻算低库存吗？你的判断式怎么写？",
+   "diff": 2
+  },
+  {
+   "id": "lldinv-06",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人为了线程安全，把仓库库存换成了 ConcurrentHashMap：\n  removeStock(productId, qty):\n    cur = inventory.getOrDefault(productId, 0)\n    if cur >= qty:\n      inventory.put(productId, cur - qty)\n      return true\n    return false\n同一商品库存 50，两个线程同时各扣 40。",
+   "ask": "写出会导致错误的线程交错，说出结果，以及怎么修。",
+   "answer": "线程 A、B 都读到 cur=50，都通过 cur>=40 的检查，A 写 10，B 也写 10，两次都返回 true，卖出 80 件而库存只少了 40，库存数据也被覆盖——这是扣库存的丢更新/超卖。ConcurrentHashMap 的每个方法单独线程安全，但 getOrDefault 和 put 两步之间没有原子性。修法：用仓库锁让检查、计算、写入在同一临界区；或者用 map.compute / computeIfPresent 在一个原子操作里完成『够就减，不够就不动』；这里还需要在同一原子动作里拿到旧值/新值给告警检查用。",
+   "must": [
+    "给出 A、B 都读到 50 的交错，两次都成功",
+    "指出 ConcurrentHashMap 单个方法安全不等于复合操作原子",
+    "修法：同一临界区或 compute 原子更新"
+   ],
+   "bonus": [
+    "给出 UPDATE ... SET qty = qty - ? WHERE qty >= ? 并检查影响行数"
+   ],
+   "traps": [
+    "只说『改成 AtomicInteger 就行』而没处理检查和扣减",
+    "说多线程时加 volatile"
+   ],
+   "pushback": "如果换成数据库存库存，同样的问题用哪条 SQL 解决？",
+   "diff": 2
+  },
+  {
+   "id": "lldinv-07",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人的调拨：\n  transfer(product, fromId, toId, qty):\n    from = warehouses[fromId]; to = warehouses[toId]\n    synchronized(from):\n      synchronized(to):\n        if !from.removeStock(product, qty): return false\n        to.addStock(product, qty)\n        return true\n线程 T1 执行 transfer(X, \"EAST\", \"WEST\", 10)，同时线程 T2 执行 transfer(X, \"WEST\", \"EAST\", 5)。",
+   "ask": "写出会发生什么、为什么它和扣库存丢更新是不同类型的 bug，并给出修法。",
+   "answer": "T1 先锁 EAST、T2 先锁 WEST，然后 T1 等 WEST、T2 等 EAST，互相持有对方要的锁，两个线程永远阻塞，而且会拖住所有要用到这两个仓库的操作——死锁。这是『加锁顺序不一致』，不是数据被覆盖。修法：统一加锁顺序，比如按 warehouseId 字典序，先锁小的再锁大的，去掉环形等待；同时若 from==to 要提前处理（两次锁同一个对象，可重入锁没事，不可重入会自锁）。",
+   "must": [
+    "指出两个调拨方向相反时各持一把锁互等，形成死锁",
+    "修法是全局一致的加锁顺序（如按 ID 排序）",
+    "说明这是死锁而非丢更新"
+   ],
+   "bonus": [],
+   "traps": [
+    "说加超时就解决了而不去解释根因",
+    "说用 tryLock 轮询就行，没说顺序"
+   ],
+   "pushback": "同一时刻有一百个仓库互相调拨，排序加锁够吗？还有什么别的风险？",
+   "diff": 2
+  },
+  {
+   "id": "lldinv-08",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人为了『在同一个临界区里保证告警不重复』，把监听器调用也放进了锁里：\n  removeStock(product, qty):\n    synchronized(this):\n      cur = inventory[product] ?: 0\n      if cur < qty: return false\n      inventory[product] = cur - qty\n      for cfg in alertConfigs[product]:\n        if cur >= cfg.threshold && cur - qty < cfg.threshold:\n          cfg.listener.onLowStock(id, product, cur - qty)   // EmailListener：同步调 SMTP，平均 800ms\n      return true",
+   "ask": "这段代码在生产上会出什么问题？说出至少两个后果，并给出修法。",
+   "answer": "listener 在持锁时执行：①邮件/webhook 是网络 I/O，每次告警把仓库锁占 0.8 秒，期间这个仓库所有的收发货全部排队，库存操作的延迟被告警拖垮；②listener 如果回调仓库（比如 getStock 取库存做邮件正文，或调 manager.transfer 补货），在不可重入锁下直接自锁，在 transfer 涉及另一个仓库时还可能与别的线程形成死锁。修法：持锁时只做快速内存工作——更新库存并收集『要触发哪些告警』，放出锁之后再逐个调用 listener；也可以把告警投递到队列由独立线程消费。",
+   "must": [
+    "指出持锁调 I/O 会把仓库锁占满，阻塞所有收发货",
+    "指出 listener 回调进库存会自锁或死锁",
+    "给出『持锁收集、放锁后触发』的修法"
+   ],
+   "bonus": [
+    "指出放锁后触发时库存可能已再次变化，回调里读到的数量要以参数传入的 newQty 为准"
+   ],
+   "traps": [
+    "说把邮件改成异步就行但仍在锁内调用",
+    "说告警失败要回滚库存"
+   ],
+   "pushback": "放锁后再触发，会引入哪种新的不一致？你能接受吗？",
+   "diff": 3
+  },
+  {
+   "id": "lldinv-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官追问扩展：「加一个预留（reservation）。顾客点结算时先预留库存，付款成功才真扣，超时自动释放。」某商品仓库里有 20,000 件；结算开始速率平均 5 单/秒；其中 60% 的人放弃，放弃的人要占满预留超时 10 分钟才释放，另外 40% 平均 60 秒完成付款。",
+   "ask": "先估算任何时刻平均有多少件库存处于被预留状态，占库存多少；再说如果超时改成 5 分钟会变成多少，以及你怎么选超时。",
+   "answer": "平均预留持有时间 = 0.6 × 600 s + 0.4 × 60 s = 384 s；稳态被预留件数 = 到达率 × 持有时间 = 5 × 384 ≈ 1,920 件，约占 20,000 的 9.6%。超时改 5 分钟：0.6×300+0.4×60 = 204 s，约 1,020 件，被占用的库存几乎减半。超时太短会掐断真实在付款的顾客，太长会把库存锁给放弃的人；一般 5–15 分钟，并考虑给『付款已在进行中』一个宽限。热销品（限量）的预留占比会远高于 10%，此时公平性比转化率更重要。",
+   "must": [
+    "用 到达率×持有时间 估出约 1,900 件（量级对）",
+    "算出换成 5 分钟后的占用，并比较",
+    "说出超时是业务取舍：太短误伤付款中的顾客，太长压住库存"
+   ],
+   "bonus": [
+    "提到 available = inventory − reserved，且确认时要再检查是否已过期"
+   ],
+   "traps": [
+    "把 5 单/秒 × 600 s 直接当成占用，忽略 40% 很快完成",
+    "认为预留不占库存，只是标记"
+   ],
+   "pushback": "过期的预留是靠后台扫描释放还是读取时惰性判断？各有什么风险？",
+   "diff": 2,
+   "num": {
+    "value": 1920,
+    "unit": "件（平均被预留的库存）",
+    "tol": 0.3,
+    "facts": [
+     "结算开始速率 5 单/秒",
+     "60% 放弃并占满 10 分钟超时",
+     "40% 平均 60 秒完成付款"
+    ]
+   }
+  },
+  {
+   "id": "lldinv-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "你用『每个仓库一把锁』。面试官：「这个锁会不会成为瓶颈？拿数字说话。」临界区只有几次 map 操作，实测约 5 微秒；一个仓库的高峰是每秒 3,000 次库存操作（收货+发货+查询）。另外，有同事想在锁内同步调用平均 20 ms 的告警 webhook。",
+   "ask": "算出锁的吞吐上限和利用率；再算同事的做法下吞吐上限会掉到多少，说明你的结论。",
+   "answer": "单锁吞吐上限 ≈ 1 ÷ 5 µs = 200,000 次/秒，3,000 次/秒的负载利用率只有 1.5%，不是瓶颈，所以粗粒度锁是对的。若告警 webhook 在锁内同步 20 ms，每次告警期间锁被占 20 ms，其间的操作都要排队：即使只有这一类操作，上限也降到 1 ÷ 20 ms = 50 次/秒，远低于 3,000，高峰期会排起长队。结论：保持粗锁，但锁内只做内存操作，把回调挪到锁外；而不是为了『性能』去拆细锁。",
+   "must": [
+    "算出 ≈200,000 次/秒的上限和 ~1.5% 的利用率",
+    "算出锁内 20 ms 时上限 ≈50 次/秒",
+    "结论：粗锁没问题，问题在锁内做 I/O，应该移到锁外"
+   ],
+   "bonus": [],
+   "traps": [
+    "说锁一定是瓶颈要拆成每商品一把锁",
+    "忽略锁内 I/O 的影响，只谈 map 操作"
+   ],
+   "pushback": "告警很少（一天几次）的话，锁内同步调 webhook 就没问题了吗？",
+   "diff": 2,
+   "num": {
+    "value": 200000,
+    "unit": "次/秒（单把仓库锁的吞吐上限）",
+    "tol": 0.3,
+    "facts": [
+     "临界区约 5 微秒",
+     "一个仓库高峰 3,000 次操作/秒",
+     "忽略锁获取本身的开销"
+    ]
+   }
+  },
+  {
+   "id": "lldinv-11",
+   "kind": "write",
+   "stage": "deep",
+   "scene": "面试官：「现在两个顾客都看到『还剩 1 件』，都在填支付信息，第一个付了，第二个 45 秒后才被告知缺货。怎么改？」",
+   "ask": "写出你的预留（reservation）设计：加哪些状态和方法、可用库存怎么算、过期怎么处理、确认和超时的竞争怎么处理。",
+   "answer": "Warehouse 增加 reserved: productId→数量，以及 reservations: id→(productId, quantity, expiresAt)。available = inventory − reserved，checkAvailability 和 reserveStock 都按 available 判断，第二个顾客点结算时立刻看到缺货。reserveStock 在锁内检查 available 并写入 reservation；confirmReservation 在锁内检查未过期，才真正扣 inventory 并减 reserved；releaseReservation 只减 reserved 并删记录。过期靠后台任务定期扫描释放，扫描和 release 都要在同一把锁里，并且 confirm 要自行检查 expiresAt，避免扫描器还没跑到时就确认了一个已过期的预留。超时是业务取舍，常见 5–15 分钟。",
+   "must": [
+    "available = inventory − reserved，检查与预留在同一临界区",
+    "confirm 扣真实库存并释放预留，release 只释放预留",
+    "说出过期处理（后台扫描）及 confirm 时再检查过期",
+    "说出超时长度的取舍"
+   ],
+   "bonus": [],
+   "traps": [
+    "只加一个 boolean 的 locked 标志",
+    "预留时直接扣 inventory，之后超时再加回来，却没有保证过期回收的原子性"
+   ],
+   "pushback": "确认和过期扫描同时发生在同一个预留上，会怎样？怎么保证只发生一次？",
+   "diff": 2
+  },
+  {
+   "id": "lldinv-12",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：「调拨你做成了『原子瞬移』，可现实里货在卡车上要 3–5 天。这期间库存算谁的？」",
+   "ask": "你怎么建模在途库存？为什么比『调拨只是一个操作』更好？",
+   "answer": "把 Transfer 建成一个可以暂存库存的一等实体，和 Warehouse 一起实现 InventoryHolder 接口：发起调拨时从源仓库 removeStock，并创建 Transfer 持有这批货；到货时对目标仓库 addStock 并删除 Transfer；取消则退回源仓库。好处：任何时刻 sum(所有仓库 + 所有在途 Transfer) 等于系统总库存，库存永远有归属，不会『消失』；在途货不计入任何仓库的可用库存，避免被超卖；还能查每件货在哪。代价是多了一个实体和状态流转（创建/完成/取消）。",
+   "must": [
+    "说出库存在途时既不属于源也不属于目标，需要有归属的容器",
+    "Transfer 与 Warehouse 共用 InventoryHolder，总量守恒可核对",
+    "在途货不计入可用库存"
+   ],
+   "bonus": [],
+   "traps": [
+    "把在途做成源仓库的一个 inTransit 计数器，之后无法追踪每笔调拨",
+    "认为瞬时原子调拨够用，不用建模"
+   ],
+   "pushback": "到货失败（货损）时，Transfer 里的库存怎么对账？",
+   "diff": 3
+  },
+  {
+   "id": "lldinv-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "你面的是 Senior，面试官只给了四十分钟。",
+   "ask": "列出你必须主动讲到的点（至少 5 个），并说出你会在 verification 阶段拿哪两个并发场景来检验。",
+   "answer": "必须主动讲：①Manager/Warehouse/AlertConfig/AlertListener 的职责边界，Product 只是 key；②Warehouse 一把锁，所有读写都在锁内，读-改-写不可拆，并解释为什么不先上按商品的锁；③transfer 的 TOCTOU 和双锁按序获取（以及可重入前提）；④告警用跨越阈值判断，且回调在放锁后触发，原因是 I/O 与回调重入；⑤扩展：预留（available=inventory−reserved，过期处理）和在途调拨。验证场景：A→B 与 B→A 两个并发调拨（测死锁）；两个线程同时扣最后一批库存（测超卖与告警只触发一次）。",
+   "must": [
+    "讲到调拨加锁顺序与死锁",
+    "讲到告警在锁外触发",
+    "讲到 check-then-act 与读改写的原子性",
+    "给出两个并发验证场景并推演结果"
+   ],
+   "bonus": [],
+   "traps": [
+    "只讲单线程类图",
+    "把所有锁都换成无锁结构以显得高级"
+   ],
+   "pushback": "如果面试官要你把仓库锁拆成每商品一把，你怎么做、会引入什么新问题？",
+   "diff": 3
+  }
+ ]
+}

@@ -1,0 +1,347 @@
+{
+ "key": "lld__in-a-hurry__delivery",
+ "section": "lld",
+ "group": "in-a-hurry",
+ "title": "Delivery Framework",
+ "title_zh": "LLD 交付框架",
+ "level": "easy",
+ "brief": "五步交付框架：澄清需求、实体与关系、类设计、实现、扩展，每步有时间预算。要带走的是节奏感，以及『规则跟着状态走』和『从需求推出状态和方法』这两条判断。",
+ "challenges": [
+  {
+   "id": "llddlv-01",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：Design a coffee machine，能做 coffee 和 espresso。",
+   "ask": "按交付框架的第一步，写出你的需求清单（4–5 条）和 Out of Scope（3 条），并说明哪条需求最影响类设计。",
+   "answer": "需求：①选择饮品（coffee / espresso）并出品；②原料不足时拒绝并给出原因；③出品后扣减原料；④查询各原料余量并可补货；⑤无效操作（未选饮品、机器忙）被拒绝。Out of Scope：UI、支付、网络/远程监控。最影响设计的是『多种饮品配方不同』：它决定要不要有 Recipe/Drink 抽象，而不是在机器里写 if-else。需求要能和后面的状态与方法一一对应。",
+   "must": [
+    "需求覆盖主要操作、规则/结束条件、错误处理",
+    "明确写出 Out of Scope",
+    "指出哪条需求会驱动类设计并说明原因"
+   ],
+   "bonus": [],
+   "traps": [
+    "把需求写成『高可用、低延迟』",
+    "没有 Out of Scope"
+   ],
+   "pushback": "如果面试官说要加『糖量可选』，需求清单哪一条要改？",
+   "diff": 1
+  },
+  {
+   "id": "llddlv-02",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "需求里写着：停车场有楼层、车位、车辆、车牌号、车辆颜色、入场票据。你要决定哪些做成独立实体。",
+   "ask": "选一种建模方式，并说明依据的过滤规则。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每个名词一个类：Floor、Spot、Vehicle、LicensePlate、Color、Ticket 全部独立建类",
+     "tier": "bad",
+     "why": "LicensePlate、Color 只是信息，建成类只会碎片化"
+    },
+    {
+     "id": "b",
+     "text": "只建 ParkingLot 一个类，其余全部写成它的字段和方法",
+     "tier": "bad",
+     "why": "职责混在一起，规则无法局部修改"
+    },
+    {
+     "id": "c",
+     "text": "先画完整的车辆继承树（Vehicle→Car→SUV…）再说别的",
+     "tier": "good",
+     "why": "会过早陷入继承，类的数量和层次都没必要"
+    },
+    {
+     "id": "d",
+     "text": "有状态或要执行规则的才建实体（Lot、Spot、Ticket），车牌和颜色作为 Vehicle 的字段",
+     "tier": "great",
+     "why": "符合实体过滤规则，数量克制，职责清晰"
+    }
+   ],
+   "correct": "d",
+   "answer": "过滤规则：如果东西有会变化的状态或要执行规则，就是实体；如果只是附在别的对象上的信息，就是字段。所以 ParkingSpot（占用/空闲）、Ticket（有效/已缴费）、ParkingLot（orchestrator）是实体，车牌号、颜色是 Vehicle 的字段。全部名词建类会让类数膨胀、方法碎片化；全塞进一个类会让职责混乱。",
+   "must": [
+    "说出『有状态/规则的建实体，纯信息当字段』",
+    "把车牌、颜色降为字段",
+    "指出过度拆分与全塞一个类的各自代价"
+   ],
+   "bonus": [],
+   "traps": [
+    "每个名词一个类",
+    "一开始就画完整继承树"
+   ],
+   "pushback": "Floor 要不要成类？什么条件下才要？",
+   "diff": 1
+  },
+  {
+   "id": "llddlv-03",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "Tic Tac Toe 的 makeMove 实现如下：\nmakeMove(player, row, col)\n    if board.cells[row][col] != EMPTY\n        return false\n    board.cells[row][col] = player.mark\n    currentPlayer = (player == playerX) ? playerO : playerX\n    if board.checkWin(row, col, player.mark)\n        state = WON\n        winner = currentPlayer\n    return true",
+   "ask": "找出至少 4 个问题，并说明怎么改。",
+   "answer": "①没检查 state != IN_PROGRESS，游戏结束后还能继续落子。②没检查 player == currentPlayer，不该走的人也能走。③先切换 currentPlayer 再设置 winner = currentPlayer，赢家被写成了对手。④没有平局判断（board.isFull）。⑤Game 直接读写 board.cells，把『格子是否被占』这个数据规则放在了 orchestrator 里；应该由 Board 提供 canPlace/placeMark，Game 只负责流程规则（状态、轮次）。用具体场景走一遍（X 先手在 (0,0)、O 在 (1,1)…）就能发现③。",
+   "must": [
+    "指出缺少状态和轮次校验",
+    "指出 winner 在切换玩家之后赋值，赢家错误",
+    "指出没有平局处理",
+    "说明格子占用规则应属于 Board"
+   ],
+   "bonus": [
+    "点出这就是『Tell, Don't Ask』：不要从外面读 cells 自己判断"
+   ],
+   "traps": [
+    "只说『缺少注释』『变量名不好』"
+   ],
+   "pushback": "你怎么用 1–2 分钟的 walkthrough 证明修好了？",
+   "diff": 2
+  },
+  {
+   "id": "llddlv-04",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "你已经列好了实体：Game、Board、Player，现在进入类设计，剩下大约 10–15 分钟。",
+   "ask": "选一种推进顺序，并说明为什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "从最底层开始：先把 Cell 的所有字段、getter、setter 写完，再逐层往上",
+     "tier": "bad",
+     "why": "容易写出用不上的接口，也看不到整体"
+    },
+    {
+     "id": "b",
+     "text": "先写所有类的全部 getter 和 setter，再决定业务方法",
+     "tier": "bad",
+     "why": "getter/setter 不是行为，设计会变成数据袋"
+    },
+    {
+     "id": "c",
+     "text": "先设计数据库表，再让每个类对应一张表",
+     "tier": "bad",
+     "why": "存储不在范围内，LLD 讨论的是内存中的对象"
+    },
+    {
+     "id": "d",
+     "text": "先写 Game（状态和行为都从需求推出），再依次下钻到 Board、Player",
+     "tier": "great",
+     "why": "自顶向下，每个成员都有需求依据"
+    }
+   ],
+   "correct": "d",
+   "answer": "应该自顶向下：先从 orchestrator（Game）开始，对照需求列出它要记住的状态（board、两位玩家、currentPlayer、state、winner）和要暴露的行为（makeMove、getState…），再下钻到 Board、Player。这样每个类的状态和方法都能追溯到某条需求，避免凭空猜测和臃肿。从最底层 Cell 写起或先写所有 getter/setter，容易写出一堆没用的接口；谈数据库表则偏离了范围。",
+   "must": [
+    "自顶向下，从 orchestrator 开始",
+    "状态和方法都从需求推出，而不是猜",
+    "每个类回答『记住什么』和『做什么』两个问题"
+   ],
+   "bonus": [],
+   "traps": [
+    "先把所有 getter/setter 写完",
+    "先写最底层的小类"
+   ],
+   "pushback": "Player 要不要成为类？它的状态和行为是什么？",
+   "diff": 1
+  },
+  {
+   "id": "llddlv-05",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你把『这个格子是否被占』放在 Board，把『现在能不能下棋（游戏是否结束、轮到谁）』放在 Game。为什么不都放在 Game，反正 Game 持有 Board？",
+   "ask": "为你的职责划分辩护，并说出这条规则的名字。",
+   "answer": "规则应该跟着拥有相关状态的对象走：格子是否被占是 Board 自己的数据规则，由 Board 暴露 canPlace/placeMark，调用方不需要也不应该知道内部是二维数组还是别的结构。而『当前操作能不能进行』是流程和生命周期规则，属于 orchestrator Game。这就是 encapsulation / Tell, Don't Ask：对象管理自己的状态，对外暴露行为而不是 getter 让别人替它做判断。这样棋盘从 3×3 改成别的结构时 Game 不用动。",
+   "must": [
+    "数据规则归拥有数据的实体，流程规则归 orchestrator",
+    "说出 Tell, Don't Ask / encapsulation",
+    "用改变内部结构时影响范围来说明好处"
+   ],
+   "bonus": [],
+   "traps": [
+    "说『都放 Game 就行，反正更简单』而不讨论耦合"
+   ],
+   "pushback": "如果 Game 里出现 board.getCells()[r][c]，你会怎么看？",
+   "diff": 2
+  },
+  {
+   "id": "llddlv-06",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：请你用标准 UML 把类图画出来，要标注可见性、多重性和依赖类型。",
+   "ask": "说明你怎么回应，并解释为什么你更倾向简化的类表示。",
+   "answer": "先礼貌地问：『我可以用简化的类表示法吗？列出每个类的状态、方法和主要关系』。大多数面试官会同意。理由：现代团队在代码里做设计，stub 出类和接口就能评审；UML 慢、容易把时间花在符号上，而面试的目标是交流想法和处理反馈。如果对方坚持，就照做，不要争论。",
+   "must": [
+    "先询问是否可用简化表示而不是直接拒绝",
+    "说明简化表示足以表达结构、关系、关键方法",
+    "面试官坚持时配合"
+   ],
+   "bonus": [],
+   "traps": [
+    "表示 UML 完全没用，拒绝画",
+    "直接花 10 分钟追求符号完全正确"
+   ],
+   "pushback": "你会在白板上怎样表示 Game 持有两个 Player？",
+   "diff": 1
+  },
+  {
+   "id": "llddlv-07",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "你已经写出 makeMove 的伪代码，还剩 2 分钟。",
+   "ask": "设计一个 walkthrough：选一个具体场景逐步走一遍，说出你要跟踪哪些状态，以及这样能抓出哪几类 bug。",
+   "answer": "选一个非平凡场景：X(0,0)、O(1,1)、X(0,1)、O(2,2)、X(0,2)。逐步记录 board、currentPlayer、state、winner。能抓到的 bug：忘记切换玩家、赢家赋值错、获胜条件没触发或触发过早、状态转换顺序错误、结束后仍接受落子。走完要明确说出每一步之后的状态，发现问题当场修，这是积极信号。重点是证明代码对，而不是找语法错误。",
+   "must": [
+    "选具体场景逐步记录状态",
+    "列出能抓到的至少 3 类逻辑 bug",
+    "发现错误当场改并说出来"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说『我再读一遍代码』",
+    "走查时只描述代码，不记录状态"
+   ],
+   "pushback": "如果走查中发现平局没处理，你怎么改？",
+   "diff": 1
+  },
+  {
+   "id": "llddlv-08",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：Tic Tac Toe 如果扩展成 N×N（N=1000，连成一整行/列/对角线才算赢），你的 checkWin 现在是每次落子后全盘扫描所有行、列、两条对角线。",
+   "ask": "先算：一次落子后全盘扫描要读多少个格子？再给出只检查落子所在行/列/对角线的读取次数，并说明你会怎样把它降到 O(1)。",
+   "answer": "全盘：行 N 条 + 列 N 条 + 对角线 2 条 = 2N+2 = 2002 条线，每条 N=1000 格，约 2,002,000 ≈ 200 万次读取/每步。只检查落子所在的行、列和（若在上面）两条对角线：最多 4 条线 × 1000 = 4000 次，约少 500 倍。再进一步给每行、每列、两条对角线各维护一个按玩家计数的计数器，落子时只做 ≤4 次更新，检查是否等于 N，就是 O(1)。设计上，这要求所有落子都经过 Board 的一个入口，计数器才不会失步。",
+   "must": [
+    "算出全盘扫描约 200 万次读取",
+    "只检查相关线或用计数器降到常数",
+    "指出需要统一的落子入口来维护计数器"
+   ],
+   "bonus": [],
+   "traps": [
+    "认为 N 变大只要换更快的机器",
+    "把 N×N 当成无需重新设计的小改动"
+   ],
+   "pushback": "如果还要支持 undo，计数器怎么回退？",
+   "diff": 2,
+   "num": {
+    "value": 2000000,
+    "unit": "次格子读取",
+    "tol": 0.3,
+    "facts": [
+     "棋盘 N=1000",
+     "每步后扫描所有行、列和两条对角线",
+     "每条线 N 个格子"
+    ]
+   }
+  },
+  {
+   "id": "llddlv-09",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：我们要给棋类服务加 undo。有人建议每步保存整盘快照。8×8 棋盘，每格存一个 4 字节引用，快照对象头约 16 字节；一局约 40 步；同时有 100 万局在线。另一种做法是只保存这一步的 delta 记录（约 48 字节）。",
+   "ask": "先算：快照方案需要多少内存？再算 delta 方案，并说明你会选哪个、为什么。",
+   "answer": "每个快照 64 × 4 + 16 = 272 字节；每局 40 步 → 10,880 字节；100 万局 ≈ 10.9 GB。delta 方案 48 × 40 = 1,920 字节/局，100 万局 ≈ 1.9 GB，约 5.7 倍更省。选 delta：用命令历史栈，每次成功操作前记录旧状态，undo() 弹栈回退。这也依赖设计里所有状态变化都经过 makeMove 一个入口。快照更简单，只有在状态很小、局数不多时才值得。",
+   "must": [
+    "快照方案约 10 GB 量级，并写出估算链",
+    "delta 约 2 GB，选 delta 并说明比例",
+    "说出命令历史栈 + 单一状态变更入口"
+   ],
+   "bonus": [],
+   "traps": [
+    "把 100 万局乘错量级（如算成 MB）",
+    "认为内存不是问题"
+   ],
+   "pushback": "如果 undo 要支持 5 步以内，你再怎么省？",
+   "diff": 2,
+   "num": {
+    "value": 10.9,
+    "unit": "GB（快照方案总内存）",
+    "tol": 0.3,
+    "facts": [
+     "8×8 棋盘，每格 4 字节引用，快照头 16 字节",
+     "每局 40 步",
+     "100 万局同时在线"
+    ]
+   }
+  },
+  {
+   "id": "llddlv-10",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：Tic Tac Toe 做完了。现在要加 undo，你怎么回答？",
+   "ask": "选最合适的回答并说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "只要在 Board 的每个格子里记录它的修改历史，然后遍历所有格子回滚",
+     "tier": "bad",
+     "why": "把职责压到最底层，回滚顺序和跨格操作无法保证"
+    },
+    {
+     "id": "b",
+     "text": "说明所有状态变化都经过 makeMove，只需加一个命令历史栈：每次成功操作前记录旧状态，undo 弹栈回滚",
+     "tier": "great",
+     "why": "改动点集中，其他类不动"
+    },
+    {
+     "id": "c",
+     "text": "回答这个需求超出范围，应该由前端自己保存棋盘",
+     "tier": "bad",
+     "why": "回避了扩展性问题"
+    },
+    {
+     "id": "d",
+     "text": "把 makeMove 里的逻辑复制一份写成 undoMove，反向执行每一步",
+     "tier": "good",
+     "why": "能做，但重复逻辑、规则变了要改两处"
+    }
+   ],
+   "correct": "b",
+   "answer": "回答的价值在于指出设计里的改动点：所有状态变化都收敛在 makeMove，所以只需要一个命令历史栈，每次成功操作先记录旧状态再修改，undo() 弹栈回滚，其他类不用改。这说明你的状态变更被隔离了。『重写』或『不支持』都说明设计的边界不干净；在 Board 里每格存历史会把责任分散到最底层。扩展问题阶段应保持高层，指出可以改动的点即可，而不是重写代码。",
+   "must": [
+    "指出所有状态变化通过 makeMove，改动点集中",
+    "历史栈记录旧状态，undo 弹栈回滚",
+    "强调其余部分不用改"
+   ],
+   "bonus": [],
+   "traps": [
+    "说『要大改』或『超出范围，不做』",
+    "直接开始重写代码"
+   ],
+   "pushback": "如果还要支持 redo，历史栈怎么改？",
+   "diff": 2
+  },
+  {
+   "id": "llddlv-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "你正在按框架做类设计，面试官突然打断：『先别管这个，说说如果要加一种新的棋盘形状怎么办？』你应该怎么做？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "坚持把当前步骤做完再回答，说这是框架规定的顺序"
+    },
+    {
+     "id": "b",
+     "text": "回答问题，之后温和地把话题带回到还没覆盖的重要部分"
+    },
+    {
+     "id": "c",
+     "text": "停下来，把整套设计推倒重来"
+    },
+    {
+     "id": "d",
+     "text": "说这个问题不在需求里，拒绝回答"
+    }
+   ],
+   "correct": "b",
+   "answer": "面试官打断时跟着他走，但稍后把节奏带回来：这样既回应了对方关注的点，又保证核心设计覆盖完整。",
+   "must": [
+    "跟随面试官，之后温和带回到框架"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ]
+}

@@ -1,0 +1,433 @@
+{
+ "key": "case__oom-and-skew",
+ "section": "case",
+ "group": "interview-review",
+ "title": "OOM and Data Skew",
+ "title_zh": "OOM 与数据倾斜",
+ "level": "hard",
+ "brief": "worker 被 OOM kill 和「90% 五小时、最后 10% 十小时」的拖尾，是数据平台团队天天碰的痛点。要能从内存账（机型 × 进程数 × 每份数据多大）算出为什么会爆，从 key 分布算出拖尾有多长，再对症下药：换机型、减并发、side input 改 join、加盐/fanout、Reshuffle、切大文件。",
+ "challenges": [
+  {
+   "id": "rvos-01",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：一个 Beam Python 批作业跑在 Dataflow 上，worker 是 n1-standard-4（4 vCPU、15 GB）。作业把一张 1 GB 的 Parquet 维表当 side input，转成 Python dict 后大约占 3 GB。Dataflow 默认每个 vCPU 起一个 SDK 进程。作业一开跑 worker 就被 OOM kill。",
+   "ask": "先算一笔内存账：side input 一共占多少内存？为什么会爆？再给出至少三种修法，并说每种的代价。",
+   "answer": "每个 SDK 进程各自加载一份 side input：4 个进程 × 3 GB = 12 GB，再加上每个进程自己的运行内存和正在处理的数据，轻松超过 15 GB，于是 OOM。修法：①换 n1-highmem-4（26 GB），最快但每台贵约三成，而且维表再长大还会爆；②减少进程数：打开 no_use_multiple_sdk_containers 或限制 worker harness 线程数，让一台机器只存一份，代价是 Python 受 GIL 限制、CPU 用不满；③用 Shared 对象让同一进程里的线程共享一份；④维表大到几 GB 以上就别当 side input，改成按 key 的 CoGroupByKey join，或者放到 Bigtable 这类存储里按 key 查并加本地缓存，代价是多一次 shuffle 或多一次网络调用。",
+   "num": {
+    "value": 12,
+    "unit": "GB",
+    "tol": 0.25,
+    "facts": [
+     "4 vCPU → 4 个 SDK 进程",
+     "每个进程各加载一份 side input",
+     "side input 在 Python 内存里约 3 GB"
+    ]
+   },
+   "must": [
+    "算出 4 份 × 3 GB = 12 GB，接近 15 GB 机器上限，并指出是每个进程各存一份导致的",
+    "给出换高内存机型并说出它治标不治本",
+    "给出减少每台进程/线程数或共享一份的办法",
+    "给出 side input 过大时改成 join（或外部 KV 查找）"
+   ],
+   "bonus": [
+    "指出 Parquet 1 GB 变成 Python 对象会膨胀好几倍，所以要按内存里的大小算",
+    "提到先看 Dataflow 的 worker 内存监控确认是哪个 stage 爆的"
+   ],
+   "traps": [
+    "以为 side input 只在每台机器上存一份",
+    "只说「加内存」就结束"
+   ],
+   "pushback": "维表明年会长到 20 GB，你现在就选哪个方案？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-02",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：一个 Spark 作业做两张大表的 join，shuffle 写出了 2 TB。spark.sql.shuffle.partitions 还是默认的 200。executor 是 16 GB 堆、4 个 core，spark.memory.fraction 是 0.6。reduce 阶段 executor 频繁 OOM，没 OOM 的也在疯狂 spill。",
+   "ask": "先算：每个 shuffle 分区多大？每个 task 大约能用多少执行内存？再说分区数应该调到多少、为什么。",
+   "answer": "2 TB ÷ 200 = 每个分区约 10 GB。每个 executor 的统一内存约 (16 GB − 300 MB) × 0.6 ≈ 9.4 GB，4 个 task 分，每个 task 约 2.3 GB。一个 task 要处理 10 GB 的分区（解码后更大），排序和哈希表都装不下，只能狂 spill 或直接 OOM。按每个分区 128–256 MB 的经验值：2 TB ÷ 200 MB ≈ 1 万个分区。同时打开 AQE：让它在运行时合并太小的分区、拆开倾斜的分区。代价：分区多了 task 调度和小文件会变多，所以写出前要合并文件。",
+   "num": {
+    "value": 10,
+    "unit": "GB/分区",
+    "tol": 0.2,
+    "facts": [
+     "shuffle 数据 2 TB",
+     "spark.sql.shuffle.partitions = 200"
+    ]
+   },
+   "must": [
+    "算出每个分区约 10 GB",
+    "算出每个 task 只有约 2 GB 执行内存，说明为什么会 spill/OOM",
+    "按每分区 100–200 MB 反推出约 1 万个分区"
+   ],
+   "bonus": [
+    "提到 AQE 的分区合并和倾斜 join 拆分",
+    "指出加大 executor 内存只是治标"
+   ],
+   "traps": [
+    "把 executor 内存直接调到 64 GB 就完事，不看分区大小",
+    "以为 shuffle 分区数会自动跟数据量走"
+   ],
+   "pushback": "调到 1 万个分区后，大部分 task 秒完，但有 3 个 task 跑了 40 分钟。这又是什么问题？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-03",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：我们的批作业开 50 个 worker，前 5 个小时处理完了 90% 的数据，剩下 10% 又跑了 10 个小时，最后只有 1–2 个 worker 在干活。",
+   "ask": "先复述现象，再算：①如果剩下的 10% 能均匀摊到 50 个 worker 上，整个作业要多久？②这 10% 的工作量是多少 worker·小时，为什么 1–2 台要跑 10 个小时以上？③最可能的两三个根因是什么？",
+   "answer": "①50 台 × 5 小时 = 250 worker·小时处理了 90%，总工作量约 250 ÷ 0.9 ≈ 278 worker·小时；剩下 10% ≈ 28 worker·小时，摊到 50 台只要约 34 分钟，整个作业约 5.6 小时，而不是 15 小时。②28 worker·小时压在 2 台上就是 14 小时，压在 1 台上是 28 小时，正好对上「10 小时或更久」。③根因：一是 hot key——某几个 key 的数据量巨大，GroupByKey 后一个 key 只能在一台上处理；二是不可切分的大文件——比如几十 GB 的 gzip，只能一台从头读到尾；三是单个元素很贵（大对象、慢的外部调用）。动态再平衡能切文件的字节范围，但切不开单个 key 和单个元素。",
+   "num": {
+    "value": 5.6,
+    "unit": "小时",
+    "tol": 0.2,
+    "facts": [
+     "50 台跑 5 小时完成 90%",
+     "剩下 10% 若均匀摊到 50 台上"
+    ]
+   },
+   "must": [
+    "算出总工作量约 280 worker·小时、摊平后整体约 5.6 小时",
+    "算出剩余 10% 约 28 worker·小时，1–2 台就要十几到二十几小时",
+    "说出至少两个根因：hot key、不可切分的大文件、昂贵的单个元素"
+   ],
+   "bonus": [
+    "指出动态再平衡切不开单个 key / 单个元素",
+    "说出诊断方法：看拖尾 stage 的每个 worker 处理的 key 或文件"
+   ],
+   "traps": [
+    "说「加到 200 个 worker 就好了」",
+    "把拖尾归因于网络慢，不看数据分布"
+   ],
+   "pushback": "你怎么在作业跑完之前，就知道是哪个 key 或哪个文件拖住了？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-04",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：按 customer_id 做 GroupByKey 再求每个客户的统计值。查下来有一个系统测试账号占了全部事件的 25%，那个 key 的 reduce 跑了好几个小时。",
+   "ask": "选一个方案，说明为什么比其它几个好、代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "把 worker 换成内存和 CPU 更大的机型",
+     "tier": "bad",
+     "why": "单个 key 仍然只在一台上串行处理，大机器只是让它不 OOM，时间几乎不变"
+    },
+    {
+     "id": "b",
+     "text": "两阶段聚合：先给 key 加一个 0–63 的随机后缀做局部聚合，再去掉后缀把 64 份部分结果合起来；Beam 里可以直接用 hot key fanout",
+     "tier": "great",
+     "why": "把一个热 key 的工作摊到 64 个并行任务，第二阶段只合并 64 条部分结果"
+    },
+    {
+     "id": "c",
+     "text": "依赖 Dataflow 的动态再平衡自动把这个 key 拆开",
+     "tier": "bad",
+     "why": "动态再平衡切的是输入的字节范围，GroupByKey 之后单个 key 的值切不开"
+    },
+    {
+     "id": "d",
+     "text": "确认这个测试账号是不是业务需要；不需要就在上游过滤掉，需要的话单独走一条路径",
+     "tier": "good",
+     "why": "对这一个已知的脏 key 最干脆，但治不了明天出现的真实热 key"
+    }
+   ],
+   "correct": "b",
+   "answer": "热 key 的本质是一个 key 的工作只能在一台上做。加盐两阶段聚合：第一阶段 key 变成 (customer_id, rand % 64)，64 份并行做局部 sum/count；第二阶段去掉盐再合并 64 条。前提是聚合可结合（sum、count、max、HLL 这类），中位数这种要换近似算法。过滤测试账号可以作为补充，但通用方案还是 fanout。代价：多一轮 shuffle，非热 key 也被加盐会浪费，所以可以只对已知热 key 加盐。",
+   "must": [
+    "指出根因是单 key 只能在一个 worker 上处理",
+    "加盐/fanout 两阶段聚合把热 key 摊开",
+    "说出前提：聚合要可结合，或者说出多一轮 shuffle 的代价"
+   ],
+   "bonus": [
+    "提到只对热 key 加盐，避免全量加盐浪费",
+    "把过滤脏 key 作为补充手段"
+   ],
+   "traps": [
+    "以为动态再平衡能拆开单个 key",
+    "以为换大机器能解决拖尾"
+   ],
+   "pushback": "如果不是聚合而是 join——热 key 在大表上，小表那边只有一行——你怎么加盐？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-05",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：一天约 70 亿行事件，每行约 200 B。其中最热的一个 key 有 20 亿行。单个 worker 处理这类数据约 50 MB/s。",
+   "ask": "先算：①不处理倾斜，这个热 key 在一台 worker 上要跑多久？②加盐成 64 份后每份多大、要多久？③第二阶段合并的成本是多少？",
+   "answer": "①20 亿 × 200 B = 400 GB，400 GB ÷ 50 MB/s = 8000 秒 ≈ 2.2 小时，而其它 key 可能几分钟就完了，整个作业被这一个 key 拖住。②64 份每份约 6.25 GB，约 125 秒，两分钟左右（前提是有足够的 worker 并行）。③第二阶段每个热 key 只合并 64 条部分结果，几乎为零。所以加盐把 2 个多小时压到几分钟，代价只是多一次 shuffle。盐的份数按「热 key 大小 ÷ 单任务目标大小（几 GB）」估，不是越多越好。",
+   "num": {
+    "value": 2.2,
+    "unit": "小时",
+    "tol": 0.25,
+    "facts": [
+     "热 key 有 20 亿行",
+     "每行约 200 B",
+     "单 worker 约 50 MB/s"
+    ]
+   },
+   "must": [
+    "算出热 key 约 400 GB、单台约 2 小时多",
+    "算出加盐 64 份后每份约 6 GB、两分钟左右",
+    "指出第二阶段合并只有 64 条，成本可忽略；盐的份数按目标任务大小估"
+   ],
+   "bonus": [
+    "指出整个作业时间由最大的那个任务决定"
+   ],
+   "traps": [
+    "盐取 10000 份，没意识到会产生大量小任务和更大的 shuffle"
+   ],
+   "pushback": "热 key 每天都在变，你不知道明天是哪个，盐怎么加？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-06",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人的设计：上游每天把日志打包成 300 个 .json.gz 文件放到 GCS，大部分几百 MB，但有一个合作方每天交一个 150 GB 的 .json.gz。作业用 50 个 worker 读这些文件。候选人说：「Dataflow 有动态再平衡，大文件会被自动拆给多个 worker。」",
+   "ask": "指出问题、后果和修法。",
+   "answer": "gzip 不可切分：必须从头顺序解压，所以 150 GB 的那个文件只能一个 worker 从头读到尾，动态再平衡也拆不开。按每秒几十 MB 的解压加解析速度，要一两个小时，其它 299 个文件早就处理完了，这就是拖尾。修法：让上游交可切分的格式（Parquet，或者按 256 MB–1 GB 切成多个 gzip 文件）；如果改不了上游，就加一个预处理步骤把大文件拆分/转成 Parquet，这一步虽然也是单线程，但它和主作业解耦、可以提前跑；同时监控输入文件大小，异常大的文件告警。",
+   "must": [
+    "指出 gzip 不可切分，只能一个 worker 顺序读",
+    "算出或说出这个文件会拖一到几个小时，造成拖尾",
+    "修法：上游改成可切分格式或切成多个小文件，或加预处理拆分"
+   ],
+   "bonus": [
+    "对输入文件大小做监控和告警",
+    "提到 Parquet 按 row group 天然可切分"
+   ],
+   "traps": [
+    "相信动态再平衡能拆开任何文件"
+   ],
+   "pushback": "如果合作方坚持只能交一个文件，你在合同或数据约定里会写什么？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-07",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：worker 被 OOM kill，为什么不直接全换成 highmem 机型？简单、马上见效。",
+   "ask": "说出什么时候换高内存机型是对的、什么时候它没用，并给出你的判断步骤。",
+   "answer": "换机型适合「每台机器的内存需求是固定的、只是略超」的情况：比如每个进程一份几 GB 的 side input、或者固定大小的模型。它没用的情况：内存随数据增长而增长——热 key 把一个 key 的所有值攒在一个 iterable 里、单个元素是几个 GB 的大对象、或者代码里有累积（把所有行收进 list）；这时加内存只是延后爆炸，还贵了三成左右。判断步骤：先看是哪个 stage 爆的、内存曲线是一开始就高（固定开销）还是越跑越高（增长型/泄漏）；固定型就换机型或减少每台的进程数，增长型就改代码：分批、加盐、改 join。",
+   "must": [
+    "区分固定型内存需求（适合换机型）和随数据增长型（换机型无效）",
+    "给出增长型的根因例子：热 key 攒值、大对象、代码累积",
+    "说出判断方法：看哪个 stage、看内存曲线形状"
+   ],
+   "bonus": [
+    "提到 highmem 每台成本更高，规模大时差别明显"
+   ],
+   "traps": [
+    "认为加内存能解决所有 OOM"
+   ],
+   "pushback": "内存曲线是越跑越高的锯齿状，GC 之后也回不来，你下一步查什么？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-08",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人的 Beam 作业：\n1. 读一个 manifest，里面有 1000 行，每行是一个数据集的路径。\n2. ParDo：对每一行，把对应的数据集展开成约 100 万条记录。\n3. ParDo：对每条记录做很重的特征计算。\n4. 写出。\n作业开了 100 个 worker 上限，但监控显示只有 10 来个 worker 在忙，CPU 也没打满。",
+   "ask": "指出问题出在哪、为什么、怎么修。",
+   "answer": "Dataflow 会把相邻的 ParDo 融合（fusion）成一个 stage：第 2、3 步被融合后，并行度由第 1 步的 1000 个元素决定，而且一个元素展开出的 100 万条记录都在同一个 worker 上串行算，别的 worker 分不到活。修法：在第 2 步之后加 Reshuffle（或 GroupByKey 再展开），打断融合，把展开后的 10 亿条记录重新分发到所有 worker。代价是多一次 shuffle 的 IO，但换来的是并行度从 1000 个大块变成 10 亿条细粒度元素。",
+   "must": [
+    "指出 fusion 让展开步骤和重计算步骤绑在一起，并行度被上游的少量元素限制",
+    "加 Reshuffle 打断融合、重新分发",
+    "说出代价是多一次 shuffle"
+   ],
+   "bonus": [
+    "提到这种「一变多」的 fanout 步骤后面都应该考虑 Reshuffle"
+   ],
+   "traps": [
+    "以为把 worker 上限调到 500 就能解决"
+   ],
+   "pushback": "什么情况下加 Reshuffle 反而会让作业变慢？",
+   "diff": 3
+  },
+  {
+   "id": "rvos-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：我们处理音视频，PCollection 里每个元素直接放了视频的原始字节，平均 2 GB。解码和抽帧时会占用约 3 倍的内存。worker 是 4 vCPU / 15 GB，每台 4 个线程同时处理元素。",
+   "ask": "先算峰值内存需求，说明会不会 OOM，再给出至少两种修法。",
+   "answer": "每个元素处理时约 2 GB × 3 = 6 GB，4 个线程同时处理就是 24 GB，远超 15 GB，必然 OOM。修法：①PCollection 里只放 URI（gs://… 路径）和元数据，处理时再流式读取、分段解码，不要把整段字节塞进元素里——还顺便减少了 shuffle 的数据量；②降低每台的并发线程数（比如 1–2 个），或者换 highmem 机型，让每台的峰值装得下；③大文件按时间切成片段（比如每 30 秒一段）作为元素，再并行处理。",
+   "num": {
+    "value": 24,
+    "unit": "GB",
+    "tol": 0.25,
+    "facts": [
+     "每个元素约 2 GB 视频字节",
+     "解码时占用约 3 倍内存",
+     "每台 4 个线程同时处理"
+    ]
+   },
+   "must": [
+    "算出 4 × 6 GB = 24 GB > 15 GB",
+    "元素里放引用（URI）而不是原始字节，流式/分段处理",
+    "减少每台并发或换高内存机型，并说出代价"
+   ],
+   "bonus": [
+    "指出大对象进 PCollection 还会让 shuffle 和 checkpoint 非常贵"
+   ],
+   "traps": [
+    "只算 2 GB × 4 = 8 GB，忽略解码放大，认为不会爆"
+   ],
+   "pushback": "改成每台 1 个线程后不 OOM 了，但 CPU 只用了 25%。怎么把利用率提上去？",
+   "diff": 2
+  },
+  {
+   "id": "rvos-10",
+   "kind": "write",
+   "stage": "deep",
+   "scene": "面试官：你这条管道大概要多少 worker？要是 worker 跑着跑着被 OOM kill 了，你怎么办？",
+   "ask": "写出 30–60 秒的口头回答：先复述两个子问题，worker 数要给估算方法和数字，OOM 要先说怎么诊断再说修法。",
+   "answer": "「两个问题：要多少 worker、OOM 了怎么办。第一，worker 数我按吞吐估：比如每天 330 GB 压缩数据、单台约 50 MB/s，就是约 2 worker·小时；如果要求 1 小时内跑完，理论 2 台，留 2–3 倍余量开 5–6 台、autoscaling 上限 10。第二，OOM 先看是哪个 stage、内存是一开始就高还是越跑越高。一开始就高，通常是大 side input 每个进程各存一份，或者单个大对象——换 highmem、减少每台进程数、side input 改 join、大对象只传引用。越跑越高，通常是 hot key 把值攒在一起或者代码在累积——加盐、分批处理。」",
+   "must": [
+    "复述两个子问题",
+    "worker 数给出吞吐假设和带数字的估算",
+    "OOM 先诊断（哪个 stage、内存曲线形状）再给对应修法",
+    "修法至少覆盖三种：高内存机型、减少线程/进程、side input 改 join、分批/加盐"
+   ],
+   "bonus": [
+    "主动提到余量和 autoscaling 上限"
+   ],
+   "traps": [
+    "跳过 worker 数这一问，直接聊别的",
+    "只说「看日志、加内存」"
+   ],
+   "pushback": "OOM 之后 Dataflow 会自动重试那个 bundle，重试四次都失败了，作业挂了。你第一步做什么？",
+   "diff": 1
+  },
+  {
+   "id": "rvos-11",
+   "kind": "quiz",
+   "stage": "deep",
+   "scene": "下面哪种拖尾，Dataflow 的动态再平衡（dynamic work rebalancing）基本帮不上忙？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "某个 worker 分到的 Parquet 文件字节范围比别人大"
+    },
+    {
+     "id": "b",
+     "text": "GroupByKey 之后，一个 key 带了全部数据的 25%"
+    },
+    {
+     "id": "c",
+     "text": "某台 worker 所在机器偶尔变慢，它手上的文件读得比别人慢"
+    },
+    {
+     "id": "d",
+     "text": "输入是很多个未压缩的大 CSV 文件，大小不一"
+    }
+   ],
+   "correct": "b",
+   "answer": "动态再平衡是把还没读完的可切分输入（文件的字节范围）切一半分给空闲的 worker，所以 a、c、d 都能缓解；GroupByKey 后单个 key 的所有值必须在一起处理，它切不开，只能靠加盐/fanout。",
+   "must": [
+    "选 b，并说出单个 key 的值切不开，只能加盐/fanout"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "oos-sb1",
+   "kind": "batch",
+   "title": "最后 10% 跑了 10 个小时",
+   "brief": "面试官：我们每天要对 8 TB 的图片元数据做特征提取（每行要调一次模型，很重）。现在 50 个 worker，大部分数据一个多小时就处理完了，但最后那一点一直拖着，只剩一两个 worker 在跑，整个作业要五六个小时，下游 3 小时的 SLA 天天违约。你来调。",
+   "facts": [
+    "每天 8 TB",
+    "SLA 3 小时，单次预算 $20",
+    "每行要做模型推理，单线程只有约 8 MB/s",
+    "最大的那个 account_id 占 2% 的数据",
+    "每个线程处理任务约占 2.5 GB，side input 1 GB"
+   ],
+   "source": "GCS · Parquet",
+   "sink": "特征表",
+   "dataTB": 8,
+   "slaH": 3,
+   "budget": 20,
+   "workers": {
+    "n": 50,
+    "min": 1,
+    "max": 400,
+    "thr": 8
+   },
+   "machines": [
+    {
+     "id": "std4",
+     "label": "n2-standard-4 · 4 vCPU · 16 GB",
+     "mem": 16,
+     "vcpu": 4,
+     "price": 0.19
+    },
+    {
+     "id": "hm4",
+     "label": "n2-highmem-4 · 4 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 4,
+     "price": 0.26
+    },
+    {
+     "id": "std8",
+     "label": "n2-standard-8 · 8 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 8,
+     "price": 0.39
+    }
+   ],
+   "machine": "std4",
+   "threads": {
+    "v": 4,
+    "opts": [
+     1,
+     2,
+     4,
+     8
+    ]
+   },
+   "sideGB": 1,
+   "taskGB": 2.5,
+   "hotShare": 0.02,
+   "upgrades": [
+    {
+     "id": "rebalance",
+     "label": "打开动态工作再平衡",
+     "desc": "把还没处理完的文件/范围拆给空闲 worker",
+     "timeX": 0.95
+    },
+    {
+     "id": "salt",
+     "label": "热 key 加盐 fanout 64，两阶段合并",
+     "desc": "同一个 account_id 的数据分给 64 个线程并行处理，再按 key 合并结果",
+     "set": {
+      "hotShare": 0.0003
+     },
+     "timeX": 1.04
+    }
+   ],
+   "rubric": {
+    "answer": "先定位：主体 8 TB × 98% ÷ (50 worker × 4 线程 × 8 MB/s) ≈ 1.2 小时，热 key 2% = 160 GB 只能由一个线程按 8 MB/s 处理 ≈ 5.6 小时——拖尾就是它。加 worker（哪怕 400 个）只缩短主体，热 key 那 5.6 小时一分不少；动态再平衡能拆文件和范围，但拆不开同一个 key 的分组，所以也不够。要对热 key 加盐 fanout 再两阶段合并，热点耗时降到几分钟，总耗时约 1.3 小时，50 个 worker 花费约 $13。线程别开到 8：4 vCPU 的机器 8 线程不会更快，内存却变成 1 + 8×2.5 = 21 GB，超过 16 GB 机器的可用内存，会 OOM。",
+    "must": [
+     "算出主体耗时和热 key 单线程耗时，指出拖尾来自热 key（给出数字）",
+     "说明加 worker / 动态再平衡解决不了同一个 key 的拖尾",
+     "用加盐/fanout + 两阶段聚合拆开热 key"
+    ],
+    "traps": [
+     "把 worker 加到几百个",
+     "把线程开到 8 想提速（CPU 不够且会 OOM）"
+    ]
+   }
+  }
+ ]
+}

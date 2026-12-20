@@ -1,0 +1,372 @@
+{
+ "key": "sd__deep-dives__kafka",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "Kafka",
+ "title_zh": "Kafka 深入",
+ "level": "medium",
+ "brief": "Kafka 的扩展性全落在分区上：分区内有序、跨分区无序，一个分区同一时刻只能被组里一个 consumer 读，所以分区数同时决定了顺序域和消费并行度的上限。面试里要能用吞吐和单 consumer 速度算出分区数、用写入速率 × 保留期算出磁盘，并处理热分区、offset 提交时机和消费重试。",
+ "challenges": [
+  {
+   "id": "kfka-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：世界杯实时比分网站扩大到 1,000 场比赛同时进行。进球、黄牌、换人事件都写进同一个 topic，前端要求同一场比赛的事件严格按发生顺序展示。消息的 key 你怎么设？",
+   "ask": "选一个，说明它为什么比另外几个好，代价是什么。",
+   "options": [
+    {"id": "a", "text": "不设 key，交给客户端默认的 sticky 分区器均匀分", "tier": "bad", "why": "分布均匀，但同一场比赛的事件散到多个分区，跨分区没有顺序保证"},
+    {"id": "b", "text": "key = matchId", "tier": "great", "why": "同场比赛进同一分区、按 offset 有序；1,000 个取值远多于分区数，负载均匀"},
+    {"id": "c", "text": "key = 事件类型（进球 / 黄牌 / 换人）", "tier": "bad", "why": "只有几个取值，最多用到几个分区；同场比赛的不同类型事件依然跨分区乱序"},
+    {"id": "d", "text": "key = teamId", "tier": "good", "why": "同一支队的事件有序，但一场比赛两支队落在两个分区，跨队的先后顺序会乱"}
+   ],
+   "correct": "b",
+   "answer": "Kafka 只保证分区内有序，所以「需要有序的范围」必须对应同一个 key。partition = hash(matchId) % 分区数，同一场比赛永远进同一分区；1,000 场比赛远多于分区数，负载自然均匀。代价：单场比赛的吞吐受限于一个分区（一场比赛每秒也就几条事件，绰绰有余）；以后改分区数会改变映射，迁移期间同一场比赛可能短暂乱序。",
+   "must": [
+    "Kafka 只保证分区内有序，同一顺序域（同一场比赛）必须用同一个 key",
+    "matchId 基数远大于分区数，负载均匀；不设 key 会乱序，事件类型做 key 会倾斜且仍乱序"
+   ],
+   "bonus": [
+    "指出增加分区数会改变 hash(key) % N 的映射，迁移期间可能乱序",
+    "分区内的顺序由 offset 决定，不是 timestamp"
+   ],
+   "traps": [
+    "以为 Kafka 保证整个 topic 全局有序",
+    "为了均匀选择不设 key"
+   ],
+   "pushback": "决赛那一场的事件量是平时的 100 倍，matchId 做 key 会不会出热分区？",
+   "diff": 1
+  },
+  {
+   "id": "kfka-02",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：广告点击聚合，点击事件按 adId 做 key 写进 64 个分区的 topic。Nike 上了新广告，它一个广告每秒 5 万次点击，单个 consumer 每秒只能处理约 1 万条，那个分区的 lag 一直涨，其它 63 个分区很闲。下游只需要每个广告每分钟的点击数。",
+   "ask": "选一个方案，说明为什么，以及你要拆成几份。",
+   "options": [
+    {"id": "a", "text": "把 topic 分区数从 64 加到 256", "tier": "bad", "why": "同一个 adId 哈希后仍落在一个分区，热点只是换了个分区"},
+    {"id": "b", "text": "consumer group 从 64 个加到 256 个 consumer", "tier": "bad", "why": "一个分区同时只分给组里一个 consumer，多出来的全闲着"},
+    {"id": "c", "text": "生产端看到 lag 过高就限速，让点击慢慢写进来", "tier": "good", "why": "能保护消费端，但点击是用户被动产生的，限速等于延迟或丢弃，实时看板会落后"},
+    {"id": "d", "text": "对热门广告把 key 改成 adId#0…adId#7 随机后缀，分散到 8 个分区；consumer 各自按 adId 预聚合，下游再把 8 份相加", "tier": "great", "why": "把一个热 key 拆成多个分区并行消费，聚合语义靠下游合并保住"}
+   ],
+   "correct": "d",
+   "answer": "根因是同一个 key 永远哈希到同一个分区，而一个分区同一时刻只能被组里一个 consumer 读，所以加分区、加 consumer 都碰不到它。加盐：5 万/s ÷ 单 consumer 1 万/s = 至少 5 份，留余量拆 8 份。只对检测出的热 adId 加盐，普通广告保持原 key。代价：下游多一步合并（8 个子计数相加），同一广告的点击不再有序——计数不在乎顺序，所以可以接受。",
+   "must": [
+    "点出根因：同一 key 永远进同一分区，一个分区只能被一个 consumer 消费，所以加分区、加 consumer 都无效",
+    "用加盐 / 复合 key 把热点拆到多个分区，并估出要拆约 5–8 份",
+    "说出代价：下游要合并子结果、失去该 key 的顺序"
+   ],
+   "bonus": [
+    "只对热 key 加盐，普通 key 不变",
+    "提到完全不需要顺序时可以不设 key"
+   ],
+   "traps": [
+    "加分区或加 consumer 就能解决热分区"
+   ],
+   "pushback": "加盐以后，「某广告这一分钟的点击数」由 8 个 consumer 分别算，窗口怎么对齐、什么时候算完？",
+   "diff": 2
+  },
+  {
+   "id": "kfka-03",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：订单事件 topic 峰值 30 万条/s，每条约 1 KB。consumer 每条要查一次库再写一次库，压测下来单个 consumer 每秒处理约 5,000 条。我们 broker 上单个分区的写入大概能到 10 MB/s。",
+   "ask": "先写估算：这个 topic 至少要多少个分区、consumer group 要几个 consumer、依据是什么；再说留多少余量、为什么分区数最好一次建够。",
+   "answer": "写入侧：30 万 × 1 KB = 300 MB/s ÷ 10 MB/s ≈ 30 个分区。消费侧：30 万 ÷ 5,000 = 60 个 consumer；一个分区同时只能给组里一个 consumer，所以分区数 ≥ 60。两者取大 → 60，再留 1.5–2 倍给增长和故障 → 建 100–120 个分区，先跑 60–70 个 consumer，以后加 consumer 不用动 topic。一次建够是因为加分区会改变 hash(key) % N，已有 key 换分区，迁移期间顺序会乱；但也不是越多越好，每个分区都有副本、文件句柄，rebalance 和选主都会变慢。300 MB/s 对 broker 集群不算什么，瓶颈在消费。",
+   "must": [
+    "写入侧算出约 30 个分区（300 MB/s ÷ 10 MB/s）",
+    "消费侧算出约 60 个 consumer，并指出分区数必须 ≥ consumer 数，所以取 60 以上",
+    "给出余量（约 100 个分区）并说明加分区会打乱 key 映射和顺序，所以要一次建够"
+   ],
+   "bonus": [
+    "提到分区过多的代价：rebalance、选主、端到端延迟",
+    "提到先优化 consumer（批量写库）提高单 consumer 吞吐，能减少需要的分区数"
+   ],
+   "traps": [
+    "只按写入吞吐算出 30 个分区就停",
+    "以为 consumer 数可以超过分区数来提高并行度"
+   ],
+   "pushback": "如果 consumer 改成批量写库、单个能到 2 万条/s，你的分区数会变吗？",
+   "diff": 2,
+   "num": {
+    "value": 60,
+    "unit": "个分区（下限）",
+    "tol": 0.3,
+    "facts": [
+     "峰值 30 万条/s，每条约 1 KB",
+     "单个 consumer 每秒处理约 5,000 条",
+     "单分区写入约 10 MB/s",
+     "一个分区同时只能被组内一个 consumer 消费"
+    ]
+   }
+  },
+  {
+   "id": "kfka-04",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：点击流 topic 平均写入 20 MB/s（已压缩），保留 7 天，副本因子 3。每台 broker 挂 8 TB 盘，最多用到 75%。",
+   "ask": "先算这个 topic 在集群里占多少磁盘、光为了存储要几台 broker；再说如果产品要求保留 30 天，你怎么办。",
+   "answer": "20 MB/s × 86,400 s ≈ 1.7 TB/天，× 7 天 ≈ 12 TB，× 3 副本 ≈ 36 TB。每台可用 6 TB → 至少 6 台，考虑分区不均和峰值，建 8 台左右。保留 30 天就是约 155 TB → 26 台，大部分 broker 只是为了存几乎没人读的冷数据。更好的做法：开分层存储（tiered storage）把旧日志段下沉到 S3，broker 只留最近一两天；或者短保留 + 一个独立 consumer group 把数据归档进 S3/数据湖，需要回放时从那里读。保留期越长，broker 挂掉后补副本要拷的数据越多，恢复越慢。",
+   "must": [
+    "算出约 36 TB（20 MB/s × 86,400 × 7 × 3）",
+    "按每台可用约 6 TB 推出约 6 台起，并留余量",
+    "30 天约 150 TB，用分层存储 / 归档到对象存储而不是堆 broker，并说出成本和恢复时间的代价"
+   ],
+   "bonus": [
+    "提到 retention.bytes 可以按大小兜底",
+    "提到 broker 故障后补副本要拷几 TB，恢复时间随数据量涨"
+   ],
+   "traps": [
+    "忘了乘副本因子",
+    "天和秒换算错一个数量级（一天 86,400 秒）"
+   ],
+   "pushback": "峰值写入是平均的 5 倍，磁盘之外什么会先成为瓶颈？",
+   "diff": 1,
+   "num": {
+    "value": 36,
+    "unit": "TB（7 天 × 3 副本）",
+    "tol": 0.25,
+    "facts": [
+     "平均写入 20 MB/s（压缩后）",
+     "保留 7 天",
+     "副本因子 3"
+    ]
+   }
+  },
+  {
+   "id": "kfka-05",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：推送通知 topic 有 20 个分区，consumer group 20 个 consumer，每个每秒处理 1,000 条。晚高峰 2 小时写入 3 万条/s，其余时间 1 万条/s。",
+   "ask": "先复述我问了什么，再算：①高峰结束时 lag 堆了多少条？②高峰后多久能追平？③要让高峰期 lag 不涨，你要改什么？",
+   "answer": "消费能力 20 × 1,000 = 2 万/s。①高峰每秒多进 1 万条 × 7,200 s = 7,200 万条。②高峰后写入 1 万、消费 2 万，每秒净消化 1 万 → 7,200 s，约 2 小时才追平：晚上 8 点触发的通知 10 点多才发出。③要不涨 lag，消费能力 ≥ 3 万/s → 30 个 consumer；但只有 20 个分区，第 21–30 个 consumer 会闲着，所以必须先把分区扩到 30 以上（留余量 40–60），或者把单 consumer 吞吐提到 1,500 条/s 以上（批量调用下游）。扩分区会改变 key 到分区的映射，要处理迁移期的顺序。",
+   "must": [
+    "算出 lag 约 7,200 万条（1 万/s × 2 小时）",
+    "算出约 2 小时追平（净消化 1 万/s）",
+    "指出需要 30 个 consumer，但分区只有 20 个，必须先扩分区或提高单 consumer 吞吐"
+   ],
+   "bonus": [
+    "lag 报警用「lag 条数 ÷ 消费速率」换算成落后几分钟",
+    "提到扩分区会改变 key → 分区的映射"
+   ],
+   "traps": [
+    "直接把 consumer 加到 30 个",
+    "只说「加机器」不给数字"
+   ],
+   "pushback": "通知过了 10 分钟就没意义了，堆积的那 7,200 万条你怎么处理？",
+   "diff": 2,
+   "num": {
+    "value": 7200,
+    "unit": "万条（高峰结束时的 lag）",
+    "tol": 0.25,
+    "facts": [
+     "20 个 consumer，每个 1,000 条/s",
+     "高峰写入 3 万条/s，持续 2 小时"
+    ]
+   }
+  },
+  {
+   "id": "kfka-06",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人的爬虫 consumer：\n1. 从 url topic 拉一批 URL，开着 enable.auto.commit（每 5 秒自动提交 offset）\n2. 逐个下载网页（每个 1–3 秒）\n3. 把 HTML 存进 S3\n他说：Kafka 不丢消息，所以 URL 不会丢。",
+   "ask": "指出问题、后果和修法。",
+   "answer": "自动提交按时间在后台进行，跟处理进度无关：一批 URL 拉下来 5 秒后 offset 就提交了，第 2 步还在下载时 consumer 崩溃，重启后从已提交的 offset 往后读，这批没下载完的 URL 永远不会被爬。Kafka 的不丢指的是 broker 上存着，消费端丢不丢取决于什么时候提交。修法：关掉自动提交，HTML 确认写进 S3 之后再手动提交。这样崩溃会重做 → at-least-once，所以写 S3 要幂等（对象名用 URL 的哈希）。再把 consumer 的工作拆小：下载和解析拆成两个阶段，崩溃时要重做的量更少。",
+   "must": [
+    "自动提交与处理进度无关，可能在处理完成前提交，崩溃后这些消息被跳过",
+    "改成处理完成（HTML 落 S3）后再提交 offset",
+    "这样是 at-least-once，会重复处理，所以写入要幂等，并把 consumer 的工作拆小"
+   ],
+   "bonus": [
+    "指出 Kafka 的不丢是 broker 侧持久化，消费端是否丢取决于提交时机"
+   ],
+   "traps": [
+    "说每条都同步提交就能同时做到不丢也不重"
+   ],
+   "pushback": "下载成功、存 S3 之前崩溃，重启后重新下载一次，对方网站会不会因此封你？",
+   "diff": 2
+  },
+  {
+   "id": "kfka-07",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人设计 YouTube 上传：用户上传完的视频文件（平均 500 MB）直接作为消息写进 transcode topic，转码 worker 从 Kafka 读出整个视频文件来处理。每天约 50 万个新视频。",
+   "ask": "指出问题，用数字说明后果，并给出修法。",
+   "answer": "Kafka 建议消息保持在 1 MB 以下，它是给小消息快速流转的，不是文件存储。500 MB 的消息会压垮 broker 内存和网络，复制 3 份，还会堵住同分区后面的所有消息。量级：50 万 × 500 MB = 250 TB/天，× 3 副本 × 默认 7 天 ≈ 5 PB 全压在 broker 上。修法：视频先存 S3，消息里只放 videoId、S3 路径和元数据，几百字节，一天才几百 MB；worker 拿到指针再去 S3 取文件。",
+   "must": [
+    "Kafka 消息应保持小（建议 1 MB 以下），大 blob 会拖垮 broker 内存、网络和复制",
+    "改成视频放对象存储，消息只放指针和元数据"
+   ],
+   "bonus": [
+    "用数字说明：500 MB × 每天 50 万 × 3 副本 × 保留期的磁盘量在 PB 级"
+   ],
+   "traps": [
+    "调大 message.max.bytes 就行"
+   ],
+   "pushback": "转码 worker 处理到一半挂了，怎么保证这个视频最终被转码、而且不会转出两份？",
+   "diff": 1
+  },
+  {
+   "id": "kfka-08",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：支付结果 topic 的 consumer 要调用第三方记账 API，这个 API 偶尔超时或返回 500，大约千分之一的消息会失败；还有个别消息因为数据错误永远会失败。",
+   "ask": "选一个方案，说明为什么，以及它带来的新问题。",
+   "options": [
+    {"id": "a", "text": "在 consumer 里原地重试，直到这条成功再处理下一条", "tier": "bad", "why": "一条永远失败的消息会卡住整个分区，后面的消息全排队，lag 一直涨"},
+    {"id": "b", "text": "失败就记一条日志，照常提交 offset 继续往下走", "tier": "bad", "why": "失败的消息直接丢了，记账缺数据"},
+    {"id": "c", "text": "失败的消息发到 retry topic，由单独的 consumer 按退避重试，超过 N 次转进 DLQ 等人排查，主 consumer 继续往下处理", "tier": "great", "why": "主流程不被个别失败卡住，可恢复的失败自动重试，坏消息隔离起来"},
+    {"id": "d", "text": "换成 SQS，用它自带的可见性超时重试和 DLQ", "tier": "good", "why": "确实省事，但放弃了 Kafka 的回放和多下游消费；需要这些时不能换"}
+   ],
+   "correct": "c",
+   "answer": "Kafka consumer 没有内建的重试和死信。原地重试会让一条坏消息堵死整个分区；跳过会丢数据。retry topic + 退避 + 超次数进 DLQ：主 consumer 只管往前走，失败的消息异步重试，永远失败的进 DLQ 报警排查。如果不需要回放、也没有多个下游，换 SQS 用现成的重试和 DLQ 也合理。新问题：重试的消息相对同 key 后续消息会乱序，可能重复调用 → 记账 API 要按 paymentId 幂等。",
+   "must": [
+    "原地重试会阻塞分区、lag 上涨；跳过会丢数据",
+    "retry topic + 退避 + 超次数进 DLQ，主流程不被卡住",
+    "重试带来乱序和重复，下游调用要幂等"
+   ],
+   "bonus": [
+    "提到 SQS 自带重试和 DLQ，是不需要回放时的合理替代"
+   ],
+   "traps": [
+    "以为 Kafka consumer 自带重试和 DLQ"
+   ],
+   "pushback": "同一个账户的两条消息，第一条进了 retry topic，第二条先成功了——记账结果会错吗？怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "kfka-09",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：订单事件一条都不能丢。你的 producer 用 acks=1，延迟最低。为什么要改成 acks=all？改了之后还要配什么？代价是什么？",
+   "ask": "说清楚 acks=1 在什么情况下会丢，以及改动的代价。",
+   "answer": "acks=1 只等 leader 写进去就确认；如果 leader 在 follower 复制之前宕机，新选出的 leader 没有这条，已经确认给 producer 的消息就没了。acks=all 等 ISR 里所有副本都收到才确认，配合副本因子 3 和 min.insync.replicas=2：挂一台还能写，同步副本不足 2 个时拒绝写入，而不是悄悄丢。producer 开重试时要同时开 idempotent，防止「其实写成功了但没收到确认」导致的重复。代价：每条写多一轮复制往返，延迟升几毫秒、吞吐略降，可以用批量和压缩补回来。",
+   "must": [
+    "acks=1 在 leader 宕机且尚未复制时会丢已确认的消息",
+    "acks=all 等 ISR 全部确认，配合副本因子 3（和 min.insync.replicas）",
+    "producer 重试要配 idempotent 防重复，并说出延迟代价"
+   ],
+   "bonus": [
+    "提到 min.insync.replicas=2 时同步副本不足会拒写，是拿可用性换不丢"
+   ],
+   "traps": [
+    "以为 acks=all 就等于 exactly-once"
+   ],
+   "pushback": "producer 这边不丢了，consumer 那边还可能丢吗？",
+   "diff": 2
+  },
+  {
+   "id": "kfka-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你的设计里 Kafka 是核心。如果 Kafka 整个挂了怎么办？",
+   "ask": "你会怎么回应这个问题？真正该担心的故障是什么、怎么处理？",
+   "answer": "每个分区有 3 个副本，leader 挂了由 ISR 里的 follower 接任，跨可用区部署后整个集群一起挂极少见，可以礼貌地指出这点、简单提一下多 AZ，然后把话题引到更现实的故障：consumer 挂了。consumer 重启后从最后提交的 offset 接着读，不会漏，但可能重复处理（at-least-once）；consumer group 会 rebalance，把它的分区分给活着的 consumer。所以设计重点是提交时机（处理完成后再提交）、处理要幂等、consumer 的工作要拆小。",
+   "must": [
+    "指出副本和 leader 选举让 Kafka 整体宕机不现实，可以礼貌地反推",
+    "真正常见的是 consumer 挂：从已提交 offset 续读，rebalance 重新分配分区",
+    "因此要关注提交时机和幂等"
+   ],
+   "bonus": [
+    "提到 rebalance 期间消费会短暂暂停、lag 上升"
+   ],
+   "traps": [
+    "长篇设计 Kafka 全挂时写本地文件兜底，却不谈 consumer 故障"
+   ],
+   "pushback": "rebalance 期间那几十秒，消息会被处理两次吗？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "kfka-11",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：同一份广告点击流有三个下游：实时聚合（看板，秒级）、反作弊模型（分钟级）、离线入湖（小时级批量）。反作弊模型更新后，还要回放过去 3 天的点击重算。",
+   "ask": "说出你怎么用 Kafka 组织这三个下游和回放需求，每个决定说为什么。",
+   "answer": "一个 topic，三个独立的 consumer group，各自维护 offset、互不影响：入湖那组慢不会拖累实时看板。同一条消息被三个组各读一次，这是 stream 的用法；组内多个 consumer 分摊分区才是 queue 的用法。回放：保留期至少 3 天（默认 7 天够用），反作弊组把 offset 按时间重置到 3 天前，或另起一个新 consumer group 从那个时间点读，不影响线上那组。每个组的并行度都受分区数限制，所以分区数按最需要并行度的那组来定。代价：保留期越长磁盘越多。",
+   "must": [
+    "每个下游一个独立 consumer group，各自 offset，互不拖累",
+    "回放靠保留期 ≥ 3 天 + 按时间重置 offset 或新 group 从旧位置读",
+    "分区数要满足最需要并行度的那一组"
+   ],
+   "bonus": [
+    "说出 queue 和 stream 用法的区别：组内分摊 vs 组间各读一份"
+   ],
+   "traps": [
+    "三个下游放在同一个 consumer group 里",
+    "以为消息被消费后就从 Kafka 删除了"
+   ],
+   "pushback": "入湖那组卡了 8 天没人发现，会发生什么？",
+   "diff": 2
+  },
+  {
+   "id": "kfka-12",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "Kafka 架构里，topic、partition、broker 是什么关系？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {"id": "a", "text": "partition 包含 broker，broker 包含 topic"},
+    {"id": "b", "text": "broker 包含 topic，topic 再包含各自带日志的 partition"},
+    {"id": "c", "text": "三者是同一个概念的不同叫法"},
+    {"id": "d", "text": "topic 是 partition 的逻辑分组，partition 分布在多个 broker 上"}
+   ],
+   "correct": "d",
+   "answer": "topic 只是逻辑上的一组 partition；partition 是物理的追加日志，一个 topic 的各个 partition 分散在不同 broker 上（每个还有副本在别的 broker）。所以扩容靠加分区把负载摊到更多 broker，分区不够时加 broker 也用不上。",
+   "must": [
+    "topic 是逻辑分组，partition 是物理日志、分布在不同 broker 上"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "kfka-sb1",
+   "kind": "flow",
+   "title": "超级碗之夜的点击消费",
+   "brief": "面试官：广告点击写进一个 16 分区的 Kafka topic（按 adId 做 key），12 个 consumer 实时聚合每分钟点击数，平时 lag 几乎为零。超级碗当晚点击会到平时 10 倍、持续三四个小时，而且 Nike 新广告一个 adId 就占一大块。把设计改到 ×10 时 lag 不再无限增长、不超预算。",
+   "facts": [
+    "平时：普通广告点击 2 万条/s，Nike 新广告 500 条/s",
+    "峰值 ×10，持续 3–4 小时",
+    "单个 consumer 每秒处理约 2,000 条（反序列化 + 聚合 + 写下游）",
+    "一个分区同时只能被组里一个 consumer 读，所以单分区有效吞吐约 2,000 条/s",
+    "副本因子 3，broker 本身远没到上限",
+    "月预算 $15K"
+   ],
+   "target": 10,
+   "budget": 15000,
+   "classes": [
+    {"id": "click", "label": "普通广告点击", "rate": 20000, "path": ["users", "ingest", "topic", "cg"]},
+    {"id": "nike", "label": "Nike 新广告点击", "rate": 500, "path": ["users", "ingest", "hotp", "cg"]}
+   ],
+   "nodes": [
+    {"id": "users", "type": "client", "label": "广告 SDK", "x": 0, "y": 1},
+    {"id": "ingest", "type": "service", "label": "点击接入 API", "x": 1, "y": 1, "n": 2, "cap": 20000, "max": 40, "cost": 150, "note": "无状态，校验后写 Kafka（producer），可以水平扩"},
+    {"id": "topic", "type": "queue", "label": "clicks topic（16 分区）", "x": 3, "y": 1, "n": 16, "max": 1, "cap": 2000, "admit": 32000, "ha": true, "cost": 0, "capNote": "每个分区同一时刻只能被组里一个 consumer 读，分区的有效吞吐 ≈ 单个 consumer 约 2,000 条/s。分区数建 topic 时定好，直接加分区会让 hash(adId) % N 重新映射，要靠下面的「重建 topic」改", "note": "放行速率 = 分区数 × 2,000，表示整个组最快的消费速度；超出的部分就是 lag，每秒在这里越堆越多。副本因子 3，leader 挂了 follower 接任，不是单点"},
+    {"id": "hotp", "type": "queue", "label": "Nike adId 所在分区", "x": 3, "y": 2, "n": 1, "max": 1, "cap": 2000, "admit": 2000, "ha": true, "cost": 0, "capNote": "同一个 adId 永远哈希到同一个分区，只有一个 consumer 能读它，约 2,000 条/s", "note": "它其实是 topic 里的某一个分区，单独画出来是为了看清热点"},
+    {"id": "cg", "type": "service", "label": "Consumer Group（聚合 worker）", "x": 5, "y": 1, "n": 12, "max": 256, "cap": 2000, "cost": 80, "capNote": "每个 consumer 约 2,000 条/s；组里 consumer 数超过分区数，多出来的拿不到分区，只能闲着", "note": "consumer 数要和分区数一起看：上面 topic 节点变红说明分区不够，这里变红说明 consumer 不够"}
+   ],
+   "upgrades": [
+    {"id": "p64", "label": "重建 topic：64 分区", "desc": "新建 64 分区的 topic，producer 切过去，旧 topic 消费完再下线", "set": {"topic": {"n": 64, "admit": 128000, "label": "clicks topic（64 分区）"}}, "cost": 1000, "excl": ["p128", "p512"]},
+    {"id": "p128", "label": "重建 topic：128 分区", "desc": "新建 128 分区的 topic，producer 切过去，旧 topic 消费完再下线", "set": {"topic": {"n": 128, "admit": 256000, "label": "clicks topic（128 分区）"}}, "cost": 2000, "excl": ["p64", "p512"]},
+    {"id": "p512", "label": "重建 topic：512 分区", "desc": "一步到位，以后再也不用扩", "set": {"topic": {"n": 512, "admit": 1024000, "label": "clicks topic（512 分区）"}}, "cost": 12000, "risk": "分区过多：512 × 3 副本要更多 broker，rebalance、leader 选举和端到端延迟都变差", "excl": ["p64", "p128"]},
+    {"id": "salt", "label": "热 adId 加随机后缀 adId#0…7", "desc": "Nike 的点击分散到 8 个分区；consumer 预聚合后下游把 8 份相加", "set": {"hotp": {"n": 8, "admit": 16000, "label": "Nike adId（加盐成 8 份）", "capNote": "拆成 8 个 key、落在 8 个分区，各有一个 consumer，共约 1.6 万条/s"}}},
+    {"id": "brokers", "label": "broker 从 3 台加到 9 台", "desc": "更多机器分担读写和存储", "set": {}, "cost": 3000}
+   ],
+   "rubric": {
+    "answer": "按 ×10 算：普通点击 20 万条/s + Nike 5,000 条/s。单个 consumer 约 2,000 条/s，20.5 万 ÷ 2,000 ≈ 103 个 consumer；而一个分区同时只能被组里一个 consumer 读，16 个分区最多 16 个 consumer 在干活、3.2 万条/s，lag 每秒涨 16 万多条。这时加 consumer 没用（多出来的闲着），加 broker 更没用（broker 根本不是瓶颈）。所以先重建 topic，把分区数扩到 ≥ 103：选 128（25.6 万条/s，约 78% 水位）；64 个分区只有 12.8 万条/s 不够，512 个既贵又拖慢 rebalance 和选主。Nike 一个 adId 永远哈希到同一个分区，5,000 条/s 是单分区约 2,000 的 2.5 倍，扩多少分区都碰不到它，要给热 adId 加盐拆成 8 份（1.6 万条/s 容量），consumer 预聚合后下游把 8 份相加。然后 consumer 加到约 110–120 个（不超过分区数），接入 API 20.5 万 ÷ 2 万 ≈ 11 台。总成本约 $1.3 万。代价：重建 topic 要双写或切换，key 映射改变时同一广告的点击会短暂乱序（计数不在乎）。",
+    "must": [
+     "算出 ×10 需要约 100 个 consumer（20.5 万 ÷ 2,000），并指出 16 个分区最多 16 个 consumer 并行，加 consumer、加 broker 都无效",
+     "按消费并行度定分区数：≥ 103，选 128，并说出 64 不够、512 过多的理由",
+     "指出 Nike 的 adId 落在单个分区，5,000 条/s 超过单分区约 2,000，用加盐拆分并说出下游合并的代价",
+     "算出 consumer（约 110 个，不超过分区数）和接入 API（约 11 台）的数量"
+    ],
+    "traps": [
+     "不扩分区，只把 consumer 加到 100 个",
+     "加 broker 想解决消费 lag"
+    ]
+   }
+  }
+ ]
+}

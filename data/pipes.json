@@ -1,0 +1,2387 @@
+[
+ {
+  "id": "p01",
+  "mode": "batch",
+  "title": "Parquet 10 TB 回填进 BigQuery",
+  "brief": "埋点表在 GCS 上存了 3 年 Parquet。产品要给每一行加一个新字段 device_family（用 ua-parser 这个 Python 库从 user_agent 解析），回填进 BigQuery 的按天分区表。周五晚上开跑，周一早上要能查：SLA 12 小时，而且中途挂一次也要赶得上。",
+  "facts": [
+   "10 TB 压缩后 · 2,000 亿行 · 40 列，只用 6 列（约 20% 字节）",
+   "按天分区 1,095 个，每天约 9.1 GB",
+   "ua-parser 逐行 Python UDF 每核约 5 万行/秒；pandas 向量化 UDF 每核约 50 万行/秒",
+   "每核读 Parquet 约 100 MB/s（压缩后）；解压进内存约 5 倍",
+   "BigQuery：load job 导入免费；流式写入按未压缩字节 $0.025/GB（每行约 300 B）",
+   "机器：8 核 32G $0.39/时（spot 便宜 70%）"
+  ],
+  "sla": 12,
+  "budget": 15,
+  "ds": {
+   "events": {
+    "label": "events · 3 年埋点（GCS Parquet）",
+    "short": "events 埋点表",
+    "tb": 10,
+    "rowsB": 200,
+    "colFrac": 0.2,
+    "cols": "event_id、ts、user_agent 等 6 列",
+    "days": 1095,
+    "needDays": 1095,
+    "rowB": 300,
+    "about": "10 TB（压缩后）· 2,000 亿行 · 40 列 · 按天分区 1,095 个，每天约 9.1 GB。新字段只用到 6 列（约 20% 的字节）。"
+   }
+  },
+  "need": [
+   "events"
+  ],
+  "work": {
+   "udf": {
+    "plain": 50000.0,
+    "vec": 500000.0
+   }
+  },
+  "palette": [
+   "py",
+   "spark",
+   "bq"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "events"
+    },
+    {
+     "id": "py1",
+     "type": "py",
+     "x": 330,
+     "y": 250
+    },
+    {
+     "id": "bq1",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "stream"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "py1"
+    ],
+    [
+     "py1",
+     "bq1"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "events",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 8,
+     "mach": "std8",
+     "vec": true,
+     "batch": 30,
+     "spot": true
+    },
+    {
+     "id": "bq1",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq1"
+    ]
+   ],
+   "sum": "Parquet 只读 6 列 → Spark 8 台（spot）+ pandas 向量化 UDF，按 30 天一批提交 → BigQuery load job 按分区覆盖。约 2.7 小时、$2.6，挂一次也只多一两分钟。",
+   "steps": [
+    "要读多少：10 TB 只读 6 列（20% 的字节）→ 2 TB；行数不变，2,000 亿行。",
+    "读要多少算力：2 TB ÷ 100 MB/s/核 = 2 万核秒 ≈ 5.6 核时——读不是瓶颈。",
+    "UDF 才是大头：逐行 2,000 亿 ÷ 5 万行/秒 = 400 万核秒 ≈ 1,111 核时；换 pandas 向量化（÷ 50 万）→ 111 核时。合计约 117 核时。",
+    "台数：8 台 × 8 核 = 64 核，按 85% 并行效率 → 117 ÷ 54 ≈ 2.1 小时；加上拉集群 5 分钟、37 批调度约 12 分钟、37 个 load job 约 18 分钟 ≈ 2.7 小时，离 12 小时很远。批处理加机器几乎不加钱：核时不变，只是更快。",
+    "内存：每个 task 读 128 MB 的分片，解压后约 640 MB；每核有 32 × 60% ÷ 8 ≈ 2.4 GB，够。单机 Python 不行：一天 9 GB 解压后约 46 GB，开 8 个进程就爆，1 个进程又要算 47 天。",
+    "分批 + 覆盖：按 30 天一批，每批先写 GCS 上的 Parquet，再 bq load 用 WRITE_TRUNCATE 写到 表$日期。挂了只重跑当前这一批（多一两分钟）；同一天重跑只是整天替换，不会重复。",
+    "因为能安全重跑，spot 可以放心用：8 台 × $0.39 × 30% × 2.7 小时 ≈ $2.6（按需约 $8.6）。流式写入光写入费就要 60 TB × $0.025/GB ≈ $1,500，而且只能追加。"
+   ]
+  },
+  "rubric": {
+   "answer": "列裁剪读 2 TB；UDF 是大头：2,000 亿行 ÷ 50 万行/秒/核 ≈ 111 核时（逐行要 1,111 核时）；8 台 × 8 核约 2.5 小时算完；按 30 天一批写 GCS 再 load job WRITE_TRUNCATE 到 表$日期，挂了只重跑一批、重跑不重复；spot 可以放心用。",
+   "must": [
+    "估算数据量：10 TB × 20% 列 = 2 TB 要读，2,000 亿行",
+    "算出 UDF 才是大头并换向量化：2e11 ÷ 5e5 ≈ 4e5 核秒 ≈ 111 核时（逐行是 1,111 核时）",
+    "由核时推台数和时长：约 64 核 → 2–3 小时，在 12 小时内且留余量",
+    "按日期分批提交，挂了只重跑一批",
+    "写 BigQuery 用 load job + 按分区覆盖（WRITE_TRUNCATE 表$YYYYMMDD），重跑不会重复；不用流式写入"
+   ],
+   "traps": [
+    "单机 Python 循环跑（46 天起步，还会 OOM）",
+    "流式写入回填：按未压缩字节收费约 $1,500，而且只能追加，重跑就重复",
+    "一个大作业不分批，挂了从头再来",
+    "读全部 40 列",
+    "逐行 Python UDF"
+   ]
+  }
+ },
+ {
+  "id": "p02",
+  "mode": "batch",
+  "title": "只重跑坏掉的那一周",
+  "brief": "回填上线后发现 3 月 4–10 日（7 天）的 device_family 解析错了（库版本 bug）。数据团队 1 小时后开周会要用这周的数据。修复要快、要便宜，重跑不能写出重复行。现在的作业是上次回填留下的：读整张表、追加写。",
+  "facts": [
+   "只有 7 天要重算 / 共 1,095 天",
+   "每天约 9.1 GB、约 1.8 亿行",
+   "向量化 UDF 每核约 50 万行/秒，每核读 Parquet 约 100 MB/s",
+   "BigQuery load job 可以写到单个分区：表$20250304",
+   "拉起集群约 5 分钟"
+  ],
+  "sla": 1,
+  "budget": 5,
+  "ds": {
+   "events": {
+    "label": "events · 3 年埋点（GCS Parquet）",
+    "short": "events 埋点表",
+    "tb": 10,
+    "rowsB": 200,
+    "colFrac": 0.2,
+    "cols": "event_id、ts、user_agent 等 6 列",
+    "days": 1095,
+    "needDays": 7,
+    "rowB": 300,
+    "about": "同一张表：10 TB · 2,000 亿行 · 按天分区 1,095 个。这次只有 3 月 4–10 日这 7 天要重算（约 64 GB）。"
+   }
+  },
+  "need": [
+   "events"
+  ],
+  "work": {
+   "udf": {
+    "plain": 50000.0,
+    "vec": 500000.0
+   }
+  },
+  "palette": [
+   "spark",
+   "bq"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "events",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 8,
+     "vec": true
+    },
+    {
+     "id": "bq1",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": false
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq1"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "events",
+     "col": true,
+     "part": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "vec": true
+    },
+    {
+     "id": "bq1",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq1"
+    ]
+   ],
+   "sum": "分区裁剪只读这 7 天（约 13 GB 的 6 列）→ Spark 2 台 → load job 用 WRITE_TRUNCATE 把这 7 个分区整个替换。约 10 分钟、几毛钱。",
+   "steps": [
+    "只读这 7 天：分区裁剪（WHERE dt BETWEEN 2025-03-04 AND 2025-03-10），再只读 6 列 → 2 TB × 7/1095 ≈ 13 GB、12.8 亿行。",
+    "算力：读 13 GB ÷ 100 MB/s ≈ 130 核秒；UDF 12.8 亿 ÷ 50 万 ≈ 2,560 核秒；合计约 0.75 核时。",
+    "2 台 16 核就够：约 3 分钟算完，加上拉集群 5 分钟、一次 load job → 约 9 分钟，$0.11。",
+    "写回：bq load 用 WRITE_TRUNCATE 分别写到 表$20250304 … 表$20250310，每个分区整个替换、原子生效，重跑多少次结果都一样。",
+    "对比：不裁分区要读整张表 2 TB、117 核时，8 台也要 2.2 小时；追加写会让这 7 天每行都变成两行。"
+   ]
+  },
+  "rubric": {
+   "answer": "分区裁剪只读 7/1095 的数据：约 13 GB、12.8 亿行，约 0.7 核时；2 台足够，十分钟级；写回用 load job WRITE_TRUNCATE 到 表$日期，只替换这 7 个分区，重跑幂等。",
+   "must": [
+    "只读这 7 天：分区裁剪，数据量从 2 TB 降到约 13 GB（12.8 亿行）",
+    "估算出算力很小（不到 1 核时），一两台机器、十几分钟",
+    "写回用按分区覆盖（WRITE_TRUNCATE 到 表$YYYYMMDD），不是追加，重跑不重复",
+    "说清为什么幂等很重要：这次是修复，以后还可能再修"
+   ],
+   "traps": [
+    "整张表重跑一遍（2 小时多，超时）",
+    "追加写：这 7 天每行都变成两行",
+    "先 DELETE 再 INSERT 两步做，中间挂了会丢数据（不是原子的）"
+   ]
+  }
+ },
+ {
+  "id": "p03",
+  "mode": "batch",
+  "title": "点击 join 用户：一个 key 占了 8%",
+  "brief": "每天凌晨把最近 30 天的点击明细和用户维表 join，按国家、会员等级算点击量，写回湖表。作业要在 1 小时内跑完。最近总是卡在最后一个 reduce task，然后 executor OOM。查下来 8% 的点击 user_id = 0（未登录访客）。",
+  "facts": [
+   "clicks：30 天 6 TB · 600 亿行，只要 user_id、ts、page 三列（约 25%）",
+   "users：120 GB · 200 列，join 只要 user_id、country、tier（约 2% → 2.4 GB）",
+   "8% 的点击 user_id = 0",
+   "shuffle：每台网络+磁盘约 400 MB/s，数据量约压缩后 × 1.5；单 task 处理倾斜分区约 40 MB/s",
+   "每个 task 内存 ≈ 机器内存 × 60% ÷ 核数，溢写最多撑约 25 倍",
+   "广播：维表在内存里约 3 倍大，每台能给广播约 30% 内存"
+  ],
+  "sla": 1,
+  "budget": 10,
+  "ds": {
+   "clicks": {
+    "label": "clicks · 30 天点击（Parquet）",
+    "short": "clicks 点击表",
+    "tb": 6,
+    "rowsB": 60,
+    "colFrac": 0.25,
+    "cols": "user_id、ts、page 三列",
+    "days": 30,
+    "needDays": 30,
+    "hot": {
+     "share": 0.08,
+     "label": "user_id = 0"
+    },
+    "about": "6 TB · 600 亿行 · 按天分区 30 个。8% 的行 user_id = 0。"
+   },
+   "users": {
+    "label": "users · 用户维表（Parquet）",
+    "short": "users 维表",
+    "tb": 0.12,
+    "rowsB": 0.5,
+    "colFrac": 0.02,
+    "cols": "user_id、country、tier 三列",
+    "dim": true,
+    "about": "120 GB · 5 亿用户 · 200 列。join 只要 3 列。"
+   }
+  },
+  "need": [
+   "clicks",
+   "users"
+  ],
+  "work": {
+   "agg": true
+  },
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "c",
+     "type": "pq",
+     "x": 40,
+     "y": 150,
+     "ds": "clicks"
+    },
+    {
+     "id": "u",
+     "type": "pq",
+     "x": 40,
+     "y": 360,
+     "ds": "users"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "c",
+     "sp"
+    ],
+    [
+     "u",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "c",
+     "type": "pq",
+     "x": 40,
+     "y": 150,
+     "ds": "clicks",
+     "col": true
+    },
+    {
+     "id": "u",
+     "type": "pq",
+     "x": 40,
+     "y": 360,
+     "ds": "users",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10,
+     "join": "broadcast"
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "c",
+     "sp"
+    ],
+    [
+     "u",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "两边都列裁剪 → 维表只剩 2.4 GB，直接广播 join，点击表不 shuffle，user_id = 0 也就不会挤进一个 task → 10 台约 16 分钟，结果按分区覆盖写。",
+   "steps": [
+    "先算热点：user_id = 0 占 8%。只读 3 列后 clicks 是 1.5 TB，shuffle 时约 × 1.5 → 这个 key 有 0.08 × 1.5 TB × 1.5 ≈ 180 GB，全进一个 reduce task。",
+    "一个 task 有多少内存：8 核 32G 的机器，32 × 60% ÷ 8 ≈ 2.4 GB；溢写到磁盘最多撑 25 倍 ≈ 60 GB < 180 GB → OOM。加机器没用：这个 task 只在一个核上跑。",
+    "维表列裁剪：120 GB 只要 3 列（2%）→ 2.4 GB，进内存约 7.2 GB；每台能给广播约 32 × 30% = 9.6 GB，放得下 → 广播 join。",
+    "广播之后大表不 shuffle：每个 map task 拿本地的维表副本直接查，热点 key 这个问题就不存在了。算力：读 1.5 TB ≈ 1.5 万核秒 + 聚合 600 亿行 ÷ 200 万 ≈ 3 万核秒 ≈ 12.5 核时；10 台 80 核约 11 分钟，加启动约 16 分钟，$1。",
+    "如果维表太大不能广播：开 AQE skew join（自动把 180 GB 的分区按 map 输出切成几十份），或手动加盐（user_id 拼 0–31 的随机数、维表复制 32 份），每份 5.6 GB 就不会 OOM。",
+    "输出按日期分区覆盖写，重跑不重复。"
+   ]
+  },
+  "rubric": {
+   "answer": "先列裁剪：clicks 6 TB → 1.5 TB，users 120 GB → 2.4 GB；2.4 GB × 3 ≈ 7 GB < 每台 9.6 GB 广播预算，所以广播 join，大表完全不 shuffle，热点 key 不存在；如果维表太大只能 shuffle，就开 AQE skew join 或加盐，把 user_id = 0 的 180 GB 拆开。",
+   "must": [
+    "算出热点有多大：8% × 1.5 TB × 1.5 ≈ 180 GB 进一个 task，远超 task 内存（约 2.4 GB × 25）",
+    "先列裁剪把维表从 120 GB 压到 2.4 GB",
+    "维表够小就广播 join：大表不 shuffle，倾斜自然消失（2.4 × 3 ≈ 7 GB < 每台约 9.6 GB）",
+    "如果不能广播：AQE skew join 或加盐把热 key 拆开",
+    "结果按分区覆盖写，重跑不重复"
+   ],
+   "traps": [
+    "加机器（热点 task 只在一台上跑，加多少台都一样卡）",
+    "不裁列就广播 120 GB 的维表（每台内存爆）",
+    "把 user_id = 0 直接过滤掉（访客点击也要算，业务数字会错）"
+   ]
+  }
+ },
+ {
+  "id": "p04",
+  "mode": "batch",
+  "title": "每天把 Postgres 订单表同步进湖",
+  "brief": "订单表在线上 Postgres 主库：2 TB、40 亿行，每天约 0.5% 的行新增或更新（状态变化），偶尔有删除。分析师要求每天早上 7 点湖里是昨天截止的最新状态，同步凌晨 5 点开始（SLA 2 小时）。线上库 24 小时都有流量，不能被拖慢。现在的做法是每晚全量导出、整表覆盖。",
+  "facts": [
+   "订单表 2 TB · 40 亿行；每天约 0.5% 变化（约 10 GB、2,000 万行）",
+   "Postgres 导出约 150 MB/s（再多机器也快不了，瓶颈在库）",
+   "CDC：Debezium 读 WAL，新增、更新、删除都会变成事件进 Kafka",
+   "Iceberg MERGE（写时复制）大约要重写变更量 10 倍的数据",
+   "拉起集群约 5 分钟"
+  ],
+  "sla": 2,
+  "budget": 20,
+  "ds": {
+   "orders": {
+    "label": "orders · 线上订单表",
+    "short": "orders 订单表",
+    "tb": 2,
+    "rowsB": 4,
+    "changeFrac": 0.005,
+    "about": "2 TB · 40 亿行 · 主键 order_id。每天约 0.5% 的行变化，也会有删除。"
+   }
+  },
+  "need": [
+   "orders"
+  ],
+  "srcDs": {
+   "pg": "orders",
+   "cdc": "orders"
+  },
+  "work": {},
+  "palette": [
+   "pg",
+   "cdc",
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "pg1",
+     "type": "pg",
+     "x": 40,
+     "y": 250,
+     "ds": "orders"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 4
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "pg1",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "cdc1",
+     "type": "cdc",
+     "x": 40,
+     "y": 250,
+     "ds": "orders"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 2
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "merge"
+    }
+   ],
+   "edges": [
+    [
+     "cdc1",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "CDC（Debezium 读 WAL）只拿每天 0.5% 的变化 → Spark 2 台 → Iceberg MERGE INTO … ON order_id（有就更新、没有就插入、删除事件就删）。约 6 分钟，完全不碰线上库。",
+   "steps": [
+    "全量导出行不行：2 TB ÷ 150 MB/s ≈ 1.33 万秒 ≈ 3.7 小时 > SLA 2 小时，而且几个小时压在主库上。瓶颈在 Postgres，Spark 开多少台都没用。",
+    "只同步变化：每天 0.5% → 2 TB × 0.5% = 10 GB、2,000 万行。",
+    "怎么拿到变化：CDC（Debezium 读 WAL 进 Kafka）不给主库加查询压力，新增、更新、删除都有；按 updated_at 增量导出也能跑，但拿不到删除，还依赖每次改动都更新 updated_at、这一列有索引。",
+    "怎么写：MERGE INTO orders t USING changes s ON t.order_id = s.order_id —— 匹配到就更新（删除事件就删），匹配不到就插入。写时复制约重写 10 倍变更量 ≈ 100 GB。",
+    "算力：读 10 GB + 重写 100 GB ≈ 1,100 核秒，2 台 16 核约 1.5 分钟，加启动约 6 分钟，$0.08。",
+    "为什么不能覆盖或追加：增量数据整表覆盖会把没变的 99.5% 删光；追加会让一单同时有好几个状态。MERGE 按主键幂等，同一批重跑结果一样。"
+   ]
+  },
+  "rubric": {
+   "answer": "全量导出 2 TB ÷ 150 MB/s ≈ 3.7 小时，超 SLA 且压线上；只同步变化：0.5% ≈ 10 GB、2,000 万行；CDC 读 WAL 不给主库加查询压力、还能拿到删除；写入必须 MERGE 按主键 upsert（覆盖会删掉其余 99.5%，追加会一单多行）。",
+   "must": [
+    "算出全量导出不行：2 TB ÷ 150 MB/s ≈ 3.7 小时 > 2 小时，还拖慢线上",
+    "只同步变化量：0.5% ≈ 10 GB / 2,000 万行",
+    "CDC 读 WAL：不压主库、能拿到删除（按 updated_at 增量拿不到删除）",
+    "写入用 MERGE 按 order_id upsert：覆盖会删掉没变的行，追加会一单多行"
+   ],
+   "traps": [
+    "只多开 Spark 机器（瓶颈在 Postgres 导出）",
+    "增量数据按整表覆盖写（其余 99.5% 被删光）",
+    "变更行直接追加（同一单多个状态）"
+   ]
+  }
+ },
+ {
+  "id": "p05",
+  "mode": "stream",
+  "title": "Kafka 事件流落湖，5 分钟内可查",
+  "brief": "App 埋点进 Kafka：白天约 40 万条/秒、每条约 1 KB，晚 8–10 点高峰翻倍。要写成 Iceberg 表（按小时 + 国家分区，约 30 个国家），分析师要求 5 分钟内能查到，不能丢也不能重。topic 现在 32 个分区。预算每月 $3,000。",
+  "facts": [
+   "白天 400 MB/s，晚高峰 800 MB/s，全天平均约 376 MB/s",
+   "Flink 每核反序列化 + 写 Parquet 约 20 MB/s",
+   "一个 Kafka 分区同时只能被一个消费者读",
+   "Iceberg sink 在 checkpoint 时提交：间隔就是最晚多久可见，也是每个 writer 多久出一个文件",
+   "最大的国家占 30% 的流量",
+   "机器：8 核 32G $0.39/时 ≈ $285/月"
+  ],
+  "freshMin": 5,
+  "budget": 3000,
+  "ds": {
+   "events": {
+    "label": "app-events topic",
+    "short": "app-events",
+    "eps": 400000.0,
+    "kb": 1,
+    "fanout": 30,
+    "topShare": 0.3,
+    "about": "白天 40 万条/秒 × 1 KB = 400 MB/s，晚 8–10 点 800 MB/s。按小时 + 国家（30 个）分区写。"
+   }
+  },
+  "need": [
+   "events"
+  ],
+  "srcDs": {
+   "kafka": "events"
+  },
+  "palette": [
+   "flink",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "events",
+     "parts": 32
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 3,
+     "ckpt": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "events",
+     "parts": 64
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 7,
+     "ckpt": 60
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append",
+     "compact": true
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ],
+   "sum": "topic 扩到 64 分区 → Flink 7 台（56 核）、checkpoint 1 分钟、exactly-once 提交 → Iceberg 追加写 + 每小时合并小文件。高峰负载 71%，新鲜度 1.5 分钟，约 $2,260/月。",
+   "steps": [
+    "按高峰算：800 MB/s ÷ 20 MB/s/核 = 40 核；留 20% 余量 → 50 核以上 → 7 台 × 8 核 = 56 核，高峰负载 800 ÷ 1,120 ≈ 71%。",
+    "分区数：一个分区同时只能被一个消费者读，32 个分区最多 32 个并行 = 640 MB/s < 800 MB/s。所以 topic 扩到 64 个分区（只能加不能减，要提前规划）。",
+    "新鲜度：Iceberg sink 只在 checkpoint 时提交 → checkpoint 1 分钟，最晚约 1.5 分钟可见；拉到 5 分钟就超了。",
+    "小文件：每次提交，每个 writer 给每个国家各写一个文件 → 56 × 30 = 1,680 个；平均 376 MB/s × 60 秒 ÷ 1,680 ≈ 13 MB，一小时 10 万个。所以湖表每小时合并一次（rewrite_data_files），把上一个小时合成 512 MB 的文件。",
+    "别用 hash 分发来少写文件：最大的国家占 30%，高峰 240 MB/s 全压在一个 writer 上，单核只能写 20 MB/s。",
+    "不丢不重：checkpoint 同时记下 Kafka offset 和待提交的文件（两阶段提交）；挂了从上一个 checkpoint 接着读，没提交的文件丢掉重写。",
+    "成本：7 台 × $0.39 × 730 小时 ≈ $1,990，加合并约 $270 → 约 $2,260/月。"
+   ]
+  },
+  "rubric": {
+   "answer": "高峰 800 MB/s ÷ 20 MB/s/核 = 40 核，留 20% 余量要 50 核 → 7 台 56 核；32 个分区只能 32 个并行，必须扩到 64；checkpoint 1 分钟 → 1.5 分钟可见；每次提交 56 × 30 = 1,680 个文件、平均 13 MB，所以要每小时合并；exactly-once 靠 checkpoint 把 offset 和 Iceberg 提交绑在一起。",
+   "must": [
+    "按高峰算容量：800 MB/s ÷ 20 MB/s ≈ 40 核，再留 20% 余量",
+    "Kafka 分区数是并行度上限：32 不够，要扩到 64",
+    "checkpoint 间隔决定新鲜度：1 分钟 → 约 1.5 分钟可见（5 分钟的话超了）",
+    "小文件：每次提交 56 个 writer × 30 个国家 = 1,680 个文件、每个约 13 MB → 定时合并",
+    "不丢不重：checkpoint 把 Kafka offset 和湖表提交一起做（两阶段提交），挂了从上个 checkpoint 接着读"
+   ],
+   "traps": [
+    "按平均流量算机器（晚高峰追不上）",
+    "只加机器不加分区（多出的核闲着）",
+    "按（小时, 国家）hash 分发减少文件（最大国家 240 MB/s 压在一个 writer 上）",
+    "为了少文件把 checkpoint 拉到 5 分钟以上（超过新鲜度要求）",
+    "关掉 checkpoint（Iceberg 永远不提交）"
+   ]
+  }
+ },
+ {
+  "id": "p06",
+  "mode": "batch",
+  "title": "20 亿商品文档重建 ES 索引",
+  "brief": "商品搜索要换分词器，20 亿条商品文档（S3 上的 Parquet，1.6 TB）要全量灌进一个新索引，再切别名。新索引所在集群 12 个数据节点。今晚 10 点开始，明早 6 点前切换（8 小时）。上次有人直接开 50 台 Spark 往里灌，ES 一直返回 429，作业失败了。",
+  "facts": [
+   "20 亿文档 · 1.6 TB Parquet，建索引只要 60% 的列",
+   "每个 ES 数据节点约 6,000 条/秒（1 副本、1 秒 refresh）；导入期间副本 0 + 关 refresh 约 2.5 倍",
+   "Spark 每核每秒能组装约 5,000 条 bulk；ES 吃不下就返回 429，重试 3 次失败整个作业挂",
+   "导完把副本改回 1：每个节点复制约 100 MB/s，每条文档约 1 KB",
+   "ES 数据节点 $1.0/时，Spark 8 核 32G $0.39/时"
+  ],
+  "sla": 8,
+  "budget": 100,
+  "ds": {
+   "products": {
+    "label": "products · 商品文档（Parquet）",
+    "short": "products 商品",
+    "tb": 1.6,
+    "rowsB": 2,
+    "colFrac": 0.6,
+    "cols": "建索引要的字段",
+    "about": "1.6 TB · 20 亿条 · 主键 product_id。"
+   }
+  },
+  "need": [
+   "products"
+  ],
+  "work": {},
+  "palette": [
+   "spark",
+   "es"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "products"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 50
+    },
+    {
+     "id": "es1",
+     "type": "es",
+     "x": 620,
+     "y": 250,
+     "n": 12
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "es1"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "products",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 5,
+     "throttle": true
+    },
+    {
+     "id": "es1",
+     "type": "es",
+     "x": 620,
+     "y": 250,
+     "n": 12,
+     "bulk": true,
+     "docid": true
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "es1"
+    ]
+   ],
+   "sum": "瓶颈是 ES 不是 Spark：导入期间副本 0 + 关 refresh（12 节点 × 1.5 万 = 18 万条/秒）→ Spark 只开 5 台并限速到 ES 吃得下 → 商品 ID 当 _id。约 3.6 小时，导完改回 1 副本再切别名。",
+   "steps": [
+    "瓶颈在哪：ES 12 个节点 × 6,000 条/秒 = 7.2 万条/秒 → 20 亿 ÷ 7.2 万 ≈ 7.7 小时，几乎没有余量，挂一次就赶不上。",
+    "导入期间副本 0、refresh_interval = -1：每个节点约 1.5 万条/秒 → 12 × 1.5 万 = 18 万条/秒 → 20 亿 ÷ 18 万 ≈ 3.1 小时。",
+    "导完把副本改回 1：要复制 20 亿 × 1 KB ≈ 2 TB，12 个节点 × 100 MB/s → 约 28 分钟，集群变绿再切别名。",
+    "Spark 只要和 ES 匹配：18 万 ÷ 5,000 条/秒/核 ≈ 36 核 → 5 台 40 核，再限速到 18 万。上次 50 台 400 核每秒推 200 万条，是 ES 能吃的 28 倍，一直 429 直到作业失败。",
+    "_id 用 product_id：task 重试时同一个商品只是被覆盖，不会多出重复文档。",
+    "合计约 3.6 小时（不分批、挂一次从头来也只要 5.6 小时 < 8 小时），Spark 约 $7 + ES 约 $44 ≈ $51。灌的是新索引，线上一直用旧索引，出问题就不切别名。"
+   ]
+  },
+  "rubric": {
+   "answer": "20 亿 ÷ (12 × 6,000) ≈ 7.7 小时，几乎没余量；导入期间副本 0、refresh -1 → 18 万条/秒 → 约 3.1 小时，再加副本复制 2 TB ÷ (12 × 100 MB/s) ≈ 0.5 小时；Spark 推的量要和 ES 匹配（5 台 40 核 × 5,000 = 20 万/秒，再限速）；_id 用 product_id，重试幂等；先建新索引、灌完再切别名，旧索引不受影响。",
+   "must": [
+    "找出瓶颈在 ES 写入：20 亿 ÷ (12 × 6,000/秒) ≈ 7.7 小时",
+    "导入期间副本 0 + 关 refresh，写入约 2.5 倍；导完改回 1 副本要再等复制（约半小时）",
+    "Spark 推送量和 ES 吃得下的量匹配：少开机器或限速，否则 429",
+    "用商品 ID 当 _id：重试只覆盖，不会出重复文档",
+    "灌新索引、切别名：线上一直用旧索引，失败可以回退"
+   ],
+   "traps": [
+    "多开 Spark 机器（只会更多 429）",
+    "让 ES 自动生成 _id（重试的批次变成重复商品）",
+    "直接在线上索引上改（灌一半时搜索结果不完整）"
+   ]
+  }
+ },
+ {
+  "id": "p07",
+  "mode": "batch",
+  "title": "小文件：3,600 万个 80 KB 的文件",
+  "brief": "埋点由一个流式写入器每分钟往 S3 刷一批 Parquet，30 天攒了 3,600 万个文件，平均才 83 KB。每天早上的报表作业扫最近 30 天，按页面算 PV/UV，要 1 小时内出。现在它先卡在 driver 列文件，然后 driver OOM；就算跑起来也要好几个小时，S3 账单上 GET 请求费还很扎眼。",
+  "facts": [
+   "30 天 3 TB · 150 亿行 · 3,600 万个文件（平均 83 KB）；报表只要 30% 的列",
+   "每个文件打开 + 读 footer 约 50 ms（占一个核），读数据本身每核约 100 MB/s",
+   "driver 列文件时每个文件的元数据约 0.5 KB，driver 内存能用约 60%",
+   "S3 GET 每 1,000 次 $0.0004，每个文件约 2 次 GET",
+   "定时合并（compaction）把文件合到 256 MB；每天新增约 100 GB 要合并",
+   "机器：8 核 32G $0.39/时"
+  ],
+  "sla": 1,
+  "budget": 20,
+  "ds": {
+   "logs": {
+    "label": "clickstream · 30 天（S3 Parquet）",
+    "short": "clickstream",
+    "tb": 3,
+    "rowsB": 15,
+    "colFrac": 0.3,
+    "cols": "page、user_id、ts 等几列",
+    "days": 30,
+    "needDays": 30,
+    "files": 36000000.0,
+    "dailyMB": 100000.0,
+    "about": "3 TB · 150 亿行 · 30 个日期分区，但有 3,600 万个文件（平均 83 KB），因为上游每分钟每个分区刷一次。"
+   }
+  },
+  "need": [
+   "logs"
+  ],
+  "work": {
+   "agg": true
+  },
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "logs",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "logs",
+     "col": true,
+     "compact": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "在表上开定时合并（compaction 到 256 MB）：3,600 万个文件变成约 1.2 万个 → driver 不再 OOM、不用开 3,600 万次文件 → 同样 10 台约 9 分钟、$0.6。上游写入也改成攒批滚动。",
+   "steps": [
+    "先看文件：3 TB ÷ 3,600 万个 ≈ 83 KB 一个。上游流式写入每分钟往每个分区刷一次，文件又多又小。",
+    "driver 为什么 OOM：分 task 之前 driver 要列出所有文件，每个的元数据约 0.5 KB → 3,600 万 × 0.5 KB ≈ 18 GB；driver 8 GB 只能用约 4.8 GB。",
+    "就算 driver 给到 32 GB：列文件 3,600 万 × 0.02 ms ≈ 12 分钟；每个文件打开 + 读 footer 约 50 ms → 3,600 万 × 50 ms = 180 万核秒 ≈ 500 核时；真正读数据才 0.9 TB ÷ 100 MB/s ≈ 2.5 核时。10 台 80 核要 7.7 小时；S3 GET 3,600 万 × 2 次 × $0.0004/1000 ≈ $29 一次。",
+    "修根子：在表上定时合并（Iceberg rewrite_data_files / Delta OPTIMIZE）到 256 MB → 3 TB ÷ 256 MB ≈ 1.2 万个文件，开文件只要 1.2 万 × 50 ms ≈ 600 核秒。",
+    "合并之后：读 2.5 核时 + 聚合 150 亿 ÷ 200 万 ≈ 2.1 核时 + 开文件 0.16 核时 ≈ 4.7 核时；10 台约 4 分钟算完，加启动约 9 分钟，约 $0.6（每天合并新增的 100 GB 只要约 3 美分）。",
+    "历史的 30 天第一次要整体合并一遍（重写 3 TB，约 17 核时、不到 $1）；上游写入改成攒批，按 128–256 MB 滚动文件，新数据就不再碎。"
+   ]
+  },
+  "rubric": {
+   "answer": "3,600 万个文件 × 0.5 KB ≈ 18 GB 元数据，driver 8 GB 放不下；就算放下，开文件 3,600 万 × 50 ms ≈ 500 核时，是读数据 2.5 核时的 200 倍，S3 GET 一次还要约 $29；合并到 256 MB 后约 1.2 万个文件，开文件只要 0.16 核时，整个作业约 4.7 核时、10 台几分钟。",
+   "must": [
+    "算出小文件的代价：3,600 万 × 50 ms ≈ 500 核时，比读数据本身（约 2.5 核时）多两个数量级",
+    "说清 driver OOM 的原因：列文件要把 3,600 万条元数据装进 driver（约 18 GB）",
+    "修根子：定时合并到 256 MB（约 1.2 万个文件），而不是加 driver 内存 / 加机器",
+    "上游也要改：写入攒批，按 128–256 MB 滚动文件",
+    "提到 S3 请求费：3,600 万 × 2 次 GET ≈ $29 每次"
+   ],
+   "traps": [
+    "把 driver 调到 32 GB 就算修好（还要 7 小时多、GET 费照付）",
+    "加 100 台机器硬扛（钱超预算，S3 还可能限流 503）",
+    "只在读的时候调 maxPartitionBytes（task 少了，但每个文件还是要开一次）"
+   ]
+  }
+ },
+ {
+  "id": "p08",
+  "mode": "batch",
+  "title": "Spark 一次写出 40 万个小文件",
+  "brief": "每天的作业读昨天 2 TB 的事件，按 event_id 去重（一次 shuffle，spark.sql.shuffle.partitions = 2000），再按国家 partitionBy 写成 1.6 TB 的湖表。作业要 1 小时内跑完。现在它写出 40 万个 4 MB 的文件：提交就要一个多小时，下游查一天的数据也慢得要死。",
+  "facts": [
+   "输入 2 TB · 100 亿行；去重是一次全量 shuffle（约 3 TB shuffle 数据）",
+   "shuffle 之后 2,000 个 task，每个都会写到全部 200 个国家 → 2,000 × 200 个文件",
+   "输出 1.6 TB；每核写 Parquet 约 50 MB/s；提交时每个文件约 10 ms（driver 串行）",
+   "最大的国家 US 占 30% 的数据",
+   "下游要求文件 ≥ 64 MB（目标 256 MB）",
+   "机器：8 核 32G $0.39/时"
+  ],
+  "sla": 1,
+  "budget": 10,
+  "ds": {
+   "ev": {
+    "label": "events · 昨天一天（Parquet）",
+    "short": "events 昨天",
+    "tb": 2,
+    "rowsB": 10,
+    "about": "2 TB · 100 亿行 · 一天的数据，需要全部列。"
+   }
+  },
+  "need": [
+   "ev"
+  ],
+  "work": {
+   "shuffle": true,
+   "write": {
+    "outGB": 1600,
+    "fanout": 200,
+    "shufParts": 2000,
+    "topShare": 0.3,
+    "topLabel": "US",
+    "postFrac": 0.5,
+    "minFileMB": 64
+   }
+  },
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 20,
+     "wmode": "rps"
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "写之前 repartition(country, 盐)：每个国家按数据量分到若干个 task，每个 task 写一个约 256 MB 的文件 → 共约 6,250 个文件，提交 1 分钟；多一次 shuffle 所以开 20 台，约 35 分钟、$4.5。",
+   "steps": [
+    "文件数从哪来：shuffle 之后 2,000 个 task，每个 task 手里都有全部 200 个国家的数据，partitionBy 时每个国家写一个文件 → 2,000 × 200 = 40 万个，1.6 TB ÷ 40 万 ≈ 4 MB。",
+    "代价：提交时 driver 每个文件约 10 ms → 40 万 × 10 ms ≈ 67 分钟，光提交就超 SLA；下游查一天要开 40 万个文件，每个约 50 ms。",
+    "coalesce(20) 为什么不行：它不加 shuffle，而是把 shuffle 之后的整个阶段（去重 + 写 1.6 TB）合成 20 个 task → 写 3.2 万核秒 + 一半排序 2.5 万核秒 ÷ 20 核 ≈ 56 分钟，加机器也没用。",
+    "repartition(country) 为什么不行：文件少了（每国一个），但 US 占 30% = 480 GB 由一个 task 串行写，480 GB ÷ 40 MB/s ≈ 3.3 小时。",
+    "正解 repartition(country, 盐)（大国家按数据量多分几个桶）：每个文件约 256 MB → 1.6 TB ÷ 256 MB ≈ 6,250 个文件，提交约 1 分钟。",
+    "代价是多一次 1.6 TB 的 shuffle：读 2 万 + 排序 9 万 + 写 3.2 万 ≈ 14 万核秒 ≈ 39 核时；20 台 160 核约 17 分钟 + shuffle 网络约 11 分钟 + 启动 5 分钟 ≈ 35 分钟，$4.5。"
+   ]
+  },
+  "rubric": {
+   "answer": "2,000 个 task × 200 个国家 = 40 万个文件、平均 4 MB，提交 40 万 × 10 ms ≈ 1.1 小时；coalesce(20) 让 shuffle 之后的去重和写 1.6 TB 都挤在 20 个 task 上；repartition(country) 让 US 的 480 GB 由一个 task 写，3.3 小时；正解是 repartition(country, 盐) 让每个文件约 256 MB，约 6,250 个文件，多一次 1.6 TB 的 shuffle，20 台约 35 分钟。",
+   "must": [
+    "算出文件数从哪来：2,000 个 shuffle task × 200 个国家 = 40 万个，平均 4 MB",
+    "提交和下游代价：40 万 × 10 ms ≈ 1.1 小时，下游每次要开 40 万个文件",
+    "为什么不用 coalesce：它会把上游阶段也压成 20 个 task",
+    "为什么只按 country repartition 不够：US 30% 全由一个 task 写",
+    "repartition(country, 盐) / 按数据量分桶：每个文件约 256 MB，共约 6,000 个，代价是多一次 shuffle"
+   ],
+   "traps": [
+    "coalesce(20)（去重 + 写全挤在 20 个 task 上，加机器也没用）",
+    "repartition(country)（US 一个 task 写 480 GB）",
+    "把 shuffle.partitions 调小但还是直接写（文件少了，但每个 task 还是写 200 个国家）"
+   ]
+  }
+ },
+ {
+  "id": "p09",
+  "mode": "batch",
+  "title": "OOM：一个用户 5,000 万条事件",
+  "brief": "推荐模型要每个用户的行为序列：作业对最近 30 天的事件 groupBy(user_id) 再 collect_list，写成「每个用户一行」的特征表。每天跑到 99% 就挂：同一个 task 失败 4 次，日志里是 OOM 和 “Cannot grow BufferHolder”。查下来有个爬虫账号 30 天打了 5,000 万条事件。模型其实只用每个用户最近 1,000 条。",
+  "facts": [
+   "30 天 3 TB · 150 亿行，只要 user_id、ts、item、action（约 30%）",
+   "每条事件进 list 后约 200 B；机器人账号 5,000 万条 ≈ 10 GB 一行；最大的真人用户约 20 万条 ≈ 40 MB",
+   "Spark 一行（一个值）最大约 2 GB；一行不能拆分、不能溢写，序列化时要约 2 倍内存",
+   "每个 task 内存 ≈ 机器内存 × 60% ÷ 核数",
+   "AQE 倾斜拆分只对 join 生效",
+   "SLA 2 小时，机器 8 核 32G $0.39/时"
+  ],
+  "sla": 2,
+  "budget": 15,
+  "ds": {
+   "ev30": {
+    "label": "events · 30 天（Parquet）",
+    "short": "events 30 天",
+    "tb": 3,
+    "rowsB": 15,
+    "colFrac": 0.3,
+    "cols": "user_id、ts、item、action",
+    "days": 30,
+    "needDays": 30,
+    "about": "3 TB · 150 亿行 · 1 亿用户。一个爬虫账号 bot_7731 有 5,000 万条。"
+   }
+  },
+  "need": [
+   "ev30"
+  ],
+  "work": {
+   "group": {
+    "label": "爬虫账号 bot_7731",
+    "realLabel": "最大的真人用户",
+    "hotRowMB": 10000,
+    "filterRowMB": 40,
+    "capRowMB": 0.2
+   }
+  },
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev30",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev30",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10,
+     "agg": "cap"
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "先用 row_number() over (partition by user_id order by ts desc) 只留每人最近 1,000 条，再 collect_list：最大的一行只有约 200 KB → 10 台约 18 分钟。机器人账号最好再单独过滤掉。",
+   "steps": [
+    "最大的一行多大：bot_7731 有 5,000 万条，每条进 list 后约 200 B → 10 GB，全在一行里。",
+    "为什么必挂：Spark 一行（一个值）最多约 2 GB（字节数组上限），10 GB 根本建不出来；每个 task 内存也只有 32 × 60% ÷ 8 ≈ 2.4 GB，而一行不能拆、不能溢写，序列化还要约 2 倍。",
+    "这些都没用：换 128 GB 的机器（单行上限还是 2 GB）；AQE（只拆 join 的倾斜分区）；加盐（两阶段聚合最后还是要把这个人的 list 拼成一行）；调大 shuffle.partitions（同一个 user_id 永远在同一个分区）。",
+    "从需求下手：模型只用最近 1,000 条 → 先 row_number() over (partition by user_id order by ts desc)，过滤 rn ≤ 1000，再 collect_list。最大一行变成 1,000 × 200 B = 200 KB。",
+    "机器人账号本来就该过滤：维护一张已知爬虫名单，先 anti join 掉；只做这一步的话，最大的真人用户 20 万条 ≈ 40 MB，也放得下。",
+    "算力：读 3 TB × 30% = 0.9 TB ≈ 9,000 核秒，shuffle 约 1.35 TB、排序约 2.25 万核秒，合计约 8.8 核时；10 台约 13 分钟，加启动约 18 分钟，$1.2。"
+   ]
+  },
+  "rubric": {
+   "answer": "机器人一行 5,000 万 × 200 B ≈ 10 GB，超过 Spark 单行 2 GB 上限，也远超每个 task 2.4 GB 内存，而且一行不能溢写；所以加内存、AQE、加盐都没用；模型只用最近 1,000 条，就先按用户开窗只留 1,000 条（或过滤已知机器人），最大一行 200 KB；读 0.9 TB、shuffle 1.35 TB，10 台约 18 分钟。",
+   "must": [
+    "算出最大一行有多大：5,000 万 × 200 B ≈ 10 GB",
+    "说清为什么加内存没用：单行上限约 2 GB，而且一行不能拆、不能溢写",
+    "说清为什么 AQE / 加盐没用：AQE 只拆 join；加盐两阶段聚合最后还是要拼成一行",
+    "从需求下手：只留每人最近 1,000 条（窗口 row_number ≤ 1000），最大一行约 200 KB",
+    "提到机器人数据本来就该过滤 / 单独处理"
+   ],
+   "traps": [
+    "换 64G、128G 的大机器",
+    "打开 AQE / 加盐",
+    "调大 spark.sql.shuffle.partitions（这个用户还是在一个分区）"
+   ]
+  }
+ },
+ {
+  "id": "p10",
+  "mode": "batch",
+  "title": "OOM：窗口函数把数据全挤进一个 task",
+  "brief": "每天按用户切会话：同一个用户相邻两条事件间隔超过 30 分钟就算新会话。代码写的是 lag(ts) over (Window.orderBy(\"user_id\", \"ts\"))。作业一跑就卡在一个 task 上，几个小时后报 No space left on device。日志里早就有一行 WARN：No Partition Defined for Window operation!",
+  "facts": [
+   "昨天 2 TB · 100 亿行，切会话只要 user_id、ts、event、page（约 20%）",
+   "shuffle 数据 ≈ 压缩后 × 1.5；单 task 处理约 40 MB/s",
+   "窗口算子内存放不下会溢写到本地盘，每台本地盘 375 GB",
+   "最大的用户（爬虫）约 3 GB 数据",
+   "SLA 1 小时，机器 8 核 32G $0.39/时"
+  ],
+  "sla": 1,
+  "budget": 10,
+  "ds": {
+   "ev1": {
+    "label": "events · 昨天（Parquet）",
+    "short": "events 昨天",
+    "tb": 2,
+    "rowsB": 10,
+    "colFrac": 0.2,
+    "cols": "user_id、ts、event、page",
+    "days": 1,
+    "about": "2 TB · 100 亿行 · 1 亿用户；最大的爬虫用户约 3 GB。"
+   }
+  },
+  "need": [
+   "ev1"
+  ],
+  "work": {
+   "win": {
+    "hotMB": 3000,
+    "label": "最大的爬虫用户"
+   }
+  },
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev1"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev1",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 10,
+     "win": "part"
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "只读 4 列 → Window.partitionBy(\"user_id\").orderBy(\"ts\")：每个用户各自排序、各自切会话，数据按用户散到几千个 task，最大的一组才 3 GB → 10 台约 11 分钟。",
+   "steps": [
+    "为什么全挤进一个 task：窗口只写了 orderBy、没写 partitionBy，意思是「全表排一个全局顺序」，Spark 只能把所有行挪进一个分区（日志里那行 WARN 就是在说这个）。",
+    "有多少：不裁列 2 TB × 1.5 ≈ 3 TB；只读 4 列也有 2 TB × 20% × 1.5 ≈ 600 GB，进同一个 task。",
+    "为什么挂：一个 task 内存只有几 GB，窗口算子把放不下的溢写到本地盘，一台机器的本地盘 375 GB < 600 GB → No space left on device。就算放得下，600 GB ÷ 40 MB/s ≈ 4 小时，其他 79 个核全闲着，加机器也没用。",
+    "切会话只需要「同一用户内按时间排好」：Window.partitionBy(\"user_id\").orderBy(\"ts\")，lag(ts) 算间隔，间隔 > 30 分钟记 1，再按用户累加得到 session_id。",
+    "这样数据按 user_id 散到几千个 task，最大的一组是爬虫用户约 3 GB，3 GB ÷ 40 MB/s ≈ 75 秒，不拖后腿。",
+    "算力：读 400 GB ≈ 4,000 核秒 + 排序 600 GB ≈ 1 万核秒 ≈ 3.9 核时；10 台约 4 分钟 + shuffle 约 2.5 分钟 + 启动 5 分钟 ≈ 11 分钟，$0.7。"
+   ]
+  },
+  "rubric": {
+   "answer": "只有 orderBy 的窗口要全局排序，Spark 把全部数据挪进一个分区：不裁列 3 TB、裁列后也有 600 GB，超过一台 375 GB 本地盘 → 写满失败；就算放得下，一个 task 40 MB/s 也要好几个小时；切会话只需要同一用户内有序，所以 partitionBy(user_id).orderBy(ts)，最大一组 3 GB，75 秒。",
+   "must": [
+    "说清为什么全挤进一个 task：窗口没有 partitionBy 就是全局排序，只能一个分区",
+    "算出量：2 TB × 20% × 1.5 ≈ 600 GB 进一个 task，超过 375 GB 本地盘",
+    "加机器没用：只有一个 task 在干活",
+    "修法：partitionBy(user_id).orderBy(ts)，会话只需要用户内有序",
+    "剩下的倾斜：最大用户约 3 GB，单 task 约 75 秒，可以接受"
+   ],
+   "traps": [
+    "加机器 / 换大内存机器",
+    "调大 shuffle.partitions（窗口没有 partitionBy 时根本不用它）",
+    "先 orderBy 全表再 mapPartitions（还是全局排序）"
+   ]
+  }
+ },
+ {
+  "id": "p11",
+  "mode": "feat",
+  "title": "CRM 推荐项目 ①：实时特征，15 分钟 → 90 秒",
+  "brief": "你简历上的项目：CRM 活动事件（邮件点击、会议、线索更新）进 Kafka，算成客户特征，给推荐模型在线推理用。原来是每 15 分钟跑一次批，特征太旧。现在要改成 Beam 流作业：特征 90 秒内更新、推理 p95 不超过 150 ms、计数不能重复、线上和训练用的特征要一致。预算每月 $2,000。（量级是估算，见标准答案最后一节）",
+  "facts": [
+   "每天约 1 亿条事件 × 2 KB ≈ 200 GB；平均 1,157 条/秒（2.3 MB/s），10 点群发邮件时 ×5 ≈ 5,800 条/秒",
+   "Beam 每核每秒约处理 1,000 条（解析 + 校验 + 去重 + 更新特征）；Dataflow worker 4 核 15G $0.33/时",
+   "补账号信息要查 CRM：API 限流 1,000 次/秒；账号表 200 万行 × 1 KB ≈ 2 GB",
+   "在线特征库每节点约 1 万次读写/秒、$0.65/时；线上推理一直在读 6,000 次/秒",
+   "推理 p95 ≈ 模型 120 ms + 读特征（空载约 8 ms，库越忙排队越久）",
+   "Kafka 是 at-least-once：约 0.5% 的事件会出现两次"
+  ],
+  "freshSec": 90,
+  "p95Ms": 150,
+  "budget": 2000,
+  "serveQPS": 6000,
+  "ds": {
+   "crm": {
+    "label": "crm-activity topic",
+    "short": "crm-activity",
+    "eps": 1157,
+    "kb": 2,
+    "about": "每天约 1 亿条 × 2 KB ≈ 200 GB。平均 1,157 条/秒，白天上班时间 1.5–2 倍，10 点群发邮件那一小时 ×5。"
+   }
+  },
+  "need": [
+   "crm"
+  ],
+  "srcDs": {
+   "kafka": "crm"
+  },
+  "palette": [
+   "beam",
+   "fs"
+  ],
+  "labels": [
+   {
+    "k": "est",
+    "t": "历史 20 TB、每天新增 200 GB、每条事件约 2 KB → 每天约 1 亿条：架构推演用的估算，不是实际生产数字"
+   },
+   {
+    "k": "est",
+    "t": "平均 1,157 条/秒、峰值按 ×5 ≈ 5,800 条/秒、2.3 MB/s：由上面的估算推出来"
+   },
+   {
+    "k": "est",
+    "t": "Beam 每核 1,000 条/秒、在线库每节点 1 万次/秒、模型 120 ms：游戏里的模型参数"
+   },
+   {
+    "k": "conf",
+    "t": "线上推理 6,000+ QPS（这是推理请求量，不是 Kafka 进来的事件量，两者别混）"
+   },
+   {
+    "k": "conf",
+    "t": "特征新鲜度 15 分钟 → 90 秒以内"
+   },
+   {
+    "k": "conf",
+    "t": "推理 p95 278 ms → 141 ms；预测不一致降低 34.7%"
+   }
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "crm",
+     "parts": 32,
+     "key": "random"
+    },
+    {
+     "id": "bm",
+     "type": "beam",
+     "x": 330,
+     "y": 250,
+     "n": 1,
+     "trig": 900,
+     "dedup": false,
+     "enrich": "api"
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 1,
+     "offline": false
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "bm"
+    ],
+    [
+     "bm",
+     "fs"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "crm",
+     "parts": 32,
+     "key": "customer"
+    },
+    {
+     "id": "bm",
+     "type": "beam",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "trig": 60,
+     "dedup": true,
+     "enrich": "side"
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 2,
+     "offline": true
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "bm"
+    ],
+    [
+     "bm",
+     "fs"
+    ]
+   ],
+   "sum": "Kafka 按 customer_id 分区 → Beam 流作业 2 台（8 核）：按 event_id 去重、账号表走侧输入、1 分钟窗口 → 同时写在线库（2 节点）和离线库。高峰负载 72%，新鲜度 75 秒，推理 p95 约 135 ms，约 $1,430/月。",
+   "steps": [
+    "先算量：1 亿条/天 ÷ 86,400 秒 ≈ 1,157 条/秒，× 2 KB ≈ 2.3 MB/s；10 点群发邮件按 ×5 → 约 5,800 条/秒、11.6 MB/s。量其实不大，别一上来就堆几十台机器。",
+    "卡脖子的是 CRM API：每条事件调一次 API，平均 1,157 次/秒就已经超过 1,000 次/秒的限流，高峰差 5.8 倍。改成侧输入：每 5 分钟从 BigQuery 读一次全量账号表（约 2 GB），放在每个 worker 内存里查。",
+    "算力：5,800 ÷ 1,000 条/秒/核 ≈ 6 核，留 20% 余量 → 2 台 × 4 核 = 8 核，高峰负载 72%。Kafka 按 customer_id 分区：同一客户有序、按客户的状态不用再 shuffle（不按 key 要多一次 shuffle，8 核只剩约 6,150 条/秒，负载 94%）。",
+    "新鲜度：1 分钟窗口 + 处理约 15 秒 ≈ 75 秒 < 90 秒。原来 15 分钟批就是 915 秒。",
+    "在线库：1 分钟窗口把同一客户的多次更新合成一次写，高峰约 5,800 × 0.6 ≈ 3,500 次/秒；加上推理读 6,000 → 9,500 ÷ (2 × 1 万) ≈ 47% → 读特征 p95 约 15 ms，推理约 135 ms。只开 1 个节点时负载 95%，p95 约 270 ms。",
+    "正确性：按 event_id 去重（有状态 DoFn 记 10 分钟）；同一个作业同时写在线库和离线库，训练和推理用同一份特征逻辑——这就是预测不一致下降的原因。",
+    "成本：2 台 × $0.33 + 2 节点 × $0.65 = $1.96/时 × 730 ≈ $1,430/月。"
+   ],
+   "en": [
+    {
+     "q": "How much data did you process daily?",
+     "a": "Roughly 200 GB of raw CRM activity a day — about 100 million events at ~2 KB each. That's ~1,200 events per second on average and around 6,000 at peak, about 2–12 MB/s. That's ingestion; the 6,000 QPS on my resume is online inference traffic, a different number."
+    },
+    {
+     "q": "How did you handle the data daily?",
+     "a": "We used Kafka, partitioned by customer ID, to ingest CRM activity events, and Apache Beam on Dataflow to deduplicate, validate, transform and enrich them. Instead of recomputing everything daily, we processed events incrementally and only updated the affected customers' features, writing the same values to the online store for inference and the offline store for training. That cut feature freshness from 15 minutes to under 90 seconds."
+    },
+    {
+     "q": "If you don't remember the exact volume",
+     "a": "I don't remember the exact production volume, but for capacity planning I'd estimate it in the hundreds of gigabytes per day, with historical backfills reaching tens of terabytes depending on the affected range."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "1 亿条/天 ≈ 1,157 条/秒、峰值 ×5 ≈ 5,800 条/秒、2–12 MB/s；逐条调 CRM API 超限流，改侧输入；6 核 + 20% 余量 → 2 台；1 分钟窗口 → 约 75 秒新鲜度；在线库 2 节点负载约 47%、推理 p95 约 135 ms；按 event_id 去重；同一作业写在线 + 离线库，避免 training-serving skew。",
+   "must": [
+    "算出事件量：1 亿条/天 ≈ 1,157 条/秒，峰值 ×5 ≈ 5,800 条/秒，并说明这和推理的 6,000 QPS 不是一回事",
+    "逐条调 CRM API 会被 1,000 次/秒限流卡死 → 账号表做侧输入（或批量 + 缓存）",
+    "窗口长度决定新鲜度：1 分钟窗口 ≈ 75 秒 < 90 秒；15 分钟批是 915 秒",
+    "在线库容量 = 推理读 + 特征写：要按两者之和算节点数，p95 才稳",
+    "at-least-once 要按 event_id 去重；同一份逻辑同时写在线和离线库，避免线上线下特征不一致"
+   ],
+   "traps": [
+    "按平均流量算机器（10 点群发时追不上）",
+    "每条事件都同步调外部 API 补信息",
+    "为了新鲜度把窗口改成每条都写，却不给在线库加容量",
+    "只写在线库，训练另起一个批任务算特征（training-serving skew）",
+    "把 6,000 QPS 推理请求当成 Kafka 进来的事件量"
+   ]
+  }
+ },
+ {
+  "id": "p12",
+  "mode": "batch",
+  "title": "CRM 推荐项目 ②：补算 30 天特征（6 TB）",
+  "brief": "同一个项目：email_clicks_30d 有 bug，把退订也算成了点击。代码已经修好，要把过去 30 天的特征重算、写回特征库。要求 1 小时内修好；回填期间线上推荐照常跑，推理 p95 不能超过 150 ms；中途失败重跑不能出重复，也不能让模型读到半新半旧的特征。（量级是估算）",
+  "facts": [
+   "GCS 上存着 100 天的原始事件 Parquet：每天 200 GB，共 20 TB，按日期分区；算特征只要约 30% 的列",
+   "Kafka 只保留最近 7 天",
+   "最大的企业客户占全部事件的 8%",
+   "Dataflow 每核读 Parquet 约 100 MB/s；worker 4 核 15G $0.33/时，启动约 3 分钟",
+   "在线库 2 个节点 × 1 万次/秒，线上推理一直在读 6,000 次/秒；回填每核每秒能往库里写约 2,000 次",
+   "在线库只要每个客户的最新值（200 万行）；30 天每天的值（6,000 万行）走 load job 进离线库"
+  ],
+  "sla": 1,
+  "budget": 20,
+  "serveQPS": 6000,
+  "fsBase": 2,
+  "calc": {
+   "dailyGB": 200,
+   "days": [
+    1,
+    7,
+    30,
+    100
+   ],
+   "mbs": [
+    200,
+    500,
+    1000
+   ],
+   "def": [
+    30,
+    500
+   ]
+  },
+  "ds": {
+   "hist": {
+    "label": "crm_events · 100 天原始事件（GCS Parquet）",
+    "short": "GCS 历史事件",
+    "tb": 20,
+    "rowsB": 10,
+    "colFrac": 0.3,
+    "cols": "customer_id、event_type、ts 等几列",
+    "days": 100,
+    "needDays": 30,
+    "hot": {
+     "share": 0.08,
+     "label": "最大的企业客户"
+    },
+    "about": "20 TB · 100 亿条 · 按天分区 100 个（每天 200 GB）。这次只坏了最近 30 天。"
+   },
+   "kraw": {
+    "label": "crm-activity topic（回放）",
+    "short": "Kafka 回放",
+    "tb": 20,
+    "rowsB": 10,
+    "days": 100,
+    "needDays": 30,
+    "retDays": 7,
+    "about": "retention 7 天：更早的消息已经被删了。"
+   }
+  },
+  "need": [],
+  "work": {
+   "shuffle": true,
+   "agg": true,
+   "feat": {
+    "onlineRows": 2000000.0,
+    "offRows": 60000000.0
+   }
+  },
+  "palette": [
+   "pq",
+   "kafka",
+   "beam",
+   "fs"
+  ],
+  "srcDs": {
+   "pq": "hist",
+   "kafka": "kraw"
+  },
+  "labels": [
+   {
+    "k": "est",
+    "t": "历史 20 TB、每天新增 200 GB、每条事件约 2 KB → 每天约 1 亿条：架构推演用的估算，不是实际生产数字"
+   },
+   {
+    "k": "est",
+    "t": "平均 1,157 条/秒、峰值按 ×5 ≈ 5,800 条/秒、2.3 MB/s：由上面的估算推出来"
+   },
+   {
+    "k": "est",
+    "t": "Beam 每核 1,000 条/秒、在线库每节点 1 万次/秒、模型 120 ms：游戏里的模型参数"
+   }
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "kraw",
+     "parts": 32
+    },
+    {
+     "id": "bm",
+     "type": "beam",
+     "x": 330,
+     "y": 250,
+     "n": 4,
+     "agg": "gbk"
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 2
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "bm"
+    ],
+    [
+     "bm",
+     "fs"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "hist",
+     "col": true,
+     "part": true
+    },
+    {
+     "id": "bm",
+     "type": "beam",
+     "x": 330,
+     "y": 250,
+     "n": 8,
+     "agg": "combine",
+     "throttle": true
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 2,
+     "ver": true,
+     "validate": true
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "bm"
+    ],
+    [
+     "bm",
+     "fs"
+    ]
+   ],
+   "sum": "只补受影响的 30 天、只读要的列（1.8 TB）→ 单独一个 Beam 批作业 8 台 32 核，用 Combine.perKey 先局部聚合 → 在线库限速 8,000 次/秒写进新版本表，离线库走 load job → 校验后切读指针。约 28 分钟（挂一台约 33 分钟），约 $1.2。",
+   "steps": [
+    "范围：只补坏掉的 30 天 = 30 × 200 GB = 6 TB（全量 20 TB 是 3.3 倍）；列裁剪只读约 30% → 1.8 TB。",
+    "从哪读：Kafka 只保留 7 天，最多补 7 天；历史从 GCS 上的 Parquet 读。回填单独起一个 Dataflow 批作业，和实时作业两套资源，互不影响。",
+    "算力：读 1.8 TB ÷ 100 MB/s = 1.8 万核秒 + 聚合 30 亿行 ÷ 200 万行/秒 = 1,500 核秒 + 局部聚合后的 shuffle 排序约 2,250 核秒 ≈ 6 核时；8 台 × 4 核 = 32 核 → 约 14 分钟。",
+    "热点：最大客户占 8%。GroupByKey 要把它的约 216 GB 挪到一个 worker 上遍历：216 GB ÷ 40 MB/s ≈ 1.5 小时，加机器也没用。计数、求和可以合并 → Combine.perKey 先在每个 worker 局部聚合，shuffle 只剩约 5%，也没有热点。",
+    "写回：在线库只写 200 万个客户的最新值；限速到 2 × 1 万 × 70% − 线上 6,000 = 8,000 次/秒 → 约 4 分钟，期间负载 70%、推理 p95 约 147 ms。不限速时 32 核每秒写 6.4 万次，是在线库容量的 3 倍多，线上推荐直接超时。6,000 万行历史值用 load job 进离线库。",
+    "安全上线：写到新版本表 features_v2 → 校验行数、空值率、每个特征的分布 vs v1（约 10 分钟）→ 一次性切读指针；有问题切回 v1 就是回滚。按（customer_id, 特征, 日期）upsert，重跑不会重复。",
+    "合计：启动 3 分钟 + 计算约 14 分钟 + load job 与校验约 10.5 分钟 ≈ 28 分钟；挂一台 worker 时 Dataflow 自动重试失败的 bundle，约 33 分钟 < 1 小时。8 台 × $0.33 × 0.46 小时 ≈ $1.2。"
+   ],
+   "en": [
+    {
+     "q": "How did you backfill the data?",
+     "a": "I avoided reprocessing the entire history. I identified the affected date range and partitions, read that slice from GCS rather than replaying Kafka, and ran it as a separate Beam batch job so it couldn't hurt the streaming pipeline's freshness. Writes were idempotent upserts keyed by customer, feature and date, so a rerun wouldn't duplicate anything. I throttled writes to the online store to protect serving latency, wrote into a new feature version, validated record counts and feature distributions against the old version, and only then switched reads over."
+    },
+    {
+     "q": "How long would a 30-day backfill take?",
+     "a": "30 days at 200 GB a day is about 6 TB, and only around 30% of the columns matter, so we read about 1.8 TB. At an effective 500 MB/s that is about an hour of pure reading; with 32 cores reading in parallel it is closer to 15 minutes, plus startup, throttled writes and validation — roughly half an hour end to end."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "30 天 × 200 GB = 6 TB，列裁剪后 1.8 TB；Kafka 只保留 7 天所以从 GCS 读；单独的 Beam 批作业，约 6 核时 → 32 核约 14 分钟；最大客户 8% → Combine.perKey 避免热点；在线库限速 8,000 次/秒，回填期间 p95 约 147 ms；写新版本表 + 校验 + 切指针；按 (customer, 特征, 日期) upsert 幂等；合计约 28 分钟。",
+   "must": [
+    "只补受影响的范围：30 天 × 200 GB = 6 TB，列裁剪后约 1.8 TB（不是全量 20 TB）",
+    "历史从 GCS Parquet 读，不回放 Kafka（只保留 7 天，还会抢实时消费者的带宽）；回填和实时作业资源隔离",
+    "估算耗时：约 6 核时 ÷ 32 核 ≈ 14 分钟，加启动、写入和校验约半小时",
+    "保护线上：写在线库限速（容量 × 70% − 线上读），或临时扩容在线库",
+    "幂等 + 安全切换：按 (customer_id, 特征, 日期) upsert；写新版本表、校验行数和分布、再切读指针，可回滚",
+    "热点客户：GroupByKey 会让一个 worker 拖 1.5 小时，用 Combine.perKey 先局部聚合"
+   ],
+   "traps": [
+    "回放 Kafka 补 30 天（只保留 7 天）",
+    "为了保险全量重算 20 TB",
+    "不限速直接写在线库（线上推荐超时）",
+    "原地覆盖线上特征表（半新半旧、挂了停在中间）",
+    "遇到热点客户就加机器（一个 key 只能在一个 worker 上遍历）",
+    "在实时作业里顺便跑回填（拖慢实时新鲜度）"
+   ]
+  }
+ },
+ {
+  "id": "p13",
+  "mode": "feat",
+  "autoscale": true,
+  "title": "CRM 推荐项目 ③：数据量涨 10 倍（2 TB/天）",
+  "brief": "面试官追问：「客户多了，CRM 事件涨到 10 倍——每天 2 TB，你的实时特征管道怎么撑？」画布上是第 ① 关的标准答案（按 200 GB/天搭的）。要求不变：特征 90 秒内更新、推理 p95 ≤ 150 ms、去重、线上线下一致。预算每月 $5,000。（量级是估算）",
+  "facts": [
+   "每天约 10 亿条 × 2 KB ≈ 2 TB；平均 11,570 条/秒（23 MB/s），10 点群发邮件时 ×5 ≈ 5.8 万条/秒",
+   "最大的企业客户占全部事件的 8%（高峰约 4,600 条/秒都是同一个 customer_id）",
+   "有状态 DoFn 对同一个 key 只能串行处理，约 2,000 条/秒；Beam 每核每秒约 1,000 条",
+   "Dataflow 自动扩缩容：最少 2 台，从看到积压到新 worker 干活约 4 分钟；10 点群发时间是事先知道的",
+   "在线库每节点约 1 万次读写/秒、$0.65/时；推理读还是 6,000 次/秒",
+   "Kafka 每个分区约 10 MB/s，32 个分区能读 320 MB/s"
+  ],
+  "freshSec": 90,
+  "p95Ms": 150,
+  "budget": 5000,
+  "serveQPS": 6000,
+  "ds": {
+   "crm10": {
+    "label": "crm-activity topic（×10）",
+    "short": "crm-activity ×10",
+    "eps": 11570,
+    "kb": 2,
+    "hotShare": 0.08,
+    "about": "每天约 10 亿条 × 2 KB ≈ 2 TB。平均 11,570 条/秒；白天 1.5–2 倍，10 点群发那一小时 ×5 ≈ 5.8 万条/秒。最大客户占 8%。"
+   }
+  },
+  "need": [
+   "crm10"
+  ],
+  "srcDs": {
+   "kafka": "crm10"
+  },
+  "palette": [
+   "beam",
+   "fs"
+  ],
+  "labels": [
+   {
+    "k": "est",
+    "t": "历史 20 TB、每天新增 200 GB、每条事件约 2 KB → 每天约 1 亿条：架构推演用的估算，不是实际生产数字"
+   },
+   {
+    "k": "est",
+    "t": "平均 1,157 条/秒、峰值按 ×5 ≈ 5,800 条/秒、2.3 MB/s：由上面的估算推出来"
+   },
+   {
+    "k": "est",
+    "t": "Beam 每核 1,000 条/秒、在线库每节点 1 万次/秒、模型 120 ms：游戏里的模型参数"
+   },
+   {
+    "k": "est",
+    "t": "10 倍是面试官的假设追问（2 TB/天），不是项目实际量级"
+   }
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "crm10",
+     "parts": 32,
+     "key": "customer"
+    },
+    {
+     "id": "bm",
+     "type": "beam",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "trig": 60,
+     "dedup": true,
+     "enrich": "side"
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 2,
+     "offline": true
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "bm"
+    ],
+    [
+     "bm",
+     "fs"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "crm10",
+     "parts": 32,
+     "key": "customer"
+    },
+    {
+     "id": "bm",
+     "type": "beam",
+     "x": 330,
+     "y": 250,
+     "n": 24,
+     "trig": 60,
+     "dedup": true,
+     "enrich": "side",
+     "auto": "sched",
+     "hotfan": true
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 6,
+     "offline": true
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "bm"
+    ],
+    [
+     "bm",
+     "fs"
+    ]
+   ],
+   "sum": "台数按 10 点高峰定上限、平时自动缩：最多 24 台，9:50 按计划提前扩容 → 最大客户拆 16 个分片 key → 在线库加到 6 个节点。高峰负载 60%，新鲜度 75 秒，推理 p95 约 145 ms，约 $3,940/月。",
+   "steps": [
+    "先算量：2 TB/天 ÷ 2 KB = 10 亿条/天 ≈ 11,570 条/秒（23 MB/s）；10 点群发 ×5 ≈ 5.8 万条/秒（116 MB/s）。第 ① 关的 2 台（8 核，8,000 条/秒）直接被打爆。",
+    "高峰要几台：5.8 万 ÷ 1,000 条/秒/核 ≈ 58 核，留 20% 余量 → 19 台 × 4 核；上限开到 24 台，挂几台也够（高峰负载 60%）。",
+    "但只有 10 点那一个小时要这么多：全天平均约 4.5 台就够。固定开 24 台 ≈ $5,780/月（加在线库 $8,630，超预算）；自动扩缩容平均 4.5 台 ≈ $1,090/月。",
+    "自动扩容要约 4 分钟才跟上：10 点流量一下从 2 万跳到 5.8 万条/秒，这 4 分钟积压，最差新鲜度约 4.5 分钟。群发时间是已知的 → 9:50 按计划提前扩容，新鲜度一直是 75 秒。",
+    "热点客户：占 8% → 高峰 4,628 条/秒都是同一个 customer_id。有状态 DoFn 对同一个 key 只能串行处理（约 2,000 条/秒），这个客户的特征会越来越旧，加机器没用。key 改成 (customer_id, 0–15)：每个分片约 290 条/秒，计数各自累加再按客户合并。",
+    "在线库：1 分钟窗口后写入约 5.8 万 × 0.6 ≈ 3.5 万次/秒，加推理读 6,000 → 4.1 万 ÷ (6 × 1 万) ≈ 68% → 推理 p95 约 145 ms。5 个节点是 81%（p95 约 163 ms）。窗口改成 10 秒写入会到 5.2 万次/秒，6 个节点也扛不住。",
+    "Kafka 分区不是瓶颈：32 个分区 × 10 MB/s = 320 MB/s，高峰才 116 MB/s。",
+    "成本：worker 平均 4.5 台 × $0.33 × 730 ≈ $1,090 + 在线库 6 × $0.65 × 730 ≈ $2,850 → 约 $3,940/月。"
+   ],
+   "en": [
+    {
+     "q": "What if the data grows 10x?",
+     "a": "At 10x we'd be at about 2 TB a day — roughly 12K events per second on average and close to 58K at the 10am campaign peak. That's about 58 cores, so around 19 Dataflow workers at peak, but only for one hour a day, so I'd autoscale with a max of about 24 and schedule a scale-up just before the known burst, because reactive autoscaling lags a few minutes. The 8% enterprise customer becomes a hot key at ~4.6K events per second, so I'd shard that key and merge partial aggregates. Online-store writes grow to ~35K per second, so I'd add nodes to keep it under 70% load and protect serving p95. Kafka isn't the bottleneck: 32 partitions give ~320 MB/s against a 116 MB/s peak."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "2 TB/天 ≈ 11,570 条/秒、峰值 ×5 ≈ 5.8 万条/秒；58 核 + 余量 → 高峰 19 台、上限 24；全天平均约 4.5 台 → 自动扩缩容省钱，9:50 提前扩容避免 4 分钟扩容延迟；最大客户 4,628 条/秒 > 单 key 2,000 → 分片 key；在线库写 3.5 万 + 读 6,000 → 6 个节点负载约 68%；Kafka 32 分区够。",
+   "must": [
+    "重新算量：×10 → 平均约 11,570 条/秒、峰值约 5.8 万条/秒、116 MB/s",
+    "按峰值定台数上限（约 19–24 台），但平均只要约 4.5 台 → 自动扩缩容；已知的群发高峰提前扩容（自动扩容要几分钟才跟上）",
+    "热点客户：8% 的事件是同一个 key，单 key 串行处理撑不住 → 加分片号拆 key、再合并",
+    "在线库按「推理读 + 特征写」重新算节点数（写入涨到约 3.5 万次/秒 → 6 个节点）",
+    "指出哪里不是瓶颈：Kafka 32 个分区能读 320 MB/s，够"
+   ],
+   "traps": [
+    "按峰值固定开机器（一天只用满一个小时，超预算）",
+    "只开自动扩缩容，不管已知的群发高峰（扩容晚 4 分钟，新鲜度破线）",
+    "热点客户靠加机器（一个 key 只能在一个线程上处理）",
+    "只扩计算不扩在线库（写入涨 7 倍，推理 p95 破线）",
+    "以为要先加 Kafka 分区"
+   ]
+  }
+ },
+ {
+  "id": "p14",
+  "mode": "serve",
+  "title": "CRM 推荐项目 ④：推理 p95 压到 150 ms 以内",
+  "brief": "面试官追问：「推理 p95 是怎么从 278 ms 降下来的？」这关给一套能自洽的拆法：推荐接口 6,000 QPS，每次给 20 个候选打分，现在 p95 约 278 ms，在线库开了 30 个节点还很贵。目标 p95 ≤ 150 ms，特征新鲜度不能变差（≤ 90 秒），预算每月 $16,000。（这是推演，面试时按你真实做过的改法讲）",
+  "facts": [
+   "6,000 QPS；每个请求：读 1 行客户特征 + 20 个候选（商品）的特征 → 模型打分",
+   "在线库每节点约 1 万次读/秒；单次读空载平均 3 ms、p95 8 ms，库越忙排队越久；特征管道还在写约 3,500 次/秒",
+   "模型给 20 个候选打分约 35 ms CPU；推理 pod 4 核 $0.19/时；pod 越忙排队越久",
+   "网关 + 网络约 10 ms",
+   "客户特征 90 秒内更新（实时）；候选特征（类目、价格、热度）一天才变几次，全部约 5 万个候选、几百 MB"
+  ],
+  "serveQPS": 6000,
+  "cand": 20,
+  "fsWrites": 3471,
+  "freshBase": 75,
+  "freshSec": 90,
+  "p95Ms": 150,
+  "budget": 16000,
+  "ds": {
+   "req": {
+    "label": "推荐接口",
+    "short": "推荐请求",
+    "about": "6,000 QPS，每次 20 个候选。"
+   }
+  },
+  "need": [
+   "req"
+  ],
+  "srcDs": {
+   "req": "req"
+  },
+  "palette": [
+   "inf",
+   "fs"
+  ],
+  "labels": [
+   {
+    "k": "conf",
+    "t": "推理 p95 278 ms → 141 ms、6,000+ QPS：简历上的数字"
+   },
+   {
+    "k": "est",
+    "t": "这关的拆法（N+1 读候选特征、在线库 30 节点、模型 35 ms、pod 数量）是推演出来的一种自洽解释，不是项目实际做法"
+   }
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "rq",
+     "type": "req",
+     "x": 40,
+     "y": 250,
+     "ds": "req"
+    },
+    {
+     "id": "inf",
+     "type": "inf",
+     "x": 330,
+     "y": 250,
+     "n": 88,
+     "item": "seq",
+     "cust": "none",
+     "par": false
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 30
+    }
+   ],
+   "edges": [
+    [
+     "rq",
+     "inf"
+    ],
+    [
+     "inf",
+     "fs"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "rq",
+     "type": "req",
+     "x": 40,
+     "y": 250,
+     "ds": "req"
+    },
+    {
+     "id": "inf",
+     "type": "inf",
+     "x": 330,
+     "y": 250,
+     "n": 100,
+     "item": "cache",
+     "cust": "none",
+     "par": true
+    },
+    {
+     "id": "fs",
+     "type": "fs",
+     "x": 620,
+     "y": 250,
+     "n": 2
+    }
+   ],
+   "edges": [
+    [
+     "rq",
+     "inf"
+    ],
+    [
+     "inf",
+     "fs"
+    ]
+   ],
+   "sum": "把 p95 拆开看：最大头是 20 个候选特征一个个读（N+1）→ 候选特征放进推理服务的进程内缓存（每 5 分钟全量刷新），在线库从 30 个节点降到 2 个 → 客户特征照样每次读、不缓存 → pod 加到 100 个压低排队。p95 约 278 → 138 ms，每月 $26,400 → $14,800。",
+   "steps": [
+    "先把 p95 拆开：网关 10 + 客户特征 14 + 20 个候选逐个读 114 + 模型 139（打分 35 + 排队）≈ 277 ms。光加机器解决不了：N+1 的往返次数不会变少。",
+    "候选特征：一共约 5 万个候选、几百 MB，一天才变几次 → 每个推理 pod 进程内放一份，每 5 分钟全量刷新。读它不到 1 ms，在线库每秒少读 12 万行。",
+    "在线库只剩：客户特征 6,000 + 特征管道写 3,471 ≈ 9,500 次/秒 → 2 个节点负载 47%，单次读 p95 约 15 ms。原来 30 个节点（$14,200/月）可以缩到 2 个（$950/月）。",
+    "客户特征不能缓存：它 75 秒内就会更新，缓存 60 秒会让最旧到 135 秒，实时特征白做；而且只能命中约 70%，p95 还是由没命中的那部分决定。",
+    "模型：6,000 × 35 ms = 每秒 210 个核的活。88 个 pod（352 核）负载 60%，排队后 p95 约 139 ms；100 个 pod（400 核）负载 53% → 约 112 ms。负载越高排队涨得越快。",
+    "合计：10 + 15 + 112 ≈ 138 ms ≤ 150。成本 100 × $0.19 × 730 + 2 × $0.65 × 730 ≈ $14,800/月（原来约 $26,400）。",
+    "余量：流量 ×1.5 时 pod 负载 79%，p95 约 330 ms → 配 HPA 按 CPU 自动加 pod，并给特征读设超时、读不到用默认值兜底。"
+   ],
+   "en": [
+    {
+     "q": "How did you reduce p95 latency?",
+     "a": "I broke the p95 down by stage. Here's one decomposition I'd use: the biggest chunk was N+1 reads — fetching features for 20 candidates one by one, about 110 ms. Candidate features change only a few times a day, so we cached them in process and refreshed every few minutes, which also cut most of the load on the online store. Real-time customer features stayed uncached to keep freshness under 90 seconds. Then we sized the model-serving pods to around 50% CPU, because queueing grows quickly above that. Together that took p95 from roughly 280 ms to around 140."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "p95 拆成网关 10 + 客户特征 14 + 候选逐个读 114 + 模型 139；候选特征变化慢 → 进程内缓存，在线库读量少 95%、30 节点降到 2 个；客户特征实时、不缓存；pod 100 个把负载压到约 53%，模型 p95 约 112 ms；合计约 138 ms，成本从 $26,400 降到 $14,800/月。",
+   "must": [
+    "先把 p95 按阶段拆开（网关 / 读特征 / 模型排队 + 打分），找最大头",
+    "20 个候选逐个读是 N+1：往返次数不变，加机器省不掉",
+    "变化慢的候选特征放进程内缓存（定时全量刷新），顺带把在线库读量砍掉 95%",
+    "实时的客户特征不能缓存（会破 90 秒新鲜度，命中率也撑不起 p95）",
+    "pod 负载压到 50–55% 左右：负载越高排队越长；再说清 ×1.5 流量时怎么办（HPA、超时、默认值兜底）"
+   ],
+   "traps": [
+    "只加 pod 或只加在线库节点（N+1 还在）",
+    "把客户特征也缓存起来（特征变旧，p95 也没降多少）",
+    "只改成批量读却不减读量（在线库还得 30 个节点，超预算）",
+    "把 pod 压得很满省钱（排队让 p95 涨得很快）"
+   ]
+  }
+ },
+ {
+  "id": "p15",
+  "mode": "batch",
+  "title": "CRM 推荐项目 ⑤：拼训练集，别让特征「穿越」",
+  "brief": "每周要用最近 30 天的推荐曝光样本（3 亿条：哪个客户、推了什么、点没点）拼上客户特征，生成训练集写进 BigQuery。现在的做法很快：直接把每条样本 join 上特征库里「今天」的最新值。模型离线 AUC 很高，上线却总是不如预期，线上线下的预测对不上。要求 2 小时内跑完，预算 $30，重跑不能重复。（量级是估算）",
+  "facts": [
+   "样本：30 天 · 3 亿条 · 0.3 TB，按天分区；最大的企业客户占 8%",
+   "三种特征来源：今天的最新快照（200 万行，2 GB）/ 每天一份的日快照（30 份，60 GB）/ 特征变更日志（每次更新一行，30 天 18 亿行，1.8 TB）",
+   "线上推理用的是 90 秒内的特征值",
+   "Spark 8 核 32G $0.39/时；每核读 100 MB/s、排序 60 MB/s；shuffle 每台 400 MB/s",
+   "每个 task 内存约 2.4 GB，溢写最多撑约 25 倍；广播表在内存里约 3 倍大，每台最多给 30% 内存"
+  ],
+  "sla": 2,
+  "budget": 30,
+  "ds": {
+   "labels": {
+    "label": "impressions · 30 天曝光样本",
+    "short": "曝光样本",
+    "tb": 0.3,
+    "rowsB": 0.3,
+    "days": 30,
+    "needDays": 30,
+    "hot": {
+     "share": 0.08,
+     "label": "最大的企业客户"
+    },
+    "about": "3 亿条（customer_id, item_id, ts, clicked）· 0.3 TB · 按天分区。"
+   },
+   "snap": {
+    "label": "features_latest · 今天的最新快照",
+    "short": "最新快照",
+    "tb": 0.002,
+    "rowsB": 0.002,
+    "dim": true,
+    "pit": "latest",
+    "about": "200 万个客户各一行，今天的特征值。"
+   },
+   "daily": {
+    "label": "features_daily · 每日快照",
+    "short": "每日快照",
+    "tb": 0.06,
+    "rowsB": 0.06,
+    "dim": true,
+    "pit": "daily",
+    "about": "每天 0 点一份，30 份 × 2 GB。"
+   },
+   "flog": {
+    "label": "feature_log · 特征变更日志",
+    "short": "变更日志",
+    "tb": 1.8,
+    "rowsB": 1.8,
+    "dim": true,
+    "pit": "asof",
+    "about": "实时管道每次更新都追加一行（customer_id, ts, 特征…）：30 天 18 亿行 · 1.8 TB。"
+   }
+  },
+  "need": [
+   "labels"
+  ],
+  "needAny": [
+   "snap",
+   "daily",
+   "flog"
+  ],
+  "work": {},
+  "palette": [
+   "spark",
+   "bq"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "lb",
+     "type": "pq",
+     "x": 40,
+     "y": 70,
+     "ds": "labels"
+    },
+    {
+     "id": "sn",
+     "type": "pq",
+     "x": 40,
+     "y": 180,
+     "ds": "snap"
+    },
+    {
+     "id": "dy",
+     "type": "pq",
+     "x": 40,
+     "y": 290,
+     "ds": "daily"
+    },
+    {
+     "id": "fl",
+     "type": "pq",
+     "x": 40,
+     "y": 400,
+     "ds": "flog"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 230,
+     "n": 8,
+     "join": "broadcast"
+    },
+    {
+     "id": "bq",
+     "type": "bq",
+     "x": 620,
+     "y": 230,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "lb",
+     "sp"
+    ],
+    [
+     "sn",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "lb",
+     "type": "pq",
+     "x": 40,
+     "y": 70,
+     "ds": "labels"
+    },
+    {
+     "id": "sn",
+     "type": "pq",
+     "x": 40,
+     "y": 180,
+     "ds": "snap"
+    },
+    {
+     "id": "dy",
+     "type": "pq",
+     "x": 40,
+     "y": 290,
+     "ds": "daily"
+    },
+    {
+     "id": "fl",
+     "type": "pq",
+     "x": 40,
+     "y": 400,
+     "ds": "flog"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 230,
+     "n": 16,
+     "join": "shuffle",
+     "skew": "bucket"
+    },
+    {
+     "id": "bq",
+     "type": "bq",
+     "x": 620,
+     "y": 230,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "lb",
+     "sp"
+    ],
+    [
+     "fl",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq"
+    ]
+   ],
+   "sum": "特征来源换成变更日志，按样本时间做 point-in-time（as-of）join：每条样本只取 ts ≤ 样本时间的最后一个特征值 → 最大客户按（客户, 日期）分桶 → BigQuery load job 按分区覆盖。Spark 16 台约 29 分钟，约 $3。",
+   "steps": [
+    "先找到线上线下对不上的原因：30 天前的样本配上了「今天」的特征——特征里已经含有样本之后发生的点击、会议数（标签泄漏）。离线 AUC 虚高，线上拿到的却是当时的值。",
+    "每日快照能避免泄漏，但训练看到的值最多旧 24 小时，线上推理用的是 90 秒内的值，分布还是不一样。要和线上一致，就要从变更日志里取「样本发生那一刻」的值。",
+    "算量：样本 0.3 TB + 变更日志 1.8 TB = 2.1 TB → 读 2.1 万核秒；按客户 shuffle 3.15 TB，排序 + as-of 查找约 7.9 万核秒 → 合计约 28 核时。",
+    "Spark 16 台 × 8 核 = 128 核：计算约 15 分钟 + shuffle 约 8 分钟 + 启动 5 分钟 + load job ≈ 29 分钟（挂一次约 48 分钟）。8 台也行（约 52 分钟）。",
+    "热点：最大客户占 8% → 它的样本 + 特征历史约 252 GB 进一个 task（task 内存 2.4 GB，溢写最多约 60 GB）→ OOM。不能随便加盐（同一客户的时间线不能拆）：按（customer_id, 日期）分桶，每天只拼当天的变更，再带上前一天最后一个值当起点 → 每份约 8.4 GB。",
+    "广播不行：变更日志 1.8 TB，在内存里要好几 TB。",
+    "写出：BigQuery load job + 按分区覆盖（WRITE_TRUNCATE），重跑整周替换，不会重复。成本 16 × $0.39 × 0.48 小时 ≈ $3。"
+   ],
+   "en": [
+    {
+     "q": "How did you reduce prediction inconsistency?",
+     "a": "The training set was joining historical labels with the latest feature values, which leaks information from after the label time and doesn't match what the model sees online. We switched to point-in-time joins on the feature change log: for each training example, take the most recent feature value at or before the example's timestamp — the same logic the online path uses. The biggest customer created a skewed partition, so we bucketed the join by customer and day, carrying the previous day's last value forward. Writes were partition overwrites, so reruns were idempotent."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "用今天的特征配历史样本 = 标签泄漏，线上线下对不上；日快照不泄漏但旧 24 小时、仍有 skew；正解是变更日志 point-in-time（as-of）join；2.1 TB 读、3.15 TB shuffle、约 28 核时 → 16 台约 29 分钟；最大客户 252 GB 会 OOM，按（客户, 日期）分桶；广播放不下；load job 按分区覆盖保证幂等。",
+   "must": [
+    "说出线上线下不一致的根因：历史样本配了「今天」的特征（标签泄漏 / 穿越）",
+    "point-in-time（as-of）join：每条样本只取 ts ≤ 样本时间的最后一个值，和线上同一套逻辑",
+    "为什么不用日快照：旧到 24 小时，和线上 90 秒内的特征分布不一样",
+    "量级和耗时：2.1 TB 读 + 3.15 TB shuffle ≈ 28 核时 → 16 台约半小时",
+    "热点客户：252 GB 进一个 task 会 OOM；as-of 不能随便加盐，按（客户, 日期）分桶"
+   ],
+   "traps": [
+    "图快直接 join 最新快照（离线指标虚高，上线掉）",
+    "用日快照就觉得没问题了（仍然 training-serving skew）",
+    "想广播 1.8 TB 的变更日志",
+    "遇到倾斜就加盐 / 开 AQE（会把同一客户的时间线拆散）",
+    "load job 追加写（重跑出重复样本）"
+   ]
+  },
+  "labels": [
+   {
+    "k": "conf",
+    "t": "预测不一致降低 34.7%：简历上的数字"
+   },
+   {
+    "k": "est",
+    "t": "样本 3 亿条 / 变更日志 1.8 TB / 最大客户 8%，以及「今天的快照导致标签泄漏」这个原因：推演出来的场景，面试时按你项目里真实的原因讲"
+   }
+  ]
+ }
+]

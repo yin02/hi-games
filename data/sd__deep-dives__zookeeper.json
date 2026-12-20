@@ -1,0 +1,344 @@
+{
+ "key": "sd__deep-dives__zookeeper",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "ZooKeeper",
+ "title_zh": "ZooKeeper 协调服务",
+ "level": "medium",
+ "brief": "ZooKeeper 是存「少量、关键、要所有节点看法一致」的协调数据的：谁活着、谁是 leader、配置是什么。靠 ephemeral 节点做故障检测、sequential 节点做选主和锁、watch 做变更通知。它写入要过 leader 和多数派、数据全在内存，所以存每个用户的数据、高频加锁都会把它压垮；普通服务发现和配置在今天往往用 K8s/etcd/云服务就够，深度基础设施题才该主动搬出它。",
+ "challenges": [
+  {
+   "id": "zkpr-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：聊天应用从 1 台服务器扩到 50 台。Alice 连在 Server 1，Bob 连在 Server 7，Server 1 要把消息送给 Bob，它怎么知道 Bob 在哪台？在线用户有几百万。",
+   "ask": "选一个方案，说明它为什么比其它的好，代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "用一张数据库表存 userId → server，每条消息路由前查一次",
+     "tier": "bad",
+     "why": "数据库成单点，每条消息多一次查询；加缓存又会在用户换服务器后路由到旧机器"
+    },
+    {
+     "id": "b",
+     "text": "用户连上哪台，那台就广播给其它所有服务器，各自维护一份路由表",
+     "tier": "bad",
+     "why": "n² 的连接和广播流量，服务器挂了也没法通知别人，网络分区时各台看法不一致"
+    },
+    {
+     "id": "c",
+     "text": "每个在线用户在 ZooKeeper 建一个 ephemeral 节点 /users/<id>，值是所在服务器，各服务器 watch 整个 /users",
+     "tier": "good",
+     "why": "故障检测和通知都有了，但几百万个节点、每次上下线都是一次写，ZooKeeper 会被压垮"
+    },
+    {
+     "id": "d",
+     "text": "只让服务器在 ZooKeeper 注册 ephemeral 节点并 watch 服务器列表；用户按 userId 一致性哈希映射到服务器",
+     "tier": "great",
+     "why": "ZooKeeper 只跟踪几十台服务器，变化很少；路由靠本地计算，服务器挂了 ephemeral 节点消失、所有人收到通知重新算哈希"
+    }
+   ],
+   "correct": "d",
+   "answer": "ZooKeeper 适合存少量、变化不频繁的协调数据。几百万用户各一个节点，上下线就是持续的写入，全部要过 leader 和多数派，还要把通知推给所有 watcher。只注册服务器：节点数是几十，服务器上下线才写一次；用户落在哪台由一致性哈希本地算出，不用查任何东西。服务器挂了，会话超时后 ephemeral 节点被删，watcher 收到通知、更新本地哈希环。代价是用户连接必须按哈希规则连到对应服务器，服务器变动时有一部分用户要迁移。",
+   "must": [
+    "ZooKeeper 只存少量协调数据，不能每个用户一个节点（写入和通知量太大）",
+    "服务器注册 ephemeral 节点做故障检测，用户靠一致性哈希映射",
+    "说出数据库表 / 广播方案各自的问题（单点 + 每条消息查询 / n² 广播）"
+   ],
+   "bonus": [
+    "指出服务器本地缓存 ZooKeeper 的视图、靠 watch 更新，而不是每条消息去查 ZooKeeper"
+   ],
+   "traps": [
+    "把 ZooKeeper 当高 QPS 的数据库，每条消息去查一次"
+   ],
+   "pushback": "服务器从 50 台扩到 51 台，有多少用户要换服务器？",
+   "diff": 2
+  },
+  {
+   "id": "zkpr-02",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：你同事坚持每个在线用户一个 ephemeral 节点。在线用户 1000 万，平均每人每 30 分钟断线重连一次（换基站、切后台），每次重连是删旧节点 + 建新节点两次写。压测这套 5 节点 ensemble 的写入上限约 1 万次/秒。另外 100 台聊天服务器都对 /users 做了 getChildren watch。",
+   "ask": "先算 ZooKeeper 每秒要扛多少次写，再说 watch 那部分会发生什么，最后给出你的结论。",
+   "answer": "1000 万 × 2 次 ÷ 1800 秒 ≈ 1.1 万次写/秒，已经顶到 5 节点 ensemble 的写入上限，每次写都要过 leader、等多数派落盘，延迟会飙升。watch 更糟：/users 下的每次变化都会触发 100 台服务器的 child watch，每台收到通知后要重新 getChildren——拉回 1000 万个子节点的列表——再重新注册 watch，等于每秒上万次通知、每次几百 MB 的列表。内存也吃紧：1000 万个节点每个几百字节，每台 ZooKeeper 都要在内存里放几 GB。结论：用户级数据不放 ZooKeeper，只注册服务器，用户用一致性哈希定位；真需要用户在线状态，放 Redis 之类。",
+   "must": [
+    "算出约 1.1 万次写/秒，并指出已顶到写入上限（写要过 leader + 多数派）",
+    "指出 getChildren watch 在 1000 万子节点下会造成通知风暴和巨大的列表重拉",
+    "结论：只存服务器级数据，用户级状态用一致性哈希或放 Redis"
+   ],
+   "bonus": [
+    "估出几 GB 的内存占用，指出 ZooKeeper 的数据必须全部放进内存"
+   ],
+   "traps": [
+    "觉得 ZooKeeper 的读很快所以没问题，忽略写和通知"
+   ],
+   "pushback": "就算只有 100 台服务器，它们都 watch 同一个节点，会有什么问题？",
+   "diff": 2,
+   "num": {
+    "value": 11000,
+    "unit": "次写/秒",
+    "tol": 0.3,
+    "facts": [
+     "在线用户 1000 万",
+     "平均每人每 30 分钟重连一次",
+     "每次重连 = 删旧节点 + 建新节点，2 次写"
+    ]
+   }
+  },
+  {
+   "id": "zkpr-03",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：200 台 worker 里只能有一台负责调度定时任务，挂了要自动换人。用 ZooKeeper 怎么做选主？",
+   "ask": "选一个实现，说明它为什么比其它好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每台都尝试创建同一个 ephemeral 节点 /leader，建成功的当 leader；失败的都 watch /leader，它一消失大家再抢",
+     "tier": "good",
+     "why": "能用，但 leader 一挂 199 台同时被通知、同时去抢，形成惊群"
+    },
+    {
+     "id": "b",
+     "text": "worker 之间互相发心跳，多数人认为谁活着且 ID 最小就是 leader",
+     "tier": "bad",
+     "why": "自己实现共识，网络分区时不同 worker 看法不一致，容易出现两个 leader"
+    },
+    {
+     "id": "c",
+     "text": "每台在 /election 下创建 sequential + ephemeral 节点，序号最小的是 leader；每台只 watch 比自己小一号的节点",
+     "tier": "great",
+     "why": "leader 挂了只有下一个人被通知，接班是确定的，没有惊群；会话断了节点自动删除"
+    },
+    {
+     "id": "d",
+     "text": "用 Redis SETNX 抢一个带 30 秒 TTL 的 key，leader 定时续期",
+     "tier": "bad",
+     "why": "TTL 和续期要自己调，GC 停顿超过 TTL 就会出现两个 leader；这道题本来就要强一致"
+    }
+   ],
+   "correct": "c",
+   "answer": "sequential + ephemeral 是 ZooKeeper 的标准做法：序号给出确定的排队顺序，序号最小者当 leader；每个人只盯前一个，leader 挂了，会话超时后节点消失，只有第二名收到通知并接任，其它 198 台毫无感觉。所有人都 watch 同一个 /leader 也能工作，但每次换主都是 199 个通知 + 199 次争抢写。自己做心跳投票等于重新发明共识，分区下会脑裂。",
+   "must": [
+    "sequential + ephemeral：最小序号为 leader，会话结束节点自动消失",
+    "每人只 watch 前一个节点，避免惊群（herd effect）",
+    "说出自己实现心跳投票会在网络分区下脑裂"
+   ],
+   "bonus": [
+    "指出新 leader 上任后要带上 fencing token（比如节点序号/zxid），防止旧 leader 假死复活后继续写"
+   ],
+   "traps": [
+    "说所有人 watch 同一个节点没有任何问题"
+   ],
+   "pushback": "旧 leader GC 停了 40 秒，会话已过期、新 leader 已上任，它醒来后继续调度任务，怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "zkpr-04",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你在 Ticketmaster 那题里用 Redis 做分布式锁，这里为什么又要用 ZooKeeper 锁？为什么不统一用 Redis？",
+   "ask": "说清楚什么情况下选 ZooKeeper 锁、什么情况下选 Redis 锁，各自的理由。",
+   "answer": "看频率和正确性要求。Redis 锁快、简单，适合高频、短时的锁（每秒成百上千次抢座位），偶尔因为主从切换或 TTL 失效出错可以接受，或者有数据库约束兜底。ZooKeeper 每次加锁都是建节点、删节点两次过多数派的写，不适合每秒几百次的锁；但它强一致，靠 ephemeral 节点在持有者会话断开时自动释放，不需要猜 TTL，适合正确性压倒性能的场景（资金操作）、持有几小时的长锁，以及有父子层级、要防死锁的锁。",
+   "must": [
+    "Redis 锁适合高频短锁；ZooKeeper 加锁是多数派写，不适合每秒几百次",
+    "ZooKeeper 强一致，ephemeral 节点在会话断开时自动释放，不用调 TTL",
+    "说出 ZooKeeper 锁适合的场景：正确性优先 / 长时间持有 / 层级锁"
+   ],
+   "bonus": [
+    "指出两种锁都需要 fencing token 才能真正防止旧持有者写入"
+   ],
+   "traps": [
+    "说 ZooKeeper 锁在所有方面都比 Redis 锁好",
+    "说 Redis 锁的 TTL 设长一点就安全了"
+   ],
+   "pushback": "持锁的进程网络断了 20 秒但没死，ZooKeeper 删掉了它的节点，别人拿到了锁，会发生什么？",
+   "diff": 2
+  },
+  {
+   "id": "zkpr-05",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：你的 ZooKeeper ensemble 要求「同时挂 2 台也还能写」。至少要几台？有人提议上 6 台更稳；还有人想在两个机房各放一部分：A 机房 3 台、B 机房 2 台。",
+   "ask": "先算最少台数，再分别评价「6 台」和「3+2 两机房」两种部署。",
+   "answer": "写入要多数派确认：n 台能容忍 f 台故障需要 n ≥ 2f + 1，f = 2 时 n = 5，quorum 是 3。6 台的 quorum 是 4，仍然只能容忍 2 台挂，每次写还要多等一台确认，更慢、更贵、没收益——这就是要用奇数台的原因。3+2 两机房：B 机房挂了还剩 3 台能写，但 A 机房整个挂掉只剩 2 台，凑不够 3 票，整个集群不能写。要扛住任意一个机房挂掉，得放三个机房，比如 2+2+1。",
+   "must": [
+    "用 n ≥ 2f + 1 算出 5 台、quorum 为 3",
+    "说明 6 台和 5 台容错能力一样，但写要多等一票，所以用奇数",
+    "指出 3+2 两机房在大机房挂掉时失去多数派，应分三个机房"
+   ],
+   "bonus": [
+    "指出 ensemble 越大写延迟越高，读可以靠更多 follower 扩展"
+   ],
+   "traps": [
+    "认为台数越多越可靠、写也越快",
+    "以为 5 台可以容忍 3 台故障"
+   ],
+   "pushback": "网络分区把 5 台分成 2 和 3 两边，两边的客户端分别会看到什么？",
+   "diff": 1,
+   "num": {
+    "value": 5,
+    "unit": "台",
+    "tol": 0.2,
+    "facts": [
+     "写入要多数派（quorum）确认",
+     "要求同时挂 2 台仍可写"
+    ]
+   }
+  },
+  {
+   "id": "zkpr-06",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人的配置发布流程：\n1. 发布工具把新配置写到 /app/config/pricing（写成功返回）\n2. 发布工具立刻通过 RPC 通知 Pricing 服务「配置已更新，去读吧」\n3. Pricing 服务连的是另一台 follower，调用 getData 读 /app/config/pricing\n上线后偶尔发现 Pricing 服务读到的还是旧配置。",
+   "ask": "指出为什么会读到旧值、ZooKeeper 保证了什么没保证什么、怎么修。",
+   "answer": "写成功只代表多数派落盘，Pricing 服务连的那台 follower 可能还没同步到这次写；follower 直接用自己内存里的数据回答读请求，不去问 leader，所以会读到旧值。ZooKeeper 保证单个客户端的操作顺序和最终在有限时间内同步，但不同客户端之间通过 ZooKeeper 以外的渠道（这里的 RPC）传递「我已经写了」时，读方不一定能看到。修法：读之前先调用 sync，让所连的服务器追上 leader；或者别用 RPC 通知，直接让 Pricing 服务 watch 这个节点，收到通知后再读；也可以在 RPC 里带上版本号，读到的版本更低就等待重试。",
+   "must": [
+    "follower 用本地数据回答读，可能落后于 leader，所以会读到旧值",
+    "ZooKeeper 保证单客户端顺序一致，不保证跨客户端经外部通道通知后的读能看到新值",
+    "修法：读前 sync，或改用 watch 通知，或带版本号校验"
+   ],
+   "bonus": [
+    "指出这是为了读扩展做的取舍：读走任意节点才快"
+   ],
+   "traps": [
+    "说 ZooKeeper 强一致所以不可能读到旧值",
+    "说把读都改成走 leader（失去读扩展能力，而且 ZooKeeper 不是这么用的）"
+   ],
+   "pushback": "100 台 Pricing 服务每次读之前都 sync，会有什么代价？",
+   "diff": 3
+  },
+  {
+   "id": "zkpr-07",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：聊天集群 100 台服务器，每台约 5 万长连接；全局每秒 5 万条消息，接收者均匀分布在各台服务器上。服务器靠 ZooKeeper ephemeral 节点注册，session timeout 设的 30 秒。某台服务器突然断电。",
+   "ask": "先算：会话过期前这段时间里，大约有多少条消息被路由到这台死掉的服务器？再说你把 timeout 调到 2 秒行不行，最后给出你的方案。",
+   "answer": "这台服务器上的用户占 1/100，每秒有 5 万 × 1% = 500 条消息要发给它；30 秒内其它服务器不知道它死了，约 500 × 30 = 1.5 万条消息被送往死机器，要么丢、要么超时。把 timeout 调到 2 秒能把窗口缩到 1000 条，但 JVM GC 停顿或网络抖动几秒就会被误判死亡，节点被删、5 万用户被判离线并全部重连到别的服务器，形成重连风暴，比偶尔丢消息更糟。合理做法：timeout 取 10 秒左右；同时消息不能只靠路由正确来保证送达——发送端等对方确认，失败就重试或存进离线消息表，用户重连后补发。",
+   "must": [
+    "算出每秒 500 条、30 秒约 1.5 万条被送往死机器",
+    "指出 timeout 太短会因为 GC 停顿/网络抖动误判，引发几万用户的重连风暴",
+    "给出折中：适中的 timeout + 消息确认/重试/离线存储兜底"
+   ],
+   "bonus": [
+    "说出 timeout 太长发现故障慢、太短误判多，是一个必须权衡的参数"
+   ],
+   "traps": [
+    "认为 ZooKeeper 能瞬间发现服务器挂掉",
+    "只说把 timeout 调到最小"
+   ],
+   "pushback": "如果是网络分区，这台服务器其实还活着、用户还连着它，但 ZooKeeper 删了它的节点，会怎样？",
+   "diff": 2,
+   "num": {
+    "value": 15000,
+    "unit": "条消息",
+    "tol": 0.3,
+    "facts": [
+     "全局 5 万条消息/秒，接收者均匀分布",
+     "100 台服务器挂了 1 台",
+     "session timeout 30 秒"
+    ]
+   }
+  },
+  {
+   "id": "zkpr-08",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人觉得 ZooKeeper 强一致又高可用，于是：把每个用户的会话数据和头像缩略图（几百 KB）都存成 znode；三台 ZooKeeper 机器的事务日志和快照放在同一块盘上，和应用日志共用；机器内存紧张，开了 swap。",
+   "ask": "指出每一条的问题、后果和改法。",
+   "answer": "①ZooKeeper 是协调服务不是数据库：znode 上限约 1 MB、通常只放几百字节；全部数据都在每台机器的内存里，每次写还要过 leader 和多数派，存用户数据和图片会把内存和写入吞吐都撑爆。用户数据放数据库/Redis，图片放对象存储。②事务日志是 ZooKeeper 最关键的性能路径：每次写都要先把日志刷到盘上才返回，和别的 IO 抢同一块盘，所有写的延迟都会抖；要给事务日志单独一块盘。③所有请求是严格排序处理的，一次请求碰上 swap 去读盘，后面排队的全部被拖住；要关掉 swap、按数据量配好 heap。",
+   "must": [
+    "znode 只放小的协调数据（上限约 1 MB），数据全在内存且写要过多数派，不能存用户数据和图片",
+    "事务日志要同步落盘，必须放独立的盘",
+    "请求严格有序，swap 会拖住所有排队的请求，要避免 swap"
+   ],
+   "bonus": [
+    "说出「用起来简单，运维起来复杂」，需要监控超时、连接数、JVM 参数"
+   ],
+   "traps": [
+    "觉得把 znode 上限调大就能存大数据"
+   ],
+   "pushback": "那 ZooKeeper 里的数据量一般在什么量级才算合理？",
+   "diff": 2
+  },
+  {
+   "id": "zkpr-09",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：设计一个分布式消息队列（类似早期 Kafka），你说用 ZooKeeper 做「大脑」。具体哪些东西放 ZooKeeper、用什么类型的节点？",
+   "ask": "列出至少 4 项协调职责，每项说清节点类型和为什么。",
+   "answer": "①broker 注册：每个 broker 启动时建 ephemeral 节点，别人据此发现它，挂了会话过期节点消失，触发分区重新分配。②topic 元数据：分区数、副本因子等放 persistent 节点，变化少、所有人要看到一致的版本。③每个分区的 leader 选举：用 sequential + ephemeral 节点，保证一个分区同一时刻只有一个 leader broker。④consumer group 成员和分区分配：成员用 ephemeral 节点，有人加入或离开就触发 rebalance。这些都是数据量小、变化不频繁、但必须所有节点看法一致的东西；消息本身绝不放 ZooKeeper。",
+   "must": [
+    "broker 注册 + 故障检测用 ephemeral 节点",
+    "topic/分区元数据用 persistent 节点",
+    "分区 leader 选举（sequential + ephemeral）和 consumer group 成员管理",
+    "说明消息数据本身不进 ZooKeeper"
+   ],
+   "bonus": [
+    "提到 Kafka 后来用 KRaft 内置共识替代了 ZooKeeper，原因是运维复杂和元数据规模瓶颈"
+   ],
+   "traps": [
+    "把消息或 offset 高频提交都写进 ZooKeeper"
+   ],
+   "pushback": "Kafka 为什么最后要把 ZooKeeper 去掉？",
+   "diff": 2
+  },
+  {
+   "id": "zkpr-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：一个跑在 Kubernetes 上的电商系统，几十个微服务，需要服务发现和动态开关（比如维护模式）。你画图时没放 ZooKeeper，为什么不用？",
+   "ask": "为不用 ZooKeeper 辩护，并说出什么样的题你会主动用它。",
+   "answer": "这类需求平台已经给了：Kubernetes Service 自带服务发现（底下是 etcd），动态配置可以用 ConfigMap、云厂商的 Parameter Store/App Configuration 或者 Consul；再自己运维一套 ZooKeeper（JVM 调参、独立日志盘、监控会话超时）是纯粹的额外负担。面试里贸然搬出 ZooKeeper 反而显得方案老旧。会主动用它的是深度基础设施题：设计分布式消息队列、分布式任务调度器这类需要自己做选主、成员管理、元数据一致性的系统；或者 Staff 级别的智能路由（直播间按房间把连接集中到同一组服务器，网关查 ZooKeeper 里的房间 → 服务器映射）。",
+   "must": [
+    "平台已经提供服务发现和配置（K8s Service/etcd、云配置服务、Consul），不必再运维 ZooKeeper",
+    "指出 ZooKeeper 的运维复杂度是实打实的成本",
+    "说出适合用它的场景：消息队列/任务调度器等基础设施题，或按房间聚合连接的智能路由"
+   ],
+   "bonus": [
+    "提到 Apache 生态（HBase、Hadoop、ClickHouse 副本）仍依赖它"
+   ],
+   "traps": [
+    "认为 ZooKeeper 已经完全过时、没有任何场景",
+    "任何有多台服务器的题都加一个 ZooKeeper"
+   ],
+   "pushback": "etcd 和 ZooKeeper 本质上有什么区别？",
+   "diff": 1
+  },
+  {
+   "id": "zkpr-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "一个 5 节点的 ZooKeeper ensemble 被网络分区成两边：一边 3 台，一边 2 台（原 leader 在 2 台那边）。接下来会怎样？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "两边各自选出 leader，分区恢复后再合并数据"
+    },
+    {
+     "id": "b",
+     "text": "3 台那边（有多数派）继续处理写入；2 台那边不能处理写入"
+    },
+    {
+     "id": "c",
+     "text": "两边都停止服务，直到分区恢复"
+    },
+    {
+     "id": "d",
+     "text": "原 leader 所在的那一边继续写入，不管有几台"
+    }
+   ],
+   "correct": "b",
+   "answer": "写入必须得到多数派（3 票）确认，只有 3 台那边凑得够，所以它会选出新 leader 继续写；原 leader 所在的 2 台那边凑不齐多数，写入无法提交，这样就不会出现两边各写各的脑裂。",
+   "must": [
+    "只有拥有多数派的一边能写，少数派拒绝写入以避免脑裂"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ]
+}

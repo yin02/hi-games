@@ -1,0 +1,333 @@
+{
+ "key": "lld__in-a-hurry__design-principles",
+ "section": "lld",
+ "group": "in-a-hurry",
+ "title": "Design Principles",
+ "title_zh": "设计原则：KISS 到 SOLID",
+ "level": "medium",
+ "brief": "原则是做取舍的工具，不是背诵清单：KISS 和 YAGNI 管什么时候不加复杂度，DRY 看概念而不是文本，SOLID 在类设计里指向可替换和易扩展。能说清每次取舍的代价，比点名缩写更重要。",
+ "challenges": [
+  {
+   "id": "llddp-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：设计一个咖啡店点单系统。需求里只提到『现金支付』，没有提别的支付方式。你正在写 Order 的支付部分。",
+   "ask": "选一种写法，并说明依据的原则。",
+   "options": [
+    {
+     "id": "a",
+     "text": "先建 PaymentStrategy、PaymentFactory、PaymentRequestBuilder 一整套，展示设计功底",
+     "tier": "bad",
+     "why": "为不存在的需求付复杂度，是最常见的 KISS 违规"
+    },
+    {
+     "id": "b",
+     "text": "在 Order 里把现金支付直接写成一个简单方法，并说明出现第二种方式时再抽接口",
+     "tier": "great",
+     "why": "遵守 KISS/YAGNI，同时展示演进路径"
+    },
+    {
+     "id": "c",
+     "text": "先定义 PaymentMethod 接口并只实现 CashPayment，注入 Order",
+     "tier": "good",
+     "why": "改动不大，但接口目前只有一个实现，属于预先抽象"
+    },
+    {
+     "id": "d",
+     "text": "做成可热插拔的插件框架，支付、折扣、小费全部可配置",
+     "tier": "bad",
+     "why": "严重超出需求，既耗时又难以验证"
+    }
+   ],
+   "correct": "b",
+   "answer": "依据是 KISS 和 YAGNI：需求只有现金，就在 Order.pay 里直接处理，并口头说明『如果以后出现第二种支付方式，我会抽 PaymentMethod 接口』。这既展示了你知道扩展点在哪，又没有为不存在的需求付出复杂度。立刻上 Strategy + Factory + Builder 是典型的炫技式过度设计；先建一个只有一个实现的接口是折中，但仍是为了猜测的需求付出成本；做成插件框架更是浪费时间。",
+   "must": [
+    "引用 KISS / YAGNI：不为没有出现的需求建抽象",
+    "说明扩展时的演进路径",
+    "表明知道什么时候该加复杂度"
+   ],
+   "bonus": [],
+   "traps": [
+    "认为面试官一定想看到设计模式",
+    "把『不建抽象』理解成『完全不考虑扩展』"
+   ],
+   "pushback": "如果面试官追问加第三种支付方式，你什么时候引入接口？",
+   "diff": 1
+  },
+  {
+   "id": "llddp-02",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：User 和 Admin 两个类各自写了一份邮箱校验，你为什么不立刻抽出一个 EmailValidator？这不是违反 DRY 吗？",
+   "ask": "为你的选择辩护，并说明什么时候你会抽出来。",
+   "answer": "DRY 的关键是『逻辑在概念上相同』，而不只是文本相似。现在只重复了两次，抽象会增加类和依赖，违反 KISS；我会先把校验放在 User 里，等同样的逻辑出现 3–4 次、或规则确实需要同步修改时再抽出共享校验。要避免的是强行共享造成人为耦合：如果两处校验今天相同、但业务上会各自演化，共享反而一改俱改。我会在面试里明确说出这个权衡。",
+   "must": [
+    "说明 DRY 看概念是否相同，而不是文本",
+    "说明 DRY 与 KISS 的冲突和取舍",
+    "给出抽取的条件（重复 3–4 次或规则必须同步）"
+   ],
+   "bonus": [],
+   "traps": [
+    "回答『DRY 必须永远遵守』",
+    "回答『重复无所谓，不用管』"
+   ],
+   "pushback": "如果某天规则改成只有 Admin 要求企业邮箱，你的抽象还成立吗？",
+   "diff": 2
+  },
+  {
+   "id": "llddp-03",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "为了『不重复』，候选人把两处看起来相似的计算合并成一个函数：\ndef compute(amount, kind, is_tip=False, round_up=False):\n    if kind == 'tax':\n        r = amount * 0.08\n    elif kind == 'tip':\n        r = amount * 0.15\n    elif kind == 'service':\n        r = amount * 0.05 + 1\n    if is_tip and round_up:\n        r = math.ceil(r)\n    return r\n# 税、小费、服务费全部调用 compute()",
+   "ask": "指出这次抽取的问题、会造成什么后果，以及你怎么改。",
+   "answer": "税、小费、服务费只是公式长得像，业务含义和变化原因完全不同：税率随政策变，小费随顾客选择，服务费随店规。把它们塞进一个带 kind 和布尔开关的函数，等于把三种变化耦合在一起：改一个就要承担影响其他两个的风险，参数越加越多（round_up 只对小费有用），调用方难以读懂。应该保留三个独立的小方法或 TaxCalculator/TipCalculator，让每个只有一个变化原因，即使有一点重复也比错误的抽象便宜。",
+   "must": [
+    "指出相似的是文本而不是概念，变化原因不同",
+    "指出布尔/kind 开关造成耦合和难读",
+    "改成独立的小方法或类，接受少量重复"
+   ],
+   "bonus": [
+    "提到 Rule of Three：重复到第三次再抽"
+   ],
+   "traps": [
+    "说『抽取得还不够彻底』继续加参数",
+    "只说函数太长"
+   ],
+   "pushback": "你怎么判断两段代码是不是『同一个概念』？",
+   "diff": 2
+  },
+  {
+   "id": "llddp-04",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "下单服务：\nclass OrderService:\n    def checkout(self, items):\n        conn = sqlite3.connect('shop.db')\n        total = 0\n        for it in items:\n            total += it.price * it.qty\n        if total > 100:\n            total *= 0.9\n        conn.execute('INSERT INTO orders ...', (total,))\n        print('=== RECEIPT ===')\n        print(f'Total: ${total:.2f}')",
+   "ask": "指出违反了哪条原则、会带来什么具体麻烦，并给出拆分方案。",
+   "answer": "违反 Separation of Concerns（也违反 SRP）：一个方法里同时做价格计算、折扣规则、数据库访问和打印收据。后果：测试折扣规则必须连数据库、会打印；换成 Postgres 或做成网页收据都要改 checkout；折扣规则改动会碰到持久化代码。拆分：PricingCalculator（含折扣规则）、OrderRepository（持久化）、ReceiptPrinter（展示），OrderService 只负责协调，三者通过构造函数注入，每块可以独立测试和替换。",
+   "must": [
+    "指出计算、持久化、展示混在一个方法里",
+    "说出具体麻烦：测试要连数据库、换存储要改业务代码",
+    "拆成独立类并由协调者调用"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说『方法太长，拆成小函数』而没有按职责拆",
+    "认为在方法里加注释分段就够了"
+   ],
+   "pushback": "拆完以后你怎么给折扣规则写单元测试？",
+   "diff": 1
+  },
+  {
+   "id": "llddp-05",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "购物系统里到处都是 order.getCustomer().getAddress().getZipCode()，一共有 40 处调用，分布在运费、税务、统计 3 个服务里。现在地址模块要把 zipCode 改成 PostalCode 对象（含国家和邮编）。",
+   "ask": "先算：如果不改设计，这次变更要改多少处调用？再说明违反了哪条原则，并算出改成委托方法后调用方要改几处。",
+   "answer": "链式调用让每个调用方都依赖了 Order→Customer→Address→Zip 的内部结构，Address 改一下就要改 40 处，还可能漏掉。违反 Law of Demeter。改法：Order 暴露 getCustomerZipCode()（内部再委托给 Customer / Address），调用方只和 Order 说话；地址结构变化时，只改委托链内部的 1–2 处实现，调用方的 40 处保持不变。注意：builder.setName().setAge().build() 这类返回同一对象的流式调用不算违反。",
+   "must": [
+    "算出需要改 40 处",
+    "点出 Law of Demeter / 最少知识",
+    "委托方法把变更收敛到 1–2 处",
+    "区分流式接口不违规"
+   ],
+   "bonus": [],
+   "traps": [
+    "说搜索替换 40 处就行了，没有问题",
+    "认为所有链式调用都违反 Demeter"
+   ],
+   "pushback": "如果 getCustomerZipCode 在 Order 里越加越多，你怎么避免 Order 膨胀？",
+   "diff": 2,
+   "num": {
+    "value": 40,
+    "unit": "处调用",
+    "tol": 0.1,
+    "facts": [
+     "40 处调用 order.getCustomer().getAddress().getZipCode()",
+     "地址模块把 zipCode 改成 PostalCode 对象",
+     "没有任何委托方法"
+    ]
+   }
+  },
+  {
+   "id": "llddp-06",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "PaymentProcessor.process 里按 payment_type 用 if-elif 处理 credit 和 paypal。产品说每个季度都会新增一种支付方式。",
+   "ask": "选择最能同时满足 OCP 和不过度设计的做法。",
+   "options": [
+    {
+     "id": "a",
+     "text": "继续往 process 里加 elif，每季度改一次",
+     "tier": "bad",
+     "why": "每次新增都修改已验证的代码，风险随分支数增长"
+    },
+    {
+     "id": "b",
+     "text": "用一个 dict 把 payment_type 映射到各自的 lambda，process 里查表调用",
+     "tier": "good",
+     "why": "去掉了 elif，但所有支付逻辑仍堆在同一个文件，没有对象边界"
+    },
+    {
+     "id": "c",
+     "text": "PaymentProcessor 依赖 PaymentMethod 接口，各支付方式实现它，新增时只加新类",
+     "tier": "great",
+     "why": "符合 OCP，旧代码不动"
+    },
+    {
+     "id": "d",
+     "text": "为每种支付方式复制一个继承自 PaymentProcessor 的子类并覆写 process",
+     "tier": "bad",
+     "why": "继承滥用，公共逻辑重复"
+    }
+   ],
+   "correct": "c",
+   "answer": "依据 OCP：对扩展开放，对修改关闭。定义 PaymentMethod 接口，每种方式一个实现，PaymentProcessor 只依赖接口；新增 Crypto 就加一个类，原有代码不动，也就不会把已经工作的逻辑改坏。继续加 elif 会让每次新增都改动旧代码；用 dict+lambda 只是把分支搬了位置；复制 PaymentProcessor 子类则是继承滥用。",
+   "must": [
+    "指出新增类型要改旧代码违反 OCP",
+    "用接口加多个实现隔离",
+    "新增类型时旧代码不变，降低回归风险"
+   ],
+   "bonus": [],
+   "traps": [
+    "说 OCP 就是禁止修改任何文件",
+    "继续往 if-elif 里加"
+   ],
+   "pushback": "那接口的实现是在哪里被选中的？",
+   "diff": 1
+  },
+  {
+   "id": "llddp-07",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "PaymentProcessor 里 process、refund、validate、get_fee、get_display_name 5 个方法都有按支付方式的 if-elif。目前有 2 种支付方式，产品计划今年每季度加 1 种，共 4 种。",
+   "ask": "先算：if-elif 写法一年里要往已有方法里新增多少个分支（即修改已有代码多少次）？年底总共有多少个分支？再对比 OCP 写法要改多少已有类。",
+   "answer": "每种新方式要在 5 个方法里各加一个分支：4 × 5 = 20 次对已有代码的修改，年底总分支数 6 种 × 5 个方法 = 30 个。每一次修改都可能误伤已有分支，并且漏改某个方法就是运行时 bug。OCP 写法：新增 4 个实现类，每个实现 5 个方法，已有类 0 次修改（最多在注册处加一行装配）。注意：如果只有 2 种方式且永远不加，if-elif 反而更简单（KISS）。",
+   "must": [
+    "算出 20 次修改、30 个分支",
+    "OCP 写法对已有类的修改约 0 次",
+    "说出 KISS 的反向条件"
+   ],
+   "bonus": [],
+   "traps": [
+    "把分支数和修改次数混为一谈",
+    "认为 OCP 是任何时候都要用的"
+   ],
+   "pushback": "装配处加一行也算修改，你怎么让它也自动化？",
+   "diff": 1,
+   "num": {
+    "value": 20,
+    "unit": "次修改",
+    "tol": 0.2,
+    "facts": [
+     "5 个方法各有按支付方式的分支",
+     "一年新增 4 种支付方式",
+     "目前已有 2 种"
+    ]
+   }
+  },
+  {
+   "id": "llddp-08",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "文件系统：\nclass File:\n    def read(self): ...\n    def write(self, data): ...\n\nclass ReadOnlyFile(File):\n    def write(self, data):\n        raise UnsupportedOperationError()\n\ndef save_all(files, data):\n    for f in files:\n        f.write(data)\n\n# 后来有人补丁：\ndef save_all_v2(files, data):\n    for f in files:\n        if isinstance(f, ReadOnlyFile):\n            continue\n        f.write(data)",
+   "ask": "指出违反了哪条原则、症状是什么，以及怎么改。",
+   "answer": "违反 LSP：任何接受 File 的代码都可能拿到 ReadOnlyFile，调用 write 就崩溃；于是出现 isinstance 特判补丁，说明子类不能无缝替换父类。症状两个：子类对父类承诺的方法抛异常；调用方被迫知道具体子类。改法：拆接口，Readable / Writable，普通文件两个都实现，ReadOnlyFile 只实现 Readable；save_all 只接收 Writable，类型系统就挡住了错误调用。",
+   "must": [
+    "指出子类抛异常/调用方 isinstance 特判是 LSP 违反",
+    "说明父类承诺 write 子类却不能履行",
+    "拆成 Readable / Writable 之类更小的契约"
+   ],
+   "bonus": [],
+   "traps": [
+    "再加一个 try/except 吞掉错误",
+    "认为只要继承关系在现实中成立就没问题"
+   ],
+   "pushback": "ISP 和这个修法是什么关系？",
+   "diff": 2
+  },
+  {
+   "id": "llddp-09",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "Worker 接口有 10 个方法（work、eat、sleep、takeBreak 等）。系统里有 5 个实现类，平均每个类真正用到其中 4 个方法，其余都写成空实现或抛异常（例如 Robot 不 eat、不 sleep）。",
+   "ask": "先算：一共会有多少个无意义的空实现？再说明违反了哪条原则、你怎么改，以及拆分后会带来什么新成本。",
+   "answer": "每个类 10 − 4 = 6 个无用方法，5 个类共 30 个空实现/抛异常方法，每个都是潜在的运行时错误和噪音。这违反 ISP：胖接口迫使实现类背不需要的方法。改成 Workable、Feedable、Restable 等小接口，类按需实现，空实现降到 0。新成本：接口数量增加，调用方类型声明更多，所以要按『一组一起用的方法』来切，而不是一个方法一个接口。",
+   "must": [
+    "算出 30 个空实现",
+    "指出违反 ISP",
+    "拆成小而内聚的接口，空实现为 0",
+    "说出接口数量增加的代价"
+   ],
+   "bonus": [],
+   "traps": [
+    "说把空方法写成 pass 就行",
+    "把接口拆成每个方法一个"
+   ],
+   "pushback": "接口应该按谁的需要来切：实现者还是调用者？",
+   "diff": 1,
+   "num": {
+    "value": 30,
+    "unit": "个空实现",
+    "tol": 0.2,
+    "facts": [
+     "接口 10 个方法",
+     "5 个实现类",
+     "每个类只用到 4 个方法"
+    ]
+   }
+  },
+  {
+   "id": "llddp-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：NotificationService 里直接 self.sender = EmailSender()，一行就完事，你为什么非要让它接收一个 MessageSender 接口再注入？",
+   "ask": "为你的做法辩护，并说明 DIP 和依赖注入的区别。",
+   "answer": "主要是两点：可测试——直接 new EmailSender 的服务在单元测试里会发出真邮件，注入接口后可以传一个 mock；可替换——加 SMS 或推送渠道时不用修改 NotificationService。DIP 是原则：高层模块和低层模块都依赖抽象，并且接口由高层的需求来定义；依赖注入是实现手段：通过构造函数把实现传进去。两者相关但不等同。如果服务永远只发邮件且不需要测试替身，这层抽象就是过度设计。",
+   "must": [
+    "可测试：可以注入 mock，不发真邮件",
+    "可替换：新增渠道不改服务",
+    "区分 DIP（原则）与依赖注入（手段）"
+   ],
+   "bonus": [],
+   "traps": [
+    "说依赖注入就是 DIP",
+    "说所有类都应该这样做"
+   ],
+   "pushback": "这个接口应该由谁来定义？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "llddp-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "SOLID 里的 DIP 说的是什么？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "类应该只有一个变化原因"
+    },
+    {
+     "id": "b",
+     "text": "业务逻辑依赖抽象而不是具体实现，由实现去适配接口"
+    },
+    {
+     "id": "c",
+     "text": "子类必须能替换父类"
+    },
+    {
+     "id": "d",
+     "text": "所有对象都必须通过构造函数创建"
+    }
+   ],
+   "correct": "b",
+   "answer": "DIP 要求高层模块和低层模块都依赖抽象，接口按高层的需要来定义，实现去适配；依赖注入只是常见的实现手段。",
+   "must": [
+    "代码应该依赖抽象而不是具体实现"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ]
+}

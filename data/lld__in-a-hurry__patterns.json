@@ -1,0 +1,350 @@
+{
+ "key": "lld__in-a-hurry__patterns",
+ "section": "lld",
+ "group": "in-a-hurry",
+ "title": "Design Patterns",
+ "title_zh": "设计模式：面试里真会用的 8 个",
+ "level": "medium",
+ "brief": "面试里只需要认得住少数模式并知道触发信号：if-else 选算法用 Strategy，一个事件多响应用 Observer，状态复杂用 State Machine，可选叠加用 Decorator。更重要的是知道什么时候不用，三个以上基本是过度设计。",
+ "challenges": [
+  {
+   "id": "lldpat-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "购物车的折扣：学生 9 折、会员 8 折、节日满 100 减 20，checkout 里一串 if-elif。运营说每周都会提新规则，并且同一张订单要按用户类型动态选规则。",
+   "ask": "选一个合适的模式，并说明为什么不是另外几个。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Observer：每条折扣规则订阅订单事件，各自修改价格",
+     "tier": "bad",
+     "why": "Observer 是一对多通知，不是选择一种算法"
+    },
+    {
+     "id": "b",
+     "text": "Singleton：做一个全局 DiscountManager，里面继续 if-elif",
+     "tier": "bad",
+     "why": "只限制了实例数量，分支仍然存在"
+    },
+    {
+     "id": "c",
+     "text": "Factory：NotificationFactory 式的 DiscountFactory.create(type)，由调用方拿到具体折扣后自己算",
+     "tier": "good",
+     "why": "集中了创建，但行为差异仍要靠调用方判断或每类都有各自的方法，缺少统一的算法接口"
+    },
+    {
+     "id": "d",
+     "text": "Strategy：DiscountStrategy 接口 + 各规则实现，Cart 持有并委托给当前策略",
+     "tier": "great",
+     "why": "直接消除类型分支，新增规则只加类"
+    }
+   ],
+   "correct": "d",
+   "answer": "这是 Strategy：同一件事（算折扣）有多种可互换的做法，要在运行时选择。定义 DiscountStrategy 接口，每种规则一个实现，Cart 持有当前策略并委托；新增规则只加类。Factory 解决的是『创建哪个对象』，可以辅助选出策略，但不能消除 if-elif；Singleton 只是限制实例数，与分支无关；Observer 用于一个事件通知多个对象，不适合这里。",
+   "must": [
+    "识别 if-elif 按类型分支 + 运行时选择 = Strategy",
+    "说明 Cart 通过组合持有策略并委托",
+    "区分 Strategy（选行为）与 Factory（选创建）"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说『用 Factory 就行』",
+    "把 Singleton 当作解决分支的办法"
+   ],
+   "pushback": "规则选择本身（用哪个策略）放在哪里？",
+   "diff": 1
+  },
+  {
+   "id": "lldpat-02",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你的通知系统既有 NotificationFactory，又有 PaymentStrategy，它们看起来都是『一堆实现类加一个接口』。它们到底有什么区别？",
+   "ask": "用自己的话区分 Factory 和 Strategy，并各给一个触发它的需求信号。",
+   "answer": "Factory 决定『创建哪个对象』：调用方不想关心具体类，create(type) 返回合适的实现，信号是『支持多种通知类型 / 多种支付方式』，且 new 散落各处。Strategy 决定『对象创建好之后用哪个行为』，通过组合持有可替换的算法，信号是『一堆按类型 if-else 做同一件事』。两者常配合：Factory 创建策略，Strategy 被调用。另外，这里的简单工厂并不是 GoF 的 Factory Method。",
+   "must": [
+    "Factory：创建谁；Strategy：怎么做",
+    "各给出触发信号",
+    "说明二者可以配合"
+   ],
+   "bonus": [],
+   "traps": [
+    "说二者是同一个东西",
+    "说 Strategy 就是 Factory 的别名"
+   ],
+   "pushback": "Factory 的缺点是什么？什么时候你不用它？",
+   "diff": 2
+  },
+  {
+   "id": "lldpat-03",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "订单创建后要通知库存、发邮件、记录分析，现在 OrderService.createOrder 里依次直接调用三个模块。下周还要加『积分』和『风控』。",
+   "ask": "选一种改法，并说明理由和代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "继续在 createOrder 里顺序调用，下周再加两行",
+     "tier": "bad",
+     "why": "每次新增都修改核心流程，而且一个模块失败会影响所有后续"
+    },
+    {
+     "id": "b",
+     "text": "Observer：OrderService 发布事件，各模块作为观察者订阅",
+     "tier": "great",
+     "why": "订阅者增删不影响 OrderService"
+    },
+    {
+     "id": "c",
+     "text": "做一个全局静态 EventBus，所有代码直接 EventBus.publish / subscribe",
+     "tier": "good",
+     "why": "解耦了调用，但依赖是隐式的，单元测试要处理全局状态"
+    },
+    {
+     "id": "d",
+     "text": "给 OrderService 做 5 个子类，每个子类多调用一个模块",
+     "tier": "bad",
+     "why": "组合爆炸，继承被滥用"
+    }
+   ],
+   "correct": "b",
+   "answer": "信号是『一个事件，多个对象要响应』——Observer。OrderService（Subject）只负责发布 order created，库存、邮件、分析、积分、风控各自实现 Observer 并订阅；新增模块不改 OrderService。代价：调用顺序和异常隔离要自己处理，调试时流程更分散。保持顺序调用在只有 2–3 个模块且稳定时没问题，但这里明确要继续增加；全局静态事件总线能用，但依赖变隐蔽、测试困难。",
+   "must": [
+    "识别『一个事件多个响应方』为 Observer",
+    "新增订阅者不用改 OrderService",
+    "说出代价：顺序、异常隔离、调试"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说『用 Observer』不说理由和代价",
+    "把 Observer 说成 Strategy"
+   ],
+   "pushback": "如果邮件发送很慢，会拖慢下单吗？你怎么处理？",
+   "diff": 1
+  },
+  {
+   "id": "lldpat-04",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "价格推送：\nclass Stock:\n    def __init__(self): self._observers = []\n    def attach(self, o): self._observers.append(o)\n    def detach(self, o): self._observers.remove(o)\n    def set_price(self, p):\n        self.price = p\n        for o in self._observers:\n            o.update(self.symbol, p)\n\nclass OneShotAlert:\n    def update(self, symbol, p):\n        if p > self.threshold:\n            send_sms(...)          # 可能抛异常\n            self.stock.detach(self)",
+   "ask": "指出至少两个问题，说明什么情况下会出错，以及怎么修。",
+   "answer": "①边遍历边删除：OneShotAlert 在 update 里 detach 自己，会修改正在遍历的 list，导致后一个观察者被跳过（Java 里直接抛 ConcurrentModificationException）。修法：遍历一份拷贝 for o in list(self._observers)。②没有异常隔离：send_sms 抛异常会中断循环，后面的观察者收不到通知；应对每个 observer 单独 try/except 并记录。③观察者忘记 detach 会造成内存泄漏和重复通知，生命周期要明确。",
+   "must": [
+    "指出遍历中修改集合导致漏通知/异常",
+    "指出一个观察者异常会拖垮其他观察者",
+    "给出遍历拷贝和逐个 try/except 的修法"
+   ],
+   "bonus": [
+    "提到同步通知的耗时和重入问题"
+   ],
+   "traps": [
+    "说『加个锁就行』而没有触及遍历删除",
+    "认为 Observer 不会有生命周期问题"
+   ],
+   "pushback": "如果 update 里又触发了 set_price，会发生什么？",
+   "diff": 2
+  },
+  {
+   "id": "lldpat-05",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "自动售货机代码里用 has_coin、is_dispensing、sold_out 三个布尔 + 每个方法里嵌套 if 判断合法性：insert_coin 里 6 层 if，select_product 里又 6 层。需求里『状态』这个词出现了很多次。",
+   "ask": "选一个更合适的设计，并说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "继续增加布尔 flag，每个新需求多加一个条件",
+     "tier": "bad",
+     "why": "flag 的组合数指数增长，非法状态无法排除"
+    },
+    {
+     "id": "b",
+     "text": "每个状态一个类，机器持有当前状态并委托，状态自己决定动作是否合法和下一状态",
+     "tier": "great",
+     "why": "规则局部化，转换一目了然"
+    },
+    {
+     "id": "c",
+     "text": "把每个动作写成一个 Strategy，按动作名分发",
+     "tier": "good",
+     "why": "减少了 if，但状态转换规则仍散落在动作里"
+    },
+    {
+     "id": "d",
+     "text": "把 VendingMachine 做成 Singleton，保证全局状态一致",
+     "tier": "bad",
+     "why": "只是限制实例数，与状态复杂度无关"
+    }
+   ],
+   "correct": "b",
+   "answer": "这是 State Machine 的场景：行为取决于当前状态，转换规则复杂，状态散落在 flags 里很容易出现非法组合（例如 has_coin 和 sold_out 同时为 true 时该怎么办没有人说清）。为每个状态建一个类（NoCoin、HasCoin、Dispense），每个状态自己决定每种动作是否合法以及下一个状态，机器委托给当前状态。再加上状态图在面试里很好沟通。继续加布尔会使组合数指数增长；Strategy 只能替换算法，不管状态转换；Singleton 与此无关。",
+   "must": [
+    "识别『行为随当前状态变化、转换规则多』为 State Machine",
+    "每个状态封装自己的合法动作和下一个状态",
+    "指出多布尔 flag 的非法组合问题"
+   ],
+   "bonus": [],
+   "traps": [
+    "回答用 Strategy 来替换每个方法",
+    "继续加布尔解决新需求"
+   ],
+   "pushback": "你会怎么在白板上画这个状态机？",
+   "diff": 1
+  },
+  {
+   "id": "lldpat-06",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "配置读取：\nclass Config:\n    _instance = None\n\n    @staticmethod\n    def get():\n        if Config._instance is None:\n            Config._instance = Config()      # 加载文件、较慢\n        return Config._instance\n\nclass OrderService:\n    def checkout(self, o):\n        rate = Config.get().tax_rate         # 直接取全局",
+   "ask": "指出两个问题：多线程下会怎样出错，以及测试 OrderService 时会遇到什么，怎么改。",
+   "answer": "①check-then-act 竞态：两个线程同时看到 _instance 为空，各自创建一个 Config，于是出现两个『单例』，可能读到不同的配置。修法：加锁 / 双重检查、饿加载，或在 Python 里直接用模块级实例。②隐藏依赖：OrderService 偷偷依赖全局 Config，单元测试无法换成假配置，必须读真实文件；应通过构造函数传入 tax_rate 或 Config 对象。面试里更好的回答是：大多数时候不需要 Singleton，把共享对象通过构造函数传下去更清晰、更易测。",
+   "must": [
+    "指出 check-then-act 竞态会创建多个实例",
+    "指出隐藏依赖让测试困难",
+    "给出构造函数注入或模块级实例作为替代"
+   ],
+   "bonus": [],
+   "traps": [
+    "说『加 synchronized 就解决所有问题』而忽略可测试性",
+    "说单例天生更高效"
+   ],
+   "pushback": "什么情况下 Singleton 确实合理？",
+   "diff": 2
+  },
+  {
+   "id": "lldpat-07",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你的 Order 只有 3 个必填字段：id、customer、items，你只写了一个普通构造函数。为什么不用 Builder？不是说 Builder 能让构造更清晰吗？",
+   "ask": "为你的选择辩护，并说出什么情况下你会用 Builder。",
+   "answer": "Builder 适合对象有很多可选字段、构造步骤复杂的情况，比如 HttpRequest（url、method、headers、body、timeout）或配置对象，可以避免一个带十个参数、一半 null 的构造函数。Order 只有 3 个必填字段，普通构造函数最清晰；再加 Builder 只会多一个嵌套类和样板代码。Python 里还可以用关键字参数或带默认值的 dataclass，比 Builder 更自然。",
+   "must": [
+    "Builder 用于多可选字段、复杂构造",
+    "本例字段少，普通构造函数更清晰",
+    "说出语言级替代：关键字参数/dataclass"
+   ],
+   "bonus": [],
+   "traps": [
+    "说『Builder 总是更好的实践』",
+    "说 Builder 能保证线程安全"
+   ],
+   "pushback": "如果字段增长到 12 个，其中 9 个可选，你会怎么改？",
+   "diff": 1
+  },
+  {
+   "id": "lldpat-08",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "通知系统有 2 个渠道（Email、SMS），还有 3 种可以任意组合的可选增强：加日志、加加密、加压缩。有人想用子类覆盖每一种组合：LoggedEmail、EncryptedEmail、LoggedEncryptedEmail……",
+   "ask": "先算：子类方案总共需要多少个类（含无增强的基础类）？如果再加第 4 种增强，会新增多少个类？再对比 Decorator 方案的类数，并说明什么时候该用 Decorator、什么时候该用子类。",
+   "answer": "子类方案：每个渠道 2^3 = 8 种组合（含无增强），2 个渠道共 16 个类；加第 4 种增强，组合翻倍到 2 × 2^4 = 32 个，新增 16 个类。Decorator：2 个基础类 + 3 个装饰器 = 5 个类，加第 4 种增强只新增 1 个类（共 6 个）。选择规则：增强是可选的、能在运行时叠加时用 Decorator；如果只是固定不变的类型差异，就用普通子类。注意：叠加顺序可能影响行为（先压缩后加密与反过来不同）。",
+   "must": [
+    "算出子类 16 个、新增 16 个",
+    "Decorator 5 个、新增 1 个",
+    "说明运行时可叠加用 Decorator，固定类型差异用子类",
+    "提示叠加顺序会影响行为"
+   ],
+   "bonus": [],
+   "traps": [
+    "把组合数算成 2×3=6",
+    "认为 Decorator 没有任何代价"
+   ],
+   "pushback": "装饰器的顺序错了会发生什么？",
+   "diff": 2,
+   "num": {
+    "value": 16,
+    "unit": "个类",
+    "tol": 0.15,
+    "facts": [
+     "2 个渠道",
+     "3 种可任意组合的可选增强",
+     "子类方案要覆盖每一种组合，含无增强"
+    ]
+   }
+  },
+  {
+   "id": "lldpat-09",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "股票行情服务：每秒有 20 次 set_price，每次要通知 50 个 observer。每个 observer 的 update 平均耗时 20 ms，其中约 18 ms 在等网络 IO，约 2 ms 是 CPU 计算。目前是在 set_price 里同步依次通知。",
+   "ask": "先算：同步方式下一次 set_price 要阻塞多久？它能不能撑住每秒 20 次？再算：改成异步线程池分发，需要大约多少并发线程（用 Little's law）？CPU 大约会占用几个核？",
+   "answer": "同步：50 × 20 ms = 1 s 一次，每秒最多处理 1 次，而需要 20 次，差 20 倍，队列越积越长。异步：每秒 20 × 50 = 1000 次 update 调用，每次 20 ms，所需并发 = 1000 × 0.02 = 20 个线程（Little's law）。CPU 占用：1000 × 2 ms = 2 s/s，约 2 个核，所以 20 线程大多在等 IO，不是 CPU 瓶颈。结论：Observer 的同步通知会把最慢的订阅者变成发布者的耗时；慢订阅者应该放到队列/线程池，并限制队列长度和做异常隔离。",
+   "must": [
+    "同步耗时约 1 秒，撑不住 20 次/秒",
+    "并发线程约 20 个，并给出 Little's law 的推导",
+    "CPU 约 2 核，说明线程多数在等 IO",
+    "说出异步后的新问题：顺序、背压、异常"
+   ],
+   "bonus": [],
+   "traps": [
+    "用 CPU 核数直接当线程数，忽略 IO 等待",
+    "说『加机器就行』"
+   ],
+   "pushback": "如果观察者要求按价格更新的顺序处理，怎么办？",
+   "diff": 2,
+   "num": {
+    "value": 20,
+    "unit": "个线程",
+    "tol": 0.3,
+    "facts": [
+     "每秒 20 次 set_price",
+     "每次通知 50 个 observer",
+     "每个 update 约 20 ms（18 ms 等 IO）"
+    ]
+   }
+  },
+  {
+   "id": "lldpat-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你的停车场设计用了 Factory、Builder、Singleton、Decorator 和 Observer 五个模式，需求里只有『按车型找车位、按时长计费』。你为什么用这么多？",
+   "ask": "回应面试官的疑虑，并说明你现在会怎么调整。",
+   "answer": "承认过度设计：大多数面试里最好的设计只用 0–2 个模式，用到三个以上通常说明在强行套模式。这个需求真正需要的只是：车型到车位的匹配（多态或简单分支）和计费规则（可能是 Strategy，只有当计费规则确实有多种时）。Builder 没有复杂构造，Singleton 引入全局状态，Observer 没有『一对多通知』的需求。我会把设计收敛为 ParkingLot、ParkingSpot、Vehicle、Ticket 几个核心类，等面试官提出新规则时再引入模式，并在需要时才命名。",
+   "must": [
+    "承认模式越多不等于越好，3 个以上多半是过度设计",
+    "逐个说明模式没有对应的需求信号",
+    "收敛到核心类，等扩展再引入"
+   ],
+   "bonus": [],
+   "traps": [
+    "坚持说多用模式展示功底",
+    "只删掉一个就算解决"
+   ],
+   "pushback": "你怎么知道什么时候该加 Strategy？",
+   "diff": 2
+  },
+  {
+   "id": "lldpat-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "代码里有 if (paymentType == \"credit\") {...} else if (paymentType == \"debit\") {...}，哪个模式可以消除这种分支？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Factory"
+    },
+    {
+     "id": "b",
+     "text": "Singleton"
+    },
+    {
+     "id": "c",
+     "text": "Strategy"
+    },
+    {
+     "id": "d",
+     "text": "Observer"
+    }
+   ],
+   "correct": "c",
+   "answer": "Strategy 用接口加多个实现替换类型分支，让每种支付方式自己处理；Factory 只管创建，Singleton 管实例数，Observer 管事件通知。",
+   "must": [
+    "Strategy：把按类型的分支换成可替换的算法对象"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ]
+}

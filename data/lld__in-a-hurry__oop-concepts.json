@@ -1,0 +1,373 @@
+{
+ "key": "lld__in-a-hurry__oop-concepts",
+ "section": "lld",
+ "group": "in-a-hurry",
+ "title": "OOP Concepts",
+ "title_zh": "OOP 概念：封装、抽象、多态、继承",
+ "level": "easy",
+ "brief": "四个 OOP 概念的价值在于面试里的具体判断：字段私有且别泄露内部集合，用接口隔离变化点，用多态替代类型 if-else，行为差异用组合而不是继承。同时要能说出每种做法的代价。",
+ "challenges": [
+  {
+   "id": "lldoop-01",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "停车场代码：\nclass ParkingLot:\n    def __init__(self):\n        self.spots = []          # public\n\n    def get_spots(self):\n        return self.spots        # 返回内部 list\n\n# 某调用方\nlot.get_spots().clear()\nlot.spots.append(None)",
+   "ask": "指出破坏了什么、会造成什么后果、怎么改。",
+   "answer": "破坏了 encapsulation：内部集合既是 public 字段又被 getter 直接返回，调用方可以清空车位、塞入 None，ParkingLot 无法保证任何不变量（车位数、车位类型合法）。后果是 bug 出现在远离根因的地方。改法：字段私有（_spots），只提供 add_spot / park_vehicle 这类行为方法；确实需要暴露列表时返回副本或不可变视图。",
+   "must": [
+    "指出内部集合泄露，调用方能绕过规则",
+    "字段私有 + 行为方法",
+    "需要读取时返回副本或不可变视图"
+   ],
+   "bonus": [],
+   "traps": [
+    "认为 getter 返回 list 就是封装",
+    "说加 final 就够了（引用不可变，内容仍可改）"
+   ],
+   "pushback": "拷贝在热路径上有成本，你怎么权衡？",
+   "diff": 1
+  },
+  {
+   "id": "lldoop-02",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "你在设计 ParkingLot，需要让外部知道有哪些车位，同时保证车位集合不会被外部随意修改。",
+   "ask": "选一种做法并说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "字段命名为 _spots 约定外部不要碰，getter 返回同一个 list",
+     "tier": "bad",
+     "why": "约定没有约束力，getter 仍泄露引用"
+    },
+    {
+     "id": "b",
+     "text": "字段私有；提供 add_spot 修改；读取时返回副本或不可变视图",
+     "tier": "great",
+     "why": "修改入口唯一，外部拿不到可变内部状态"
+    },
+    {
+     "id": "c",
+     "text": "字段设为 public final，别人只能读",
+     "tier": "bad",
+     "why": "final 只锁引用，list 的内容仍可被修改"
+    },
+    {
+     "id": "d",
+     "text": "字段私有，getter 直接返回内部 list，注释里写明不要修改",
+     "tier": "good",
+     "why": "字段私有是对的，但返回内部引用就把封装破坏了"
+    }
+   ],
+   "correct": "b",
+   "answer": "最稳的是字段私有，通过 add_spot 之类的方法修改，对外读取时返回拷贝或不可变视图。仅把 getter 写出来但返回内部引用，外部依然能直接修改；只靠命名约定（下划线）没有任何约束力；把字段设为 public final 只锁住引用，不锁住内容。",
+   "must": [
+    "字段私有加行为方法",
+    "返回副本或不可变视图",
+    "说明直接返回内部引用等于没封装"
+   ],
+   "bonus": [],
+   "traps": [
+    "认为加 getter 就等于封装"
+   ],
+   "pushback": "如果调用方只需要『有多少空位』，你会暴露什么？",
+   "diff": 1
+  },
+  {
+   "id": "lldoop-03",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "OrderService.checkout 里直接 new StripeAPI()，调用 set_api_key 和 create_charge。现在产品说下个季度要加 PayPal，再下个季度加 Apple Pay。",
+   "ask": "选一种改法并说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "在 checkout 里加 if provider == 'paypal' 的分支",
+     "tier": "bad",
+     "why": "每次新增支付都要修改 OrderService，仍然耦合"
+    },
+    {
+     "id": "b",
+     "text": "为每种支付方式复制一份 OrderService，各自写死对应的 API",
+     "tier": "bad",
+     "why": "复制粘贴，改一处要改多处"
+    },
+    {
+     "id": "c",
+     "text": "定义 PaymentMethod 接口，各支付方式实现，OrderService 通过构造函数接收它",
+     "tier": "great",
+     "why": "隔离变化点，OrderService 不再因新增支付而修改"
+    },
+    {
+     "id": "d",
+     "text": "保留 Stripe，另外写一个 PaymentUtil 里用 dict 映射到各 API 函数",
+     "tier": "good",
+     "why": "去掉了 if-else，但仍是类型分发，缺少对象边界"
+    }
+   ],
+   "correct": "c",
+   "answer": "这里要引入 abstraction：定义 PaymentMethod 接口（process(amount) → bool），每种支付方式一个实现，OrderService 依赖接口并通过构造函数注入。以后新增支付方式只加类，不动 OrderService。继续在 checkout 里写 if-else 会让每次新增都要改它；把 StripeAPI 类改名为 PaymentAPI 没有解决耦合；而为每种支付方式复制一个 OrderService 则是复制粘贴。",
+   "must": [
+    "指出 OrderService 与 Stripe 耦合，新增支付要改它",
+    "用 PaymentMethod 接口隔离差异，由外部注入",
+    "说明调用方只关心 process"
+   ],
+   "bonus": [],
+   "traps": [
+    "在 checkout 里继续堆 elif",
+    "复制多个 OrderService"
+   ],
+   "pushback": "这个接口里要不要放 refund？",
+   "diff": 1
+  },
+  {
+   "id": "lldoop-04",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "你要为 PaymentMethod 设计接口，面试官问：这个接口应该长什么样？",
+   "ask": "选一个抽象层次合适的接口，并说明依据。",
+   "options": [
+    {
+     "id": "a",
+     "text": "execute(Object... args) -> Object，由各实现自己解释参数",
+     "tier": "bad",
+     "why": "过度抽象，契约不明确，调用方还得知道类型"
+    },
+    {
+     "id": "b",
+     "text": "callStripeCharge(cardNumber, amount) -> StripeResponse",
+     "tier": "bad",
+     "why": "暴露了具体实现的细节，别的支付方式无法实现"
+    },
+    {
+     "id": "c",
+     "text": "一个大接口：process、refund、tokenize、verify3DS、getFeeTable、exportReport 等十几个方法",
+     "tier": "good",
+     "why": "能覆盖很多场景，但大多数实现要写空方法"
+    },
+    {
+     "id": "d",
+     "text": "process(amount) -> bool：只表达调用方需要的『付钱并告诉我成败』",
+     "tier": "great",
+     "why": "契约清晰，各实现自由，调用方稳定"
+    }
+   ],
+   "correct": "d",
+   "answer": "选择抽象层次的方法是看调用方需要做什么，而不是实现内部怎么做：调用方只想付钱，所以 process(amount) → bool 刚好。太抽象（execute(args...)）调用方不知道契约；太具体（callStripeCharge(card, amount)）等于没有抽象；一次塞进 refund、3DS、令牌化等十几个方法，又会逼实现类写空方法（ISP）。",
+   "must": [
+    "以调用方需要的操作确定接口",
+    "说明过抽象和过具体各自的问题",
+    "接口足够小以便各实现都能真正实现"
+   ],
+   "bonus": [],
+   "traps": [
+    "认为接口越通用越好"
+   ],
+   "pushback": "如果某个支付方式需要异步确认，接口怎么调整？",
+   "diff": 2
+  },
+  {
+   "id": "lldoop-05",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "停车逻辑：\nclass ParkingLot:\n    def park_vehicle(self, vehicle):\n        if vehicle.type == 'car':\n            spot = self._find('regular')\n        elif vehicle.type == 'motorcycle':\n            spot = self._find('motorcycle')\n        elif vehicle.type == 'truck':\n            spot = self._find('large')\n        else:\n            return False\n        return spot is not None\n\n    def calc_fee(self, vehicle, hours):\n        if vehicle.type == 'car': return hours * 2\n        elif vehicle.type == 'motorcycle': return hours * 1\n        elif vehicle.type == 'truck': return hours * 5\n        return 0",
+   "ask": "指出问题、后果以及怎么改；特别说一下 else 分支的隐患。",
+   "answer": "问题：按类型的 if-else 同时散落在多个方法里，每增加一种车型（如 bus、电动车）就要在每个方法里各加一个分支，漏一处就是 bug。else 分支更危险：未知类型会被悄悄 return False 或计费为 0，错误被吞掉。改法：多态——Vehicle 暴露 get_required_spot_size()，计费交给 FeePolicy/Vehicle 自己提供，ParkingLot 只调用统一接口；新增车型只写新类。",
+   "must": [
+    "指出类型判断散落在多个方法，新增类型要改多处",
+    "指出默认分支会静默吞掉未知类型",
+    "用多态让每个类型自己处理"
+   ],
+   "bonus": [
+    "承认类型很少且稳定时，显式分支更易读"
+   ],
+   "traps": [
+    "把 else 写成异常就算解决，仍留着多处 if-else",
+    "说车型不会增加"
+   ],
+   "pushback": "什么情况下你会保留这个 if-else？",
+   "diff": 1
+  },
+  {
+   "id": "lldoop-06",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "停车场里车型相关的 if-else 散落在 5 个方法：park、calc_fee、get_display_name、can_enter_ev_zone、get_gate_rule，每个方法里每种车型各一个分支。现在要新增 2 种车型：Bus 和 ElectricCar。",
+   "ask": "先算：if-else 写法要新增多少处分支、修改多少个已有方法？再对比多态写法要改多少个已有类，并说明风险差别。",
+   "answer": "if-else：5 个方法 × 2 种新车型 = 10 处分支，要修改全部 5 个已有方法，每一处遗漏都是运行时 bug，且 else 兜底会让漏改悄悄通过。多态：新增 Bus、ElectricCar 两个类，各自实现车位大小等方法，已有类不需要改（0 个），错误在编译期就会暴露（未实现抽象方法）。代价是行为分散到多个类，排查时需要跳转；车型只有 2–3 种且长期稳定时，显式分支反而更直观。",
+   "must": [
+    "算出 10 处分支、5 个已有方法",
+    "多态写法 0 个已有类修改，新增 2 个类",
+    "说明多态的可追踪性代价或适用条件"
+   ],
+   "bonus": [],
+   "traps": [
+    "只算新增类的个数而忽略改动已有代码的风险",
+    "认为多态没有任何代价"
+   ],
+   "pushback": "如果 ElectricCar 需要充电计费，你的接口怎么扩展？",
+   "diff": 1,
+   "num": {
+    "value": 10,
+    "unit": "处分支修改",
+    "tol": 0.2,
+    "facts": [
+     "5 个方法里各有按车型的 if-else",
+     "新增 2 种车型",
+     "每种车型在每个方法里一个分支"
+    ]
+   }
+  },
+  {
+   "id": "lldoop-07",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：多态会让代码流程更难追踪，调试时要跳来跳去。为什么你不干脆写清楚的 if-else？",
+   "ask": "为你选择多态辩护，并说出什么情况下你会改用 if-else。",
+   "answer": "关键是看变化的频率和类型数量：当行为随类型变化、类型会持续增加、同样的分支在多处出现时，多态能把变化隔离，新增类型不改旧代码。承认代价：流程更分散、新人需要跳转。如果只有两种类型、很稳定、只在一个地方判断，显式 if-else 更好（KISS）。折中：保持接口小、命名清楚、每个实现类职责单一，调试时依赖类名定位。",
+   "must": [
+    "说出多态的收益：新增类型不动旧代码",
+    "承认追踪变难的代价",
+    "给出 if-else 更合适的条件（类型少、稳定、单点判断）"
+   ],
+   "bonus": [],
+   "traps": [
+    "说多态永远比 if-else 好",
+    "说因为面试官喜欢设计模式"
+   ],
+   "pushback": "你怎么让多态的代码更好调试？",
+   "diff": 2
+  },
+  {
+   "id": "lldoop-08",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "Car 类有 start_engine()。现在要加 ElectricCar，之后产品又要加 HybridCar（既有汽油发动机也有电机）。",
+   "ask": "选一种建模方式并说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "HybridCar 继承 ElectricCar，然后覆写 start_engine 加上汽油启动逻辑",
+     "tier": "bad",
+     "why": "层次越来越别扭，父类一改子类就坏"
+    },
+    {
+     "id": "b",
+     "text": "在 Car 里加 is_electric 布尔字段，start_engine 里用 if 判断",
+     "tier": "good",
+     "why": "没有继承问题，但每增加动力类型都要改 Car"
+    },
+    {
+     "id": "c",
+     "text": "抽出 Drivetrain 接口（GasEngine、ElectricMotor），Car 持有一个或多个 Drivetrain",
+     "tier": "great",
+     "why": "组合隔离变化，混合动力和新类型自然扩展"
+    },
+    {
+     "id": "d",
+     "text": "HybridCar 同时继承 Car 和 ElectricCar，用多重继承合并两边逻辑",
+     "tier": "bad",
+     "why": "菱形继承和语义冲突，脆弱"
+    }
+   ],
+   "correct": "c",
+   "answer": "继承在这里是用来表达行为差异，这是典型误用：ElectricCar 没有『发动机』，覆写 start_engine 本质是塞进另一套逻辑；Hybrid 该继承谁都不对。应当把变化的行为抽成 Drivetrain 接口（GasEngine、ElectricMotor），Car 通过组合持有它；混合动力就持有两个 Drivetrain，新增氢能源也只是新实现类。默认优先接口加组合，只有稳定的共享实现才考虑继承。",
+   "must": [
+    "指出继承被用来表达行为差异是误用",
+    "用 Drivetrain 抽象加组合",
+    "说明 Hybrid 和新能源类型能自然扩展"
+   ],
+   "bonus": [],
+   "traps": [
+    "让 HybridCar 同时继承两个父类",
+    "在 Car 里加 is_electric 标志加 if"
+   ],
+   "pushback": "那 BankAccount 继承 Savings/Checking 为什么就是对的？",
+   "diff": 2
+  },
+  {
+   "id": "lldoop-09",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你一路都在说『优先组合，别继承』，但 SavingsAccount 和 CheckingAccount 继承 BankAccount，你也没反对。为什么这里可以继承？",
+   "ask": "解释继承合理的条件，并说明如果不满足会发生什么。",
+   "answer": "这里共享的是稳定且完全相同的实现：余额、deposit、withdraw、交易记录对所有账户一致；子类只是增加字段（interest_rate / overdraft_limit），没有覆写成『完全不同』的行为，也没有破坏父类契约（满足 LSP）。条件：关系稳定、实现确实共享、子类不需要反转父类行为。如果子类开始覆写关键方法或抛 NotImplemented，就应改用组合；父类的任何改动会波及所有子类（fragile base class），所以层次要浅。",
+   "must": [
+    "共享实现稳定且真实一致",
+    "子类没有破坏父类契约（LSP）",
+    "说出 fragile base class 风险与浅层次"
+   ],
+   "bonus": [],
+   "traps": [
+    "说继承在任何情况下都不该用",
+    "说因为它们是现实世界里的 is-a"
+   ],
+   "pushback": "如果透支账户的 withdraw 逻辑完全不同，你会怎么调整？",
+   "diff": 2
+  },
+  {
+   "id": "lldoop-10",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "ParkingLot 里有 5,000 个车位。为了保护封装，get_spots() 每次返回一份副本（list 里存对象引用，每个引用 8 字节，不复制 spot 对象本身）。前端大屏每秒轮询 200 次这个方法来显示车位。",
+   "ask": "先算：每秒因为拷贝要分配多少内存？再说明你会怎么改设计，而不是放弃封装。",
+   "answer": "每次拷贝 5,000 × 8 B = 40,000 B ≈ 40 KB；每秒 200 次 → 8,000,000 B ≈ 8 MB/s 的临时分配，给 GC 持续压力，而大屏其实只关心『有多少空位』。改法：保留封装，但提供面向用途的查询方法，如 available_count()、available_by_type()，内部直接计数甚至维护计数器，不暴露集合；确实要遍历时用只读视图（不拷贝）。结论：封装不等于必须拷贝，问题在于 API 暴露了过低层次的数据。",
+   "must": [
+    "算出每次约 40 KB、总计约 8 MB/s",
+    "指出大屏只需要计数，不需要整个集合",
+    "给出查询方法或只读视图的解决方案，而不是放弃封装"
+   ],
+   "bonus": [],
+   "traps": [
+    "把引用数乘成 5,000 个对象的完整内存",
+    "因为性能就改成 public 字段"
+   ],
+   "pushback": "如果 available_count 要在高并发下也准确，你怎么维护？",
+   "diff": 2,
+   "num": {
+    "value": 8,
+    "unit": "MB/s",
+    "tol": 0.3,
+    "facts": [
+     "5,000 个车位",
+     "每个引用 8 字节",
+     "每秒调用 200 次，每次拷贝整个列表"
+    ]
+   }
+  },
+  {
+   "id": "lldoop-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "一个 BankAccount 类把 balance 声明为 public，这有什么问题？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "调用方可以把 balance 设成任意值，绕过校验"
+    },
+    {
+     "id": "b",
+     "text": "类需要构造函数来初始化 public 字段"
+    },
+    {
+     "id": "c",
+     "text": "public 字段无法被序列化"
+    },
+    {
+     "id": "d",
+     "text": "public 字段在运行时占用更多内存"
+    }
+   ],
+   "correct": "a",
+   "answer": "public 字段意味着任何调用方都能把余额设成任意值，绕开 withdraw 里的透支检查、日志记录等规则；封装就是让对象自己管理状态。",
+   "must": [
+    "public 字段让调用方绕过校验，对象无法保证不变量"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ]
+}

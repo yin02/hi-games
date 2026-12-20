@@ -1,0 +1,654 @@
+{
+ "key": "sd__problem-breakdowns__robinhood",
+ "section": "sd",
+ "group": "problem-breakdowns",
+ "title": "Robinhood",
+ "title_zh": "券商（行情 + 下单）",
+ "level": "medium",
+ "brief": "券商不撮合，价格和订单都得经过外部交易所，所以两条主线都是「怎样让很少的交易所连接服务很多的用户」：行情用 SSE + 按 symbol 路由的 pub/sub，订单用同步调用 + 出口汇聚；订单强一致靠先落 pending、用 clientOrderId 反查的清理任务。",
+ "challenges": [
+  {
+   "id": "rh-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计一个类似 Robinhood 的券商 App。注意：我们是券商，不是交易所——订单最终要交给交易所撮合。先说功能需求。",
+   "ask": "写出核心功能需求，说清你把什么放到 below the line，并说明「我们不是交易所」对设计意味着什么。",
+   "answer": "核心两条：看股票实时价格；管理订单（市价单 / 限价单，下单 / 撤单，查看订单列表）。盘后交易、ETF/期权/加密币、实时订单簿放 below the line。我们是券商：不做撮合，价格和成交来自交易所，下单要同步调用交易所的 API——所以先和面试官对齐交易所的接口：下单/撤单是同步请求-响应，成交和行情是推送的 trade feed。这些假设会影响后面所有设计。",
+   "must": [
+    "两条核心：实时价格 + 订单管理（市价/限价、下单/撤单）",
+    "说明券商不撮合，订单要交给外部交易所，并先澄清交易所接口（同步下单 + 推送 feed）"
+   ],
+   "bonus": [
+    "把盘后交易、其它资产、订单簿明确放到 below the line"
+   ],
+   "traps": [
+    "自己设计撮合引擎和订单簿"
+   ],
+   "pushback": "如果交易所的下单接口是异步的，你的设计要改哪里？",
+   "diff": 1
+  },
+  {
+   "id": "rh-02",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：非功能需求里，哪几条会决定这个系统的形状？",
+   "ask": "写出 4 条非功能需求，每条带数字，并说它如何影响设计。",
+   "answer": "①订单管理强一致：用户下单后必须立刻看到准确的订单状态——订单库用关系型 + ACID，按 userId 分区；②规模：2000 万日活、人均每天 5 笔，即每天约 1 亿笔订单、几千只股票——需要分区和对开盘尖峰的容量规划；③低延迟：行情更新与下单都在 200ms 内——排除轮询和排队式下单；④尽量少的交易所连接/客户端：交易所连接很贵——必须有代理层汇聚，而不是每个用户直连。多交易所、手续费、每日限额、防机器人放 below the line。",
+   "must": [
+    "订单强一致",
+    "规模：2000 万日活 × 5 笔/天，几千只股票",
+    "行情与下单延迟 200ms 内",
+    "尽量减少外部交易所连接，因为很贵"
+   ],
+   "bonus": [
+    "能把 1 亿笔/天换算成平均约 4 千笔/秒并提到开盘尖峰"
+   ],
+   "traps": [
+    "把「最终一致」当成可接受的订单状态"
+   ],
+   "pushback": "为什么订单要强一致，而行情不需要？",
+   "diff": 1
+  },
+  {
+   "id": "rh-03",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：核心实体有哪些？订单里为什么要有一个来自交易所的 ID？",
+   "ask": "列出核心实体，并说明 Order 里 externalOrderId 和客户端自带的 clientOrderId 各解决什么问题。",
+   "answer": "User、Symbol（股票/ticker）、Order（买/卖、类型、价格、股数、状态）。Order 里有两个 ID：externalOrderId 是交易所同步下单后返回的，成交 feed 里只带它，我们靠它把成交对回订单；clientOrderId 是我们自己生成并随下单请求一并发给交易所的，用于崩溃后去交易所反查「这笔单到底有没有提交成功」。",
+   "must": [
+    "User / Symbol / Order 三个实体",
+    "externalOrderId 用于把交易所成交回写到订单",
+    "clientOrderId 用于故障后向交易所反查，避免孤儿订单或重复下单"
+   ],
+   "bonus": [
+    "价格用整数 priceInCents，避免浮点误差"
+   ],
+   "traps": [
+    "只存 externalOrderId，下单后崩溃就无法确认交易所是否收到"
+   ],
+   "pushback": "clientOrderId 要怎么生成才能保证重试不会重复下单？",
+   "diff": 1
+  },
+  {
+   "id": "rh-04",
+   "kind": "write",
+   "stage": "api",
+   "scene": "面试官：把 API 写出来，注意金融场景下哪些字段不能信。",
+   "ask": "写出下单、撤单、查单、看行情接口，并指出请求里不能出现什么。",
+   "answer": "GET /symbol/:name → Symbol；POST /order（position, symbol, priceInCents, numShares）→ Order；DELETE /order/:id → {ok}；GET /orders → Order[]（分页）。价格用 priceInCents 避免浮点误差；用户身份来自 session/JWT 的校验，不接受请求体里的 userId，并检查这个用户是否有权操作这个订单。实时价格后面升级为 SSE 订阅接口 GET /subscribe?symbols=…。",
+   "must": [
+    "四个接口覆盖看价、下单、撤单、查单",
+    "金额用整数（priceInCents）",
+    "userId 来自 JWT，服务端校验订单归属"
+   ],
+   "bonus": [
+    "提到价格流改成 SSE 订阅"
+   ],
+   "traps": [
+    "让客户端传 userId 或最终成交价"
+   ],
+   "pushback": "用户双击「买入」按钮，会下两笔单吗？接口怎么防？",
+   "diff": 1
+  },
+  {
+   "id": "rh-05",
+   "kind": "write",
+   "stage": "hld",
+   "scene": "面试官：用户要在页面上同时看到几十只股票的实时价格。5,000 个人同时在看 AAPL，交易所按连接数收费。",
+   "ask": "说出你让用户看到实时价格的方案，如何同时满足 200ms 延迟和「交易所连接最少」，以及你放弃了什么。",
+   "answer": "专门放一个 Symbol Price Processor 作为唯一的交易所 feed 订阅者（几个连接），把价格写入缓存并转发给 Symbol Service。用户用 SSE 订阅想看的 symbol：连接建立时先从缓存返回初始价格，之后由服务端推送变化。放弃：SSE 是长连接，要处理粘性会话、断线重连和心跳。用户直接轮询交易所不行（5,000 个人就是 5,000 个重复请求，而且要 200ms 就得每 200ms 轮询一次）；轮询自己的缓存省了交易所，但要么延迟取决于轮询间隔，要么大量无变化的请求浪费流量。",
+   "must": [
+    "只有一个 processor 订阅交易所 feed，避免每用户一个连接",
+    "SSE 推送 + 订阅时用缓存给初始价格，满足 200ms",
+    "说明轮询交易所、轮询缓存各自的问题（重复调用/延迟取决于间隔）"
+   ],
+   "bonus": [
+    "说明 SSE 比 WebSocket 合适，因为客户端不需要往回发数据"
+   ],
+   "traps": [
+    "让每个客户端各自连交易所"
+   ],
+   "pushback": "SSE 服务器挂了，客户端重连后怎么保证不漏价格？",
+   "diff": 1
+  },
+  {
+   "id": "rh-06",
+   "kind": "write",
+   "stage": "hld",
+   "scene": "面试官：下单要在 200ms 内到交易所。我们的订单要存库，也要交给交易所，还要让用户 GET /orders 能马上看到。",
+   "ask": "写出下单的整体路径（含存储与交易所交互），说明订单库怎么分区、为什么。",
+   "answer": "路径：客户端 → API Gateway → Order Service → 订单库（status=pending）→ 经 NAT gateway 同步调用交易所下单 → 拿到 externalOrderId → 把 status 更新为 submitted 并记录 externalOrderId → 返回客户端。订单库用关系型（Postgres）按 userId 分区：一个用户的所有订单读写落在同一个节点上，既保证事务强一致，GET /orders 也只查一个分区。交易所看到的出口 IP 只是 NAT gateway 的几个固定 IP，连接数可控。",
+   "must": [
+    "先把订单以 pending 写库，再同步调用交易所，再更新状态",
+    "订单库关系型 + 按 userId 分区，单用户读写都在同一分区",
+    "出口走 NAT gateway/小集合 IP，使交易所看到很少的客户端"
+   ],
+   "bonus": [
+    "另外有 trade processor 监听成交 feed 回写订单状态"
+   ],
+   "traps": [
+    "下单前不落库，先发交易所再说"
+   ],
+   "pushback": "为什么先写 pending 再调交易所，而不是反过来？",
+   "diff": 2
+  },
+  {
+   "id": "rh-07",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：怎么把订单送到交易所？要求是：交易所连接越少越好，而下单延迟目标 200ms，开盘的瞬间下单量会涨到平时的很多倍。",
+   "ask": "选一个方案，并说明为什么它比另外几个好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "用户 App 拿到交易所凭证后，由客户端直连交易所下单，我们只负责展示",
+     "tier": "bad",
+     "why": "连接数 = 用户数，交易所连接很贵；我们也不知道订单状态，客户端存储又不可靠"
+    },
+    {
+     "id": "b",
+     "text": "Order Service 把订单放进消息队列，Dispatch Service 消费后再发交易所；按队列长度弹性扩 Dispatch",
+     "tier": "good",
+     "why": "代理了交易所连接且能弹性扩，但开盘尖峰时队列积压、扩容有延迟，订单与撤单都可能超过 200ms"
+    },
+    {
+     "id": "c",
+     "text": "Order Service 在处理请求时同步调用交易所，出口统一走 NAT gateway（少量 elastic IP），Order Service 按 CPU 做灵敏的自动扩容或预留余量",
+     "tier": "great",
+     "why": "没有队列等待，延迟取决于交易所；对交易所只暴露少数出口 IP；代价是 Order Service 要同时懂客户端交互和交易所交互"
+    },
+    {
+     "id": "d",
+     "text": "每个 Order Service 实例各自维护一条交易所长连接，实例越多连接越多",
+     "tier": "bad",
+     "why": "连接数随实例数膨胀，违背「尽量少连接」，扩容时成本不可控"
+    }
+   ],
+   "correct": "c",
+   "answer": "延迟和连接数两个约束一起选：同步调用没有排队延迟，用 NAT gateway 让大量 Order Service 实例对外表现为很少的出口 IP。队列方案在平稳时没问题，但开盘等尖峰时积压会让下单、尤其是撤单变慢，用户体验不可接受。代价是 Order Service 的职责更重，要对尖峰保持灵敏的自动扩容或过度预留，还可以考虑把多笔订单打包发给交易所。",
+   "must": [
+    "指出直连交易所会让连接数等于用户数且无法追踪订单状态",
+    "指出队列在尖峰积压会违反 200ms，尤其撤单",
+    "同步调用 + NAT gateway 汇聚出口，说明代价（Order Service 更重，需灵敏扩容）"
+   ],
+   "bonus": [
+    "提到可以对订单做批量打包减少交易所请求"
+   ],
+   "traps": [
+    "说队列总是更可靠所以总是更好"
+   ],
+   "pushback": "交易所对一个出口 IP / 一个会话有每秒请求上限，你怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "rh-08",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：Symbol Service 有 100 多台，用户通过 SSE 连在不同机器上，每个用户看不同的股票。Price Processor 收到 AAPL 的一次新价格后，要送到「所有关心 AAPL 的用户」。",
+   "ask": "选一个路由方案，并说明为什么它更省资源。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Processor 把每个价格更新都发给所有 Symbol Service 实例，各实例自己过滤",
+     "tier": "bad",
+     "why": "每台机器都收到所有股票的所有更新，绝大部分是它用户不关心的，浪费带宽和 CPU，随实例数线性放大"
+    },
+    {
+     "id": "b",
+     "text": "每个客户端自己订阅交易所推送",
+     "tier": "bad",
+     "why": "连接数等于用户数，违背「少连接」"
+    },
+    {
+     "id": "c",
+     "text": "用 Redis pub/sub，每个 symbol 一个频道；Symbol Service 在内存里维护 symbol→用户集合，只在本机至少有一个用户订阅时才订阅该频道，没人时退订；收到更新后向本机相关用户 fan-out",
+     "tier": "great",
+     "why": "每台机器只收它用户关心的 symbol，每个 symbol 每台机器只订阅一次，由本机再扇出给连接，自调节"
+    },
+    {
+     "id": "d",
+     "text": "客户端每秒轮询 Symbol Service，由服务从缓存读取价格",
+     "tier": "good",
+     "why": "省了交易所连接，但大量请求无变化，延迟取决于轮询间隔，开盘尖峰时请求量巨大"
+    }
+   ],
+   "correct": "c",
+   "answer": "路由关键是「把更新只送到需要的机器」。Redis pub/sub 按 symbol 分频道，Symbol Service 只订阅本机用户关心的频道，本机再维护 symbol→userId 集合做 fan-out；用户断开（心跳检测）时清理集合，某个 symbol 没人看了就退订。这样一次 AAPL 更新对 Redis 只是对「有人看的那些机器」各发一条，而不是对每个用户各发一条。代价：pub/sub 本身是不持久的，重连时要靠缓存补一次最新价格。",
+   "must": [
+    "按 symbol 订阅，让更新只到达有相关用户的机器",
+    "说明本机维护 symbol→用户集合并在无人订阅时退订",
+    "对比广播给所有实例或每用户一个订阅的浪费"
+   ],
+   "bonus": [
+    "重连时用缓存补最新价格；pub/sub 不保证持久"
+   ],
+   "traps": [
+    "把所有价格广播给所有 Symbol Service 实例"
+   ],
+   "pushback": "AAPL 这种热门 symbol 一秒内更新几十次，每个用户都收到全部更新合理吗？",
+   "diff": 2
+  },
+  {
+   "id": "rh-09",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人的下单流程：1. Order Service 同步调用交易所下单，拿到 externalOrderId；2. 再往订单库插入一条订单（status=submitted，带 externalOrderId）；3. 返回客户端。撤单流程：先调交易所撤单，成功后更新数据库为 cancelled。",
+   "ask": "指出在哪两个时间点崩溃会出问题，后果是什么，怎么改。",
+   "answer": "下单：第 1 步成功、第 2 步前崩溃 → 交易所里有一笔真实订单，我们的库里没有，用户看不到也撤不掉，成交 feed 来了也对不上（孤儿订单）。撤单：交易所撤单成功、写库前崩溃 → 库里仍显示 submitted，用户以为没撤掉。修法：下单前先写 pending 订单（并带 clientOrderId）；调用交易所成功后更新为 submitted；撤单先改成 pending_cancel 再调交易所。再加一个清理任务：扫 pending / pending_cancel 的订单，用 clientOrderId 向交易所反查，已成交就补记 externalOrderId，没提交就标 failed。",
+   "must": [
+    "先调交易所后写库，崩溃会产生孤儿订单",
+    "先落 pending / pending_cancel 状态作为意图记录",
+    "清理任务用 clientOrderId 向交易所反查并修复状态"
+   ],
+   "bonus": [
+    "说明撤单为什么要先写 pending_cancel：否则撤单失败后无从修复"
+   ],
+   "traps": [
+    "说用分布式事务把交易所和数据库放进一个事务（交易所是外部系统）"
+   ],
+   "pushback": "清理任务和一个正在处理中的正常请求撞上了怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "rh-10",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：成交 feed 里只有 externalOrderId，而你的订单库是按 userId 分区的。你为什么还要再引入一个 externalOrderId → (orderId, userId) 的 KV 存储？直接在订单库里按 externalOrderId 查不行吗？",
+   "ask": "为这个额外组件辩护，并说它该是什么类型的存储、谁来写它。",
+   "answer": "订单库按 userId 分区，按 externalOrderId 查就得广播到每个分区（scatter-gather），而成交 feed 的量远大于下单量且要低延迟。所以单独建一个 KV：key = externalOrderId，value = (orderId, userId)，Trade Processor 一次点查就能判断这笔成交是不是我们的订单，再按 userId 直达分区更新。它可以用 RocksDB 这类本地/嵌入式 KV，由 Order Service 在同步下单拿到 externalOrderId 之后写入。代价：多一份要保持一致的数据，下单后写它也要放进失败恢复流程里。",
+   "must": [
+    "订单库按 userId 分区，按 externalOrderId 查会 scatter-gather 所有分区",
+    "KV 让 Trade Processor 一次点查映射到 (orderId, userId) 再直达分区",
+    "说明由 Order Service 在下单成功后写入，并承认多一份数据要保持一致"
+   ],
+   "bonus": [
+    "能说出成交 feed 通常过滤出「不是我们的订单」也靠这个 KV"
+   ],
+   "traps": [
+    "说在每个分区都建 externalOrderId 全局索引就解决了（跨分区二级索引同样要广播）"
+   ],
+   "pushback": "下单成功但写 KV 之前崩溃了，这笔成交怎么对上？",
+   "diff": 3
+  },
+  {
+   "id": "rh-11",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：假设我面的是 Senior，这道题哪些点必须主动讲出来？",
+   "ask": "列出 Senior 要主动覆盖的点，并说明与 Mid 的差别。",
+   "answer": "Mid：定义清楚 API 和数据模型，给出能用的 HLD，知道要代理交易所，能想到 SSE 或缓存做行情、一个订单库做订单。Senior：主动收敛到「高效的价格传播（pub/sub + SSE）」和「一致的订单管理（pending 先落库、clientOrderId 反查、清理任务）」，主动解释为什么不直连交易所、为什么用 NAT gateway，主动估算规模（1 亿笔/天）。Staff：再驱动出开盘尖峰的容量规划、订单批量、live 订单更新、历史价格与持仓价值等延伸，并清楚每条的取舍。",
+   "must": [
+    "Senior 要主动提出价格传播与订单一致性两个核心 deep dive",
+    "解释为什么要代理交易所并减少连接",
+    "能说清与 Mid（需要被引导）的差别"
+   ],
+   "bonus": [
+    "列出 Staff 会覆盖的延伸：批量下单、live 订单更新、历史数据"
+   ],
+   "traps": [
+    "把重点放在撮合引擎，而不是券商该做的事"
+   ],
+   "pushback": "如果只剩 5 分钟，你先讲哪个 deep dive？",
+   "diff": 2
+  },
+  {
+   "id": "rh-12",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：2000 万日活，人均每天 5 笔订单。美股常规交易时段 9:30–16:00，共 6.5 小时。",
+   "ask": "先估：①每天多少笔订单？②交易时段平均每秒多少笔？③开盘最初几分钟是平均的 5–10 倍，峰值每秒多少？④它怎么影响你对订单库和 Order Service 的设计？",
+   "answer": "2000 万 × 5 = 1 亿笔/天。6.5 小时 = 23,400 秒，平均约 4,300 笔/秒。开盘 5–10 倍 → 约 2–4 万笔/秒。单个 Postgres 分区每笔订单至少两次写（pending → submitted），能稳定承受几千笔/秒，所以按 userId 分区后要有 ≥ 8 个分区量级；Order Service 每实例约 1,500 笔/秒，开盘需要十几个实例，自动扩容要对 CPU 灵敏或提前预留；订单库按 userId 分区，开盘热点用户不会集中。",
+   "must": [
+    "算出 1 亿笔/天、平均约 4,300 笔/秒",
+    "开盘峰值按 5–10 倍估出 2–4 万笔/秒",
+    "数字推出设计：订单库多分区、Order Service 需要预留或灵敏扩容，而不是按平均值设计"
+   ],
+   "bonus": [
+    "注意只有 6.5 小时的交易时段，不能用 24 小时去除"
+   ],
+   "traps": [
+    "用 86,400 秒去除，得到约 1,160 笔/秒",
+    "按平均值设计而忽略开盘尖峰"
+   ],
+   "pushback": "为什么订单库按 userId 分区，开盘时还会不会有热点？",
+   "diff": 2,
+   "num": {
+    "value": 4300,
+    "unit": "笔/秒（交易时段平均）",
+    "tol": 0.3,
+    "facts": [
+     "2000 万日活",
+     "人均每天 5 笔订单",
+     "交易时段 6.5 小时"
+    ]
+   }
+  },
+  {
+   "id": "rh-13",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：AAPL 同时有 100 万人在看，分布在 100 台 Symbol Service 上，每台约 1 万个 SSE 连接。AAPL 开盘时每秒约有 20 次价格变化。单台 Symbol Service 做 SSE 推送大约能承受 2.5 万条/秒。",
+   "ask": "先算：①不做任何节流，每台每秒要写多少条 SSE？Redis pub/sub 每秒要发多少条？②这个数字与单机上限比如何？③你会怎么改？",
+   "answer": "每台：1 万连接 × 20 次/秒 = 20 万条/秒，是单机上限 2.5 万的 8 倍，扛不住。Redis pub/sub 这边只需要 20 次/秒 × 100 台 = 2,000 条/秒，很轻——扇出的压力全在 Symbol Service 的最后一跳。改法：对每个连接做合并节流（同一 symbol 每秒最多推 1 次，且只推最新价），每台降到 1 万条/秒，用到 40% 的容量；仍不够就继续加实例，让每台连接数下降。设计含义：pub/sub 不是瓶颈，最后一跳 SSE 写才是；节流既保护服务端也保护客户端渲染。",
+   "must": [
+    "算出每台约 20 万条/秒（1 万 × 20）",
+    "对比单机 2.5 万/秒，指出扛不住，并说出 Redis pub/sub 侧只有约 2,000 条/秒",
+    "给出改法：每连接合并节流到每秒 1 次或加实例，并说明瓶颈在最后一跳"
+   ],
+   "bonus": [
+    "提到热门 symbol 与冷门 symbol 的连接分布不均，节流策略要按 symbol 热度"
+   ],
+   "traps": [
+    "把 100 万 × 20 都算在 Redis 头上",
+    "说加 Redis 分片就能解决"
+   ],
+   "pushback": "用户开了 50 个 symbol 的列表，节流是按用户还是按 symbol？",
+   "diff": 2,
+   "num": {
+    "value": 200,
+    "unit": "千条/秒/台（不节流）",
+    "tol": 0.25,
+    "facts": [
+     "100 万人看 AAPL，分布在 100 台，每台约 1 万连接",
+     "AAPL 每秒约 20 次价格变化",
+     "每次变化推给每个连接各一条"
+    ]
+   }
+  },
+  {
+   "id": "rh-14",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：交易所的下单 API 是同步的，一个会话（连接）约 2,500 笔/秒，每个连接对我们月成本约 $4,000。开盘峰值 2 万笔/秒，我们暂时只想让交易所看到很少的连接。交易所支持把最多 5 笔订单打包成一个请求。",
+   "ask": "先算：①不批量需要多少个连接、月成本多少？②批量后大概需要几个？③这对设计意味着什么？",
+   "answer": "不批量：2 万 ÷ 2,500 = 8 个连接，约 $32,000/月，而且这些连接大部分时间闲着（平均只有 4,300 笔/秒，用不到两个）。批量：打包 5 笔 → 一个连接等效约 1.25 万笔/秒，2 万笔需要 2 个连接（留余量），约 $8,000/月。代价：批内某笔失败时要拆批重试、尾延迟略升；要和交易所确认批量接口的语义。设计含义：订单量的峰谷比决定连接配置，应该为峰值付费一次，再用批量压低连接数，而不是堆连接；同时 Order Service 要把「按 symbol/时间窗口微批」做成一等能力。",
+   "must": [
+    "算出不批量约需 8 个连接（2 万 ÷ 2,500）及约 $32K/月",
+    "算出批量后约 2 个连接及约 $8K/月",
+    "说明批量的代价（批内失败的拆批重试、尾延迟）和峰谷比对连接配置的影响"
+   ],
+   "bonus": [
+    "指出平均负载远低于峰值，所以连接数由开盘峰值决定"
+   ],
+   "traps": [
+    "为扛峰值直接堆连接",
+    "忽略连接的月成本"
+   ],
+   "pushback": "批内一笔失败，其它四笔要不要重发？怎么避免重复下单？",
+   "diff": 2,
+   "num": {
+    "value": 8,
+    "unit": "个交易所连接（不批量）",
+    "tol": 0.25,
+    "facts": [
+     "开盘峰值 2 万笔/秒",
+     "单个会话约 2,500 笔/秒",
+     "每个连接约 $4,000/月"
+    ]
+   }
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "rh-sb1",
+   "kind": "flow",
+   "title": "开盘那一刻",
+   "brief": "美股开盘瞬间：行情推送的送达量和下单量同时飙到平时的 10 倍。现在的设计平时没问题：Symbol Service 靠客户端轮询取价，Price Processor 直接承接所有 Symbol Service 的请求，订单库是单个 Postgres，Order Service 同步向交易所下单。把它改到能扛 ×10，不超预算、没有单点，并说清每处为什么。",
+   "facts": [
+    "平时：行情送达/轮询 10 万次/s，下单 2,000/s",
+    "开盘 ×10：行情约 100 万/s，下单约 2 万/s",
+    "HTTP 轮询每实例约 4,000/s，SSE 推送每实例约 25,000/s",
+    "订单库单主约 3,000 单/s（每单两次写），可按 userId 分区",
+    "交易所单连接约 2,500 单/s，批量后约 12,000 单/s，每个连接 $4,000/月",
+    "Price Processor 最多 4 个实例（交易所 feed 连接限制）",
+    "月预算 $46K"
+   ],
+   "target": 10,
+   "budget": 46000,
+   "classes": [
+    {
+     "id": "quote",
+     "label": "行情送达",
+     "rate": 100000,
+     "path": [
+      "users",
+      "lb",
+      "sym",
+      "local",
+      "ps",
+      "proc",
+      "feed"
+     ]
+    },
+    {
+     "id": "order",
+     "label": "下单",
+     "rate": 2000,
+     "path": [
+      "users",
+      "lb",
+      "ord",
+      "mq",
+      "odb",
+      "xgw",
+      "xapi",
+      "exch"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户 App",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "Load Balancer",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 100000,
+     "max": 100,
+     "cost": 250,
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "sym",
+     "type": "service",
+     "label": "Symbol Service",
+     "x": 2,
+     "y": 0,
+     "n": 30,
+     "cap": 4000,
+     "max": 200,
+     "cost": 200,
+     "capNote": "现在是 HTTP 轮询，每实例约 4,000/s"
+    },
+    {
+     "id": "local",
+     "type": "cdn",
+     "label": "本机 symbol→用户 订阅表",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "hit": 0.98,
+     "cap": 100000000,
+     "n": 1,
+     "cost": 0,
+     "note": "每台机器每个 symbol 只向 Redis 订阅一次，其余送达由本机在内存里扇出"
+    },
+    {
+     "id": "ps",
+     "type": "cache",
+     "label": "Redis pub/sub",
+     "x": 4,
+     "y": 0,
+     "off": true,
+     "hit": 0,
+     "n": 2,
+     "cap": 50000,
+     "max": 10,
+     "cost": 600
+    },
+    {
+     "id": "proc",
+     "type": "service",
+     "label": "Price Processor",
+     "x": 5,
+     "y": 0,
+     "n": 4,
+     "cap": 30000,
+     "max": 4,
+     "cost": 300,
+     "capNote": "交易所限制 feed 连接数，最多 4 个实例"
+    },
+    {
+     "id": "feed",
+     "type": "client",
+     "label": "交易所 trade feed",
+     "x": 6,
+     "y": 0
+    },
+    {
+     "id": "ord",
+     "type": "service",
+     "label": "Order Service",
+     "x": 2,
+     "y": 2,
+     "n": 4,
+     "cap": 1500,
+     "max": 60,
+     "cost": 220,
+     "note": "业务逻辑 + 写库 + 同步调用交易所"
+    },
+    {
+     "id": "mq",
+     "type": "queue",
+     "label": "Kafka 订单队列 + Dispatch",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "admit": 5000,
+     "n": 3,
+     "cap": 50000,
+     "max": 20,
+     "cost": 600,
+     "note": "订单先入队再由 dispatcher 慢慢发；超出放行速率的订单排队"
+    },
+    {
+     "id": "odb",
+     "type": "db",
+     "label": "Postgres 订单库",
+     "x": 4,
+     "y": 2,
+     "n": 1,
+     "cap": 3000,
+     "max": 1,
+     "cost": 1800,
+     "capNote": "单库，每单两次写（pending→submitted），约 3,000 单/s"
+    },
+    {
+     "id": "xgw",
+     "type": "lb",
+     "label": "NAT Gateway（出口 IP）",
+     "x": 5,
+     "y": 2,
+     "n": 2,
+     "cap": 50000,
+     "max": 20,
+     "cost": 300
+    },
+    {
+     "id": "xapi",
+     "type": "service",
+     "label": "交易所下单连接",
+     "x": 6,
+     "y": 2,
+     "n": 2,
+     "cap": 2500,
+     "max": 4,
+     "cost": 4000,
+     "capNote": "每个连接约 2,500 单/s，连接很贵，最多 4 个"
+    },
+    {
+     "id": "exch",
+     "type": "client",
+     "label": "交易所",
+     "x": 7,
+     "y": 2
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "sse",
+     "label": "行情改成 SSE 推送",
+     "desc": "长连接由服务端推变化，每实例能承受的送达量大很多",
+     "set": {
+      "sym": {
+       "cap": 25000,
+       "capNote": "SSE 推送每实例约 25,000/s"
+      }
+     }
+    },
+    {
+     "id": "pubsub",
+     "label": "Redis pub/sub 按 symbol 路由",
+     "desc": "Symbol Service 只订阅本机用户关心的 symbol；Price Processor 只发布一次",
+     "on": [
+      "local",
+      "ps"
+     ]
+    },
+    {
+     "id": "shard",
+     "label": "订单库按 userId 分区",
+     "desc": "每个分区独立承担，订单读写落在同一分区",
+     "set": {
+      "odb": {
+       "max": 16,
+       "capNote": "每个分区约 3,000 单/s，可以水平扩"
+      }
+     }
+    },
+    {
+     "id": "batch",
+     "label": "给交易所的订单按微批打包",
+     "desc": "最多 5 笔一个请求，一个连接约 12,000 单/s",
+     "set": {
+      "xapi": {
+       "cap": 12000,
+       "capNote": "批量后一个连接约 12,000 单/s"
+      }
+     }
+    },
+    {
+     "id": "queue",
+     "label": "订单先进 Kafka 队列再 dispatch",
+     "desc": "按放行速率慢慢发给交易所，开盘尖峰靠排队消化",
+     "on": [
+      "mq"
+     ],
+     "risk": "开盘积压时下单和撤单排队，超出 200ms 目标"
+    }
+   ],
+   "rubric": {
+    "answer": "先按 ×10：行情送达约 100 万/s，下单约 2 万/s。行情这一路：轮询每实例 4,000/s，100 万/s 要 250 台，超过上限 200；Price Processor 最多 4 个实例，每个 3 万，也只能承接 12 万/s，而现在每个送达请求都会打到它——所以要让送达和「从交易所拿价格」解耦：SSE 推送让每实例到 2.5 万/s（约 40 台），再用 Redis pub/sub 按 symbol 路由，每台机器每个 symbol 只订阅一次，到 Processor 的量降到约 2 万/s。订单这一路：订单库单库 3,000 单/s，2 万/s 要按 userId 分成约 7–8 个分区；交易所连接每个 2,500/s，需要 8 个，超过上限 4 个且很贵，所以批量打包（一个连接约 1.2 万/s）只需 2 个；Order Service 约 14 台。队列方案虽然能把尖峰削平，但开盘时订单和撤单排队，违背 200ms，属于有风险的捷径。成本约 $40K，在 $46K 预算内。",
+    "must": [
+     "算出行情送达约 100 万/s、下单约 2 万/s，指出轮询每实例 4,000/s 需要 250 台超过上限，改 SSE 并算出实例数（约 40 台）",
+     "指出 Price Processor 最多 4 个实例，必须用 pub/sub 按 symbol 路由，把到它的量降到约 2 万/s",
+     "订单库单库 3,000 单/s，用 userId 分区算出约 8 个分区",
+     "交易所连接 2,500 单/s 需要 8 个，超过上限且昂贵，用批量打包压到 2 个，并说明为什么队列方案有风险"
+    ],
+    "traps": [
+     "给 Symbol Service 加几百台机器想硬扛轮询",
+     "用队列削掉订单尖峰，却不提 200ms 下单/撤单延迟被破坏"
+    ]
+   }
+  }
+ ]
+}

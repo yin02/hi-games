@@ -1,0 +1,371 @@
+{
+ "key": "lld__problem-breakdowns__amazon-locker",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Amazon Locker",
+ "title_zh": "智能快递柜",
+ "level": "medium",
+ "brief": "快递柜的核心是三个判断：什么该建实体（Package 不用，AccessToken 要）、状态放谁身上（包是否在格子里是物理状态，不能从会过期的 token 推导）、错误路径不改状态（过期码不能被删）。再加上数字意识：码的碰撞概率、各尺寸格子数、僵尸包的占用。",
+ "challenges": [
+  {
+   "id": "alk-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计一个 Amazon Locker 这样的自助取件柜：快递员存包，顾客凭码取件。你可能没用过，不懂就问。",
+   "ask": "写出你的 5–6 个澄清问题，并说明哪些答案会直接改变类设计（尺寸匹配、过期、范围、满了怎么办）。",
+   "answer": "①有哪些尺寸、能不能小包放大格子——答「小/中/大，严格匹配，没有就拒绝」，所以分配逻辑是精确匹配，不需要 fallback。②范围：只做柜子本身（从快递员到柜子前开始），物流和通知在外面——所以 Package 不是实体，deposit 只返回码，不发短信。③一个包一个码、一个客户可有多个包——token 与 compartment 1:1。④码多久过期、过期后包怎么办——7 天；过期码拒绝，但包还在格子里，要店员人工取走——所以过期后格子仍然被占用，需要 staff 的 openExpiredCompartments。⑤输错码要不要锁定——这题不要，写入 out of scope。⑥满了怎么办——直接报错。",
+   "must": [
+    "问到尺寸规则并拿到「严格匹配」，说出它让分配逻辑变简单",
+    "问到过期规则，并说出「码过期但包仍占格子」这一状态",
+    "问到范围边界（物流/通知/锁定/多站点）并列入 out of scope",
+    "把答案收成编号的 requirements 清单"
+   ],
+   "bonus": [
+    "主动把「输错码锁定」「通知」列为 considered but out of scope，展示权衡"
+   ],
+   "traps": [
+    "不问尺寸规则，默认能随意放大格子",
+    "不问过期后包怎么办，默认过期就自动空出格子"
+   ],
+   "pushback": "面试官说「输错码也不用锁定」——那你的 pickup 对暴力猜码还有什么防护？",
+   "diff": 1
+  },
+  {
+   "id": "alk-02",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：需求清楚了。列核心实体和关系。我先问一句——Package 要不要做成一个类？",
+   "ask": "写出你最终的实体，并明确回答 Package 要不要建类、AccessToken 为什么不是 Compartment 上的一个字符串字段。",
+   "answer": "实体：Locker（orchestrator：持有所有 Compartment 和 code→AccessToken 的映射，负责 deposit / pickup / openExpired）、Compartment（物理格子：id、尺寸、是否占用）、AccessToken（code、过期时间、它能打开的 Compartment）。Package 不建类：它是外部系统（履约）管理的，我们只用到它的尺寸，这一个属性当作 depositPackage(size) 的参数就够，不需要 Package 实体（外部实体只用一个属性时降级为参数）。AccessToken 不是字段：它是带过期时间的 bearer token，有自己的行为（isExpired）和关系（指向格子），让它拥有过期逻辑符合 Information Expert。",
+   "must": [
+    "Locker / Compartment / AccessToken 三个实体及职责",
+    "说出 Package 不建类的理由：外部系统管理，只用到尺寸这一个属性，降级为参数",
+    "说出 AccessToken 有过期时间和对格子的引用，是一个有行为的实体，不是字符串字段"
+   ],
+   "bonus": [
+    "提到实体设计是迭代的：发现某个类没有行为就回头删掉"
+   ],
+   "traps": [
+    "建 Package 类，里面塞 id、收件人、地址等系统用不到的字段",
+    "把 token 当成 Compartment 的一个 String 字段，过期逻辑只好写进 Locker"
+   ],
+   "pushback": "如果将来要按包的重量（而不只是尺寸）分配格子，Package 要不要升级成类？",
+   "diff": 1
+  },
+  {
+   "id": "alk-03",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：deposit 时要找一个「尺寸匹配且空着」的格子。你怎么知道哪个格子是空的？",
+   "ask": "选一个方案，并说出它的代价，以及为什么这里不选另外两个。",
+   "options": [
+    {
+     "id": "a",
+     "text": "一个格子是否被占用，通过扫描 accessTokenMapping 里有没有 token 指向它来推导",
+     "tier": "bad",
+     "why": "token 有效期和包是否还在格子里是两件事：过期 token 还在映射里（要区分「过期」和「无效」），而包还没被店员取走；用 token 推导占用，语义对不上"
+    },
+    {
+     "id": "b",
+     "text": "额外维护一个 Map<Size, Queue<Compartment>> 的空闲索引，deposit 出队、取件入队",
+     "tier": "good",
+     "why": "分配 O(1)，对上千格子的系统值得；但状态存在两处（数组 + 队列），漏一次入队格子就消失，重复入队会出现「占用却显示空闲」"
+    },
+    {
+     "id": "c",
+     "text": "在 Compartment 上放一个 occupied 布尔值，分配时顺序扫描匹配尺寸且 !occupied 的格子",
+     "tier": "great",
+     "why": "占用是物理状态（包是否真的在里面），属于 Compartment 自己；单一数据源，没有同步风险；几十个格子的 O(n) 扫描可以忽略"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 c：把物理占用状态放在 Compartment 上。「包是否在格子里」是格子自己的物理事实，不依赖 token 是否有效；过期 token 仍留在映射里，但格子仍然 occupied，直到店员取走。典型柜子 20–50 格，扫描 50 次比较与 O(1) 的差别可以忽略，换来的是单一数据源。a 的问题是把两个会分叉的概念绑在一起；b 在格子数上千时才值得，要承担两处状态同步。结论：数据规模小时优先简单、单一数据源；规模大再引入索引，并说清同步风险。",
+   "must": [
+    "说出 occupied 是物理状态，应属于 Compartment，且不能由 token 推导（过期 token 仍占着格子）",
+    "说出 c 单一数据源、无同步风险，并给出规模依据（几十格 O(n) 可忽略）",
+    "说出 b 的适用条件（上千格、高频 deposit）以及它引入的两处状态同步风险"
+   ],
+   "bonus": [
+    "说出物理状态 vs 关系状态的判断标准，并承认放在 Locker 的 Set 里也能自圆其说（只要有理由）"
+   ],
+   "traps": [
+    "说「派生状态比存储状态更好」就选 a，没看到过期 token 的语义问题",
+    "说 O(1) 一定比 O(n) 好，不看规模"
+   ],
+   "pushback": "如果换成有 5000 个格子的物流仓，你会改成哪个？怎么避免漏入队？",
+   "diff": 2
+  },
+  {
+   "id": "alk-04",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：token 7 天过期。判断「这个码过期了吗」这段逻辑，应该写在哪里？",
+   "ask": "选一个方案，并用「谁拥有数据谁负责行为」来解释理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "在 Compartment 上存 expiresAt，pickup 时问格子是否过期",
+     "tier": "bad",
+     "why": "格子的物理状态里不该混进访问码的时间属性；同一格子换了新码就要改字段，且码和过期时间被拆开"
+    },
+    {
+     "id": "b",
+     "text": "AccessToken 保存 expiration，并提供 isExpired()；Locker 只调用它",
+     "tier": "great",
+     "why": "过期时间是 token 的属性，由 token 自己判断（Information Expert）；Locker 保持纯编排"
+    },
+    {
+     "id": "c",
+     "text": "Locker 里保存 code→expiration 的第二张映射，pickup 时自己比较时间",
+     "tier": "good",
+     "why": "能工作，但 token 数据拆成两张表，增加同步点；Locker 沾上了本该属于 token 的逻辑"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b。expiration 是 AccessToken 自己的数据，所以过期判断就放在它身上：isExpired() = now >= expiration。Locker 的 pickup 只做编排：查 token、问它是否过期、再决定开门。这样将来换一种过期规则（比如按小时、取件后续期）只改 AccessToken。a 把码的生命周期塞进格子，违反单一职责；c 把一个对象的属性拆在两张表里，需要同步。另外注意：过期 token 不能被立刻删除，否则用户输入过期码时只能得到 invalid，而得不到 expired 的明确提示，店员也找不到它对应的格子。",
+   "must": [
+    "说出 expiration 属于 AccessToken，isExpired 应由它自己提供（Information Expert）",
+    "说明 Locker 只做编排，不关心过期规则的细节",
+    "指出过期 token 要保留在映射中：才能区分 expired 与 invalid，也才能找到对应格子"
+   ],
+   "bonus": [
+    "提到时间应当通过可注入的 Clock 获取，方便测试"
+   ],
+   "traps": [
+    "在 Locker 里到处写 now() > token.expiration，把规则散落各处",
+    "说过期后马上删除 token，省内存"
+   ],
+   "pushback": "isExpired() 里直接调 now()，单测怎么稳定地测「第 7 天零 1 秒」？",
+   "diff": 2
+  },
+  {
+   "id": "alk-05",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 pickup：\npickup(tokenCode)\n    accessToken = accessTokenMapping.remove(tokenCode)\n    if accessToken == null\n        throw Error(\"Invalid access token code\")\n    if accessToken.isExpired()\n        throw Error(\"Access token has expired\")\n    compartment = accessToken.getCompartment()\n    compartment.open()\n    compartment.markFree()\n上线一周后，店员反映：有几个格子永远是「占用」，但 openExpiredCompartments 一个都不开；顾客用过期码得到的提示是「无效的码」。",
+   "ask": "指出 bug，说出它造成的两个现象的因果，并给出修正。",
+   "answer": "bug 在于 remove 发生在过期检查之前：查找就把 token 从映射里删掉了，随后发现过期抛错，但 token 已经没了。后果①：openExpiredCompartments 遍历映射找过期 token，找不到，对应格子的包没人能打开，格子永久 occupied；后果②：顾客第二次再试同一个过期码，查不到，得到 Invalid 而不是 Expired，提示不对。修法：先 get 校验（null → invalid，过期 → expired，且不删），校验通过后才 clearDeposit（markFree + remove）。原则：只在成功路径删除状态，错误路径不改状态。",
+   "must": [
+    "指出 remove 在过期校验前，过期 token 被丢失",
+    "说出两个后果：staff 无法打开过期格子（格子永久占用）、用户第二次得到 invalid 而不是 expired",
+    "修正：先 get 并校验，仅在成功取件后才 remove 并 markFree"
+   ],
+   "bonus": [
+    "提到成功路径的清理应该是 markFree + remove 一起做，漏一个会出现不一致状态"
+   ],
+   "traps": [
+    "说在抛错前把 token 再 put 回去（回滚）就行——不如先查后删",
+    "说只要把 expired 的提示改成 invalid 就一致了"
+   ],
+   "pushback": "如果两个人同时用同一个有效码取件，这段代码会出什么问题？",
+   "diff": 2
+  },
+  {
+   "id": "alk-06",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的码生成与存储：\ngenerateAccessToken(compartment)\n    code = pad4(randomInt(0, 9999))\n    return AccessToken(code, now() + 7.days, compartment)\n\ndepositPackage(size)\n    compartment = getAvailableCompartment(size)\n    if compartment == null throw Error(\"No available compartment\")\n    compartment.open()\n    compartment.markOccupied()\n    token = generateAccessToken(compartment)\n    accessTokenMapping[token.getCode()] = token\n    return token.getCode()\n某天客户投诉：我的码打开了别人的格子，而我自己的包再也取不出来。",
+   "ask": "描述发生了什么，估一下为什么上线后才暴露，并给出两处修正。",
+   "answer": "两个包被分配了相同的 4 位码，后一次 deposit 的 put 直接覆盖了映射里前一个 token：第一个包的 token 丢了（它的格子永远 occupied，没有任何码指向），而用这个码的人会打开第二个格子。因为映射里同时有效的 token 最多几十个，碰撞概率每次只有 ~0.5%，开发测试里很难碰到，上线后日积月累就会遇到。修正：①生成时检查映射（重复就重新生成，或者 put-if-absent 失败则重试），不要静默覆盖；②码空间加大并使用密码学安全的随机数（6–8 位以上），因为 token 就是 bearer 凭证，4 位易被猜；也可以在码里编入格子编号。",
+   "must": [
+    "指出码碰撞导致映射被覆盖，旧 token 丢失、格子孤立",
+    "说出修法：碰撞检测/重试（或 put-if-absent），而不是静默覆盖",
+    "说出码空间/随机源问题：位数太少，需要更长的码和安全随机数"
+   ],
+   "bonus": [
+    "提到暴力猜码在无锁定需求时更依赖码空间"
+   ],
+   "traps": [
+    "说「概率很低，不用管」",
+    "只说加长到 5 位就够了，没提碰撞检测"
+   ],
+   "pushback": "用 UUID 就完全不会碰撞了，为什么现实中取件码还是 6 位数字？",
+   "diff": 2
+  },
+  {
+   "id": "alk-07",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人为了支持「小包可以放大格子」，改了分配方法：\ngetAvailableCompartment(requestedSize)\n    sizesInOrder = [SMALL, MEDIUM, LARGE]\n    endIndex = sizesInOrder.indexOf(requestedSize)\n    for i from 0 to endIndex\n        for c in compartments\n            if c.getSize() == sizesInOrder[i] && !c.isOccupied()\n                return c\n    return null\n测试：小格全满时来一个小包，返回了 null；来一个大包时，却分到了一个空的小格。",
+   "ask": "指出 bug、两个现象各自的原因，给出修正。",
+   "answer": "循环范围写反了：应当从请求的尺寸开始向更大的尺寸找（start=indexOf(requested) 到末尾），代码却是从最小尺寸找到请求尺寸为止。结果：①小包 endIndex=0，只会看小格，永远不会 fallback 到更大的格子；②大包从 SMALL 开始扫，先拿到小格，包根本放不进去（物理上违反约束）。修正：for i from startIndex to sizesInOrder.length，只往更大的格子找；永远不往更小的格子找；同一尺寸优先于升档。",
+   "must": [
+    "指出循环方向/范围反了：应当从请求尺寸往更大找",
+    "解释大包会分到小格（违反物理约束）以及小包不会 fallback 的原因",
+    "修正为 startIndex 起往后，并说出永不降档、同档优先"
+   ],
+   "bonus": [
+    "提到升档会让大格被小包占用，应监控大格利用率或设上限"
+   ],
+   "traps": [
+    "只改一处让测试过，没解释大包为什么拿到小格",
+    "说用更小的格子装大包「挤一挤」也行"
+   ],
+   "pushback": "允许升档后，大格被小包占满，大包来了没格子，怎么办？这个取舍你会怎么跟产品讲？",
+   "diff": 2
+  },
+  {
+   "id": "alk-08",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：你的取件码是 4 位数字，随机生成。柜子有 50 个格子，平均同时有 50 个有效 token；每天 deposit 30 次。",
+   "ask": "先估出每次 deposit 新码和现有 token 撞上的概率，再估一年大约会碰撞多少次；再说这个数字会让你改哪两处设计。",
+   "num": {
+    "value": 0.5,
+    "unit": "%",
+    "tol": 0.3,
+    "facts": [
+     "4 位数字码共 10^4 种",
+     "同时有效的 token 约 50 个",
+     "新码均匀随机"
+    ]
+   },
+   "answer": "每次新码撞上现有 50 个中任何一个的概率 ≈ 50 / 10,000 = 0.5%。一年 30 × 365 ≈ 10,950 次 deposit，期望碰撞次数 ≈ 10,950 × 0.5% ≈ 55 次，约每周一次。所以「概率很低」在量级上不成立。设计决定：①必须做碰撞检测（重新生成或 put-if-absent），不能直接覆盖；②码空间要变大：6 位是 10^6，碰撞每次 0.005%，一年约 0.5 次；同时也提高盲猜难度（没有锁定时尤其重要）。再往上可用 8 位或带格子编号的结构化码。",
+   "must": [
+    "估出单次碰撞概率约 0.5%（50/10^4），并给出推导",
+    "由此估出一年约几十次碰撞（量级 50+），说明不能当作小概率忽略",
+    "设计决定：碰撞检测 + 把码位数提到 6 位以上（并给出对应的碰撞概率）"
+   ],
+   "bonus": [
+    "顺带说出盲猜成功率：无锁定时 4 位码被暴力枚举的上限是 10^4 次尝试"
+   ],
+   "traps": [
+    "把概率算成 1/10,000（忘了同时有 50 个有效 token）",
+    "说 UUID 才安全，却没给数字"
+   ],
+   "pushback": "6 位码后每次碰撞概率只有 0.005%，还要不要做碰撞检测？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "alk-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：你要给一个新站点订柜子配置。预测每天约 30 个包到站，尺寸比例 小:中:大 = 5:3:2；顾客平均 2 天内取走；高峰是平均的 1.5 倍。规则是严格尺寸匹配，不能升档。",
+   "ask": "估出小/中/大三种格子各需要多少个（含高峰余量）、总数，并说明严格匹配规则怎么影响配置。",
+   "num": {
+    "value": 45,
+    "unit": "个",
+    "tol": 0.25,
+    "facts": [
+     "每天 30 个包，小:中:大 = 5:3:2",
+     "平均停留 2 天（Little's law）",
+     "高峰系数 1.5"
+    ]
+   },
+   "answer": "同时占用 = 到达率 × 停留时间。小包：30 × 50% = 15 个/天，× 2 天 = 30 个，高峰 × 1.5 ≈ 45 个小格；中包：30 × 30% = 9/天 × 2 = 18，高峰 27 个；大包：30 × 20% = 6/天 × 2 = 12，高峰 18 个。总计约 90 个格子（平均态 60）。严格匹配的含义：三种尺寸各自是独立的容量池，不能互相借用，所以必须按各自的需求配置，而不是按总数；某一种尺寸的突发无法被其他尺寸吸收。另外有 8% 左右的包会取不走占 7 天（见过期），要额外预留。",
+   "must": [
+    "用 到达率 × 停留时间 算出同时占用（小 30 / 中 18 / 大 12），再乘高峰系数",
+    "给出三个尺寸的格子数和总数（约 45/27/18 → 90）",
+    "说出严格匹配让三种尺寸是独立池，缺货只能拒绝，需要按各自需求配置"
+   ],
+   "bonus": [
+    "提到过期未取的包会占格 7 天，需要额外留余量或缩短店员的清理周期"
+   ],
+   "traps": [
+    "用总数 30 个包就配 30 个格子（忘了停留时间）",
+    "三种尺寸平均分配"
+   ],
+   "pushback": "如果允许小包升档到中格，你的配置会怎样变化？风险是什么？",
+   "diff": 2
+  },
+  {
+   "id": "alk-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：按上一题的流量，每天 30 个包，其中约 8% 会一直没人取，7 天后码过期。店员每周来一次，用 openExpiredCompartments 一次性开门取走。",
+   "ask": "估出每次店员来时大约要开几个格子；再估这些「僵尸包」平均占用多少个格子，并说清这对容量和 staff 周期意味着什么。",
+   "num": {
+    "value": 17,
+    "unit": "个",
+    "tol": 0.25,
+    "facts": [
+     "每天 30 个包",
+     "8% 无人取，7 天后过期",
+     "店员每周清理一次"
+    ]
+   },
+   "answer": "每周产生的过期包 = 30 × 7 × 8% ≈ 17 个，所以每次店员来要开约 17 个格子。稳态下这些包在柜子里平均待 7 天（过期前）+ 约 3.5 天（等店员）≈ 10 天，占用 = 2.4 个/天 × 10.5 天 ≈ 25 个格子，相当于 90 个格子中近三成被僵尸包占着，而正常周转包的平均占用只有约 60 个。含义：①容量规划不能只看正常周转，僵尸包的占用要单独算；②缩短店员周期（比如每 2 天，平均等待 1 天）可把占用降到约 19 个；③openExpiredCompartments 不应该释放格子，只有店员确认取走后才走另一条清理路径。",
+   "must": [
+    "估出每次约 17 个过期格子（30×7×8%）",
+    "估出僵尸包的稳态占用（量级 20+ 个格子），并说出它对容量的影响",
+    "给出由数字推出的运营/设计决定：缩短清理周期或预留容量；且开门不等于释放"
+   ],
+   "bonus": [
+    "说出开门后到店员确认取走之间的格子应保持 occupied，需要单独的清理接口"
+   ],
+   "traps": [
+    "把每天 2.4 个当成每次清理数",
+    "认为过期后格子自动空出"
+   ],
+   "pushback": "如果把过期时间从 7 天缩短到 3 天，占用和用户体验各怎么变？",
+   "diff": 2
+  },
+  {
+   "id": "alk-11",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：你现在 depositPackage 是「开门 + 马上生成码并标记占用」。如果快递员开了门没放包就走了呢？为什么不一开始就做成两阶段（reserve → confirm）？",
+   "ask": "替你的设计辩护，或者说出什么时候你必须改成两阶段，以及要新增哪些状态。",
+   "answer": "辩护：面试范围内假设「开门就会放包」，单阶段更简单，状态少；硬件会自动关门，并且物理传感器之类的确认是另一个子系统。必须改的条件：生产环境需要保证「码生成时格子里真有包」，比如快递员常常开错门/中途取消，或者客户投诉拿到码却是空格子。两阶段设计：reserveCompartment(size)→reservationId（格子 RESERVED 并开门），confirmDeposit(reservationId)→tokenCode（格子 OCCUPIED，生成 token），cancelReservation；同时需要超时（比如 2–3 分钟没确认就自动取消，回到 AVAILABLE）。代价：多一个状态、一张预约映射和超时回收逻辑，调用方也要多一次调用。",
+   "must": [
+    "说出单阶段的隐含假设（开门就一定放包）以及失败后果：空格子的码、格子被占",
+    "给出两阶段的接口和状态（RESERVED / OCCUPIED，reserve/confirm/cancel）",
+    "说出新增的超时回收，以及它的代价（复杂度、多一次调用）"
+   ],
+   "bonus": [
+    "提到用称重/门磁传感器确认代替人工 confirm"
+   ],
+   "traps": [
+    "说两阶段一定更好，没提面试范围和复杂度代价",
+    "只加一个布尔 isReserved"
+   ],
+   "pushback": "如果 confirm 超时回收和快递员的 confirm 同时到达，会发生什么？",
+   "diff": 3
+  },
+  {
+   "id": "alk-12",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：格子可能坏了、需要维修。你的 Compartment 有一个 occupied 布尔值——我再加个 isBroken 布尔就行了吧？为什么不？",
+   "ask": "说明为什么应当换成状态枚举，并写出新的状态和需要改的方法。",
+   "answer": "两个布尔有四种组合，其中「occupied 且 broken」的语义不清（包还在里面但门坏了？），isAvailable 要写成 !occupied && !broken，每多一个维度就多一条规则且容易漏。格子的可用性本质是一个互斥的状态：AVAILABLE / OCCUPIED / OUT_OF_SERVICE（如果做两阶段，再加 RESERVED）。换成枚举：getAvailableCompartment 只要判断 status==AVAILABLE，markOutOfService / markInService 是新增的状态迁移，分配逻辑自动跳过维修中的格子，其余代码基本不动。代价：occupied 的调用点都要改成 status；若维修中的格子里还有包，要定义迁移规则（OCCUPIED→OUT_OF_SERVICE 允许吗），把它写进状态机。",
+   "must": [
+    "指出多个布尔会产生非法/语义不清的组合，枚举让状态互斥",
+    "给出状态集合（AVAILABLE/OCCUPIED/OUT_OF_SERVICE）和 isAvailable 的判定",
+    "说出改动范围小：分配逻辑通过 isAvailable 自动跳过维修格"
+   ],
+   "bonus": [
+    "提到要显式定义合法迁移，例如 OCCUPIED 能否直接变 OUT_OF_SERVICE"
+   ],
+   "traps": [
+    "说两个布尔更灵活",
+    "忘了处理格子里还有包的维修状态"
+   ],
+   "pushback": "维修中的格子里还有顾客的包，这个 token 还能用吗？你的 pickup 怎么处理？",
+   "diff": 2
+  },
+  {
+   "id": "alk-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：你是 Senior。Amazon Locker 这题，哪些点我希望你主动讲，不用我追问？",
+   "ask": "列出 5–6 个你会主动讲的点，和你会留到扩展环节的点。",
+   "answer": "主动讲：①澄清阶段就问到尺寸匹配、过期后包怎么办、范围边界；②Package 不建类的理由（外部实体只用一个属性，降级为参数），AccessToken 是有行为的实体；③occupied 是物理状态，放 Compartment，并说出为何不能由 token 推导（过期 token 仍占格子），同时承认 Set/索引是可行的备选；④Information Expert：过期逻辑在 AccessToken、编排在 Locker；⑤错误路径不改状态：pickup 对过期码要保留 token，区分 invalid 与 expired；⑥码的生成要考虑碰撞和位数，并报出量级。留到扩展：尺寸 fallback、维修状态枚举、两阶段 deposit、锁定与通知。",
+   "must": [
+    "主动讲 Package 降级为参数 + AccessToken 作为实体",
+    "主动讲 occupied 放 Compartment 且不由 token 推导，并说明过期 token 的语义",
+    "主动讲 pickup 错误路径不改状态、区分 expired 与 invalid",
+    "把 fallback / 维修 / 两阶段留给扩展，不一开始过度设计"
+   ],
+   "bonus": [
+    "给出碰撞概率或容量的粗略数字，证明有量化意识"
+   ],
+   "traps": [
+    "开场就画上服务、数据库、短信通知等超范围的东西",
+    "只会画类图，不走一遍过期取件的用例"
+   ],
+   "pushback": "时间只剩 5 分钟，你只能深入一个扩展，选哪个？为什么？",
+   "diff": 2
+  }
+ ]
+}

@@ -1,0 +1,366 @@
+{
+ "key": "lld__problem-breakdowns__parking-lot",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Parking Lot",
+ "title_zh": "停车场系统",
+ "level": "medium",
+ "brief": "小系统里最值钱的是判断力：Vehicle 不建类、占用是关系状态归编排者管、价格先放 ParkingLot 而不是 Strategy。并发入场的 find+add 是 check-then-act，用数字说明粗粒度锁就够。",
+ "challenges": [
+  {
+   "id": "pklot-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计一个停车场系统，不同车型可以停，系统负责分配车位、出场时算费。就这一句，你先别画类图。",
+   "ask": "写出你开场要问的 4–5 个澄清问题，每个问题说一句答案会怎样改变设计。",
+   "answer": "我会问：①车型有几种、怎么映射到车位（决定要不要 enum 和匹配规则）；②入场是系统指定具体车位还是司机自选（指定的话就要设计分配逻辑和 ticket）；③怎么计费、是否分车型、是否向上取整（决定 computeFee 的形状，也决定是否需要 Strategy）；④满了怎么办、票无效怎么办（决定异常和错误路径）；⑤丢票、支付、闸机硬件算不算范围（防止过度设计）。重点是每个问题都对应一个会影响类的决定，而不是把能想到的都问一遍。",
+   "must": [
+    "至少问到：车型与车位匹配、入场分配/出票、计费规则（小时制/取整）、满位与无效票的处理",
+    "每个问题能说出它会改变哪个设计决定，而不是只列问题"
+   ],
+   "bonus": [
+    "主动把支付、闸机硬件、UI 划成 out of scope 并让面试官确认"
+   ],
+   "traps": [
+    "一上来画类图，完全不澄清",
+    "问了一堆（丢票、会员、预约、支付）却没有一条说得出会改变设计"
+   ],
+   "pushback": "面试官说「keep it simple」的时候，你怎么判断哪些该砍？",
+   "diff": 1
+  },
+  {
+   "id": "pklot-02",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官确认：三种车（摩托、小汽车、大型车），入场自动分配兼容车位并发 ticket，出场凭 ticket 付费，按小时计、不足一小时按一小时算，所有车型同价；满了拒绝入场，无效或已用过的票拒绝出场。丢票、支付、硬件、预约都不做。",
+   "ask": "把它整理成白板上的最终需求清单（功能 + Out of scope），并指出其中哪两条最容易在实现时漏掉。",
+   "answer": "功能：三种车型；入场自动分配兼容车位；入场发 ticket；出场验票、按小时向上取整算费、释放车位；统一小时价；无兼容车位拒绝入场；无效/已用票拒绝出场。Out of scope：支付、闸机、摄像头、UI、预约、丢票。最容易漏的是①「已用过的票」——出场后 ticket 必须失效，否则同一张票能出两次；②「不足一小时按一小时」——停 5 分钟也收 1 小时，边界在 0 分钟和整点。",
+   "must": [
+    "需求清单覆盖入场分配、发票、出场验票算费、释放车位、两类拒绝",
+    "明确写出 out of scope，防止后面蔓延",
+    "指出至少一个容易漏的边界（double exit / 取整 / 满位不改状态）"
+   ],
+   "bonus": [],
+   "traps": [
+    "把支付、闸机写进功能需求",
+    "需求里写了很多没被要求的功能，如会员折扣、动态价格"
+   ],
+   "pushback": "需求里「拒绝入场」时系统状态应该是什么样的？",
+   "diff": 1
+  },
+  {
+   "id": "pklot-03",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：从需求里找名词，你会建哪些类？有人说「停车场当然要有 Vehicle 类」。",
+   "ask": "写出你最终的实体和它们之间的关系，并说明 Vehicle 为什么建不建成类。",
+   "answer": "最终三个：ParkingLot（编排者，持有 spots 和 activeTickets，唯一对外 API）、ParkingSpot（有 id 和类型的车位，纯数据）、Ticket（停车记录，入场时创建、只读）。Vehicle 在系统外部，我们不管它的状态，只需要它的类型去匹配车位，所以是 enum（VehicleType）而不是类。关系：ParkingLot 拥有多个 ParkingSpot，创建并追踪 Ticket，Ticket 用 spotId 引用车位而不是持有对象引用。",
+   "must": [
+    "列出 ParkingLot / ParkingSpot / Ticket 三个实体及各自职责",
+    "说出 Vehicle 是外部对象、只需要类型分类，所以用 enum",
+    "说出 ParkingLot 是 orchestrator，拥有 spots 并管理 tickets"
+   ],
+   "bonus": [
+    "说出「不是每个名词都要变成类，有些只是数据」"
+   ],
+   "traps": [
+    "把 Vehicle 建成带行为的类（车牌、车主…）却没有任何一条需求用到",
+    "把 Payment、Gate 也建成类，违反了 out of scope"
+   ],
+   "pushback": "如果以后要记录车牌，Vehicle 这时候该变成类吗？",
+   "diff": 1
+  },
+  {
+   "id": "pklot-04",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "类设计到 ParkingLot。需求是「自动分配兼容车位」。你要决定「某个车位现在是不是被占用」这个状态放在哪、怎么表示。",
+   "ask": "选一个你会在白板上写的方案，并说明它胜过其它选项的理由和代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "在 ParkingSpot 上加 occupied 布尔字段，入场时置 true、出场时置 false，找车位直接问 spot.isFree()",
+     "tier": "good",
+     "why": "可行，读起来最顺，但占用状态同时存在于 spot 标志和 activeTickets 两处，漏同步就会把同一个车位分给两辆车；而且占用是关系状态不是车位固有属性。"
+    },
+    {
+     "id": "b",
+     "text": "Vehicle 对象记录 parkedSpot，ParkingSpot 同时记录 currentVehicle，双向引用来判断占用",
+     "tier": "bad",
+     "why": "Vehicle 在系统之外本不该建模；双向引用有两份状态要同步，还把外部对象拖进核心模型。"
+    },
+    {
+     "id": "c",
+     "text": "ParkingSpot 保持只有 id 和类型的纯数据，ParkingLot 维护 occupiedSpotIds 这个 Set 作为占用索引，同 activeTickets 一起更新",
+     "tier": "great",
+     "why": "占用是编排者管理的关系状态；Set 给 O(1) 判断并给后续并发留出清晰的锁边界。"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 c：ParkingLot 里维护 occupiedSpotIds 这个 Set，ParkingSpot 保持只含 id 和类型的纯数据。占用其实是「某张 ticket 指向了这个车位」这种关系状态，由编排者管；Set 是一个维护出来的索引，O(1) 判断，并且之后做多入口并发时可以只锁这个 Set 而不是整个 tickets map。代价是 Set 与 ticket 数据冗余，必须在 enter/exit 里同步更新；a 把状态放 spot 上同样是冗余，还把「关系」塞进了「属性」。",
+   "must": [
+    "说出占用是 ParkingLot/ticket 关系产生的状态，不是车位的固有属性",
+    "说出索引 Set 的收益（O(1)、并发时的锁边界）和代价（要与 ticket 同步）",
+    "说出 spot 保持纯数据"
+   ],
+   "bonus": [],
+   "traps": [
+    "说「放 spot 上最直观所以最好」且不提冗余与同步",
+    "说用 Set 是因为性能（200 个车位下性能差异可忽略）"
+   ],
+   "pushback": "如果这是 Amazon Locker，你会选同样的方案吗？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "pklot-05",
+   "kind": "pick",
+   "stage": "api",
+   "scene": "面试官：好，spot 和 ticket 都定了。出场要算费用，「计费」这段逻辑你放在哪里？需求原话是「简单的小时价，所有车型一样」。",
+   "ask": "选一个放置方案，并说明为什么不选另外两个。",
+   "options": [
+    {
+     "id": "a",
+     "text": "定义 PricingStrategy 接口，提供 HourlyPricing、DynamicPricing 等实现，ParkingLot 持有一个 strategy",
+     "tier": "good",
+     "why": "适合多个停车场、规则复杂或要运行时切换；但本题只有一条简单小时价，提前抽象是为不存在的需求付复杂度。"
+    },
+    {
+     "id": "b",
+     "text": "ParkingLot 内部一个 computeFee(entryTime, exitTime) 私有方法，Ticket 只存只读数据",
+     "tier": "great",
+     "why": "需求简单时最合适：规则集中、Ticket 不变、可单独测试；被追问时再演进到 Strategy。"
+    },
+    {
+     "id": "c",
+     "text": "Ticket 保存当时的费率并提供 calculateFee(exitTime)，因为它拥有入场时间",
+     "tier": "bad",
+     "why": "Ticket 同时是记录和计价器，有两个变化原因；费率变化时还要决定存哪个版本，状态更多。"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b：ParkingLot 里一个 computeFee(entryTime, exitTime) 私有方法，Ticket 保持只读数据。计价是业务策略、不是 ticket 的属性，放 Ticket 会让它有两个变化原因，还得存费率。a 的 Strategy 不是错，而是需求只有一条简单规则时属于过度设计（YAGNI）；面试官追问「怎么支持不同定价」时再引入。代价是以后规则变复杂时要把方法抽成接口。",
+   "must": [
+    "说出 Ticket 应是只读数据，计价是业务策略不属于它（SRP）",
+    "说出对于单一简单规则 Strategy 是过度设计，等被追问再引入",
+    "计费放 ParkingLot 的好处：规则集中、易单测"
+   ],
+   "bonus": [],
+   "traps": [
+    "说 Strategy 一定更好因为更灵活",
+    "说放 Ticket 里因为它有 entryTime 最方便"
+   ],
+   "pushback": "面试官现在说「动态定价、周末加价」，你的方案改哪里？",
+   "diff": 2
+  },
+  {
+   "id": "pklot-06",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 exit：\nexit(ticketId)\n    ticket = activeTickets[ticketId]\n    fee = computeFee(ticket.entryTime, currentTime())\n    occupiedSpotIds.remove(ticket.spotId)\n    return fee\n需求是「无效或已用过的票拒绝出场」。",
+   "ask": "指出至少两个问题、各自后果、怎么修。",
+   "answer": "问题一：没有判断 ticket 是否存在，ticketId 不存在时 ticket 为 null，直接空指针；应该先判空并抛出明确的「无效票」异常。问题二：出场后没有从 activeTickets 删除 ticket，同一张票可以再出场一次——车位被重复释放、还会重复收费甚至把后来占用该车位的人的占用标记删掉。修法：查不到就抛错；算完费后 remove spotId 并 remove ticket。顺序上先完成校验再改状态。",
+   "must": [
+    "指出缺少 null/无效票校验",
+    "指出没有删除 ticket 导致 double exit，并说出后果（重复释放车位、误释放别人的占用）",
+    "修法：校验在前，成功后同时移除 spot 占用和 ticket"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说加 try-catch 吞掉异常",
+    "认为 double exit 无所谓因为 Set remove 是幂等的"
+   ],
+   "pushback": "无效票和已用票要返回不同的错误吗？代价是什么？",
+   "diff": 1
+  },
+  {
+   "id": "pklot-07",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 computeFee：\ncomputeFee(entryMs, exitMs)\n    hours = (exitMs - entryMs) / 3600000   // 整数除法\n    return ceil(hours) * hourlyRateCents\n需求是「不足一小时按一小时算」，小时价 500 美分。",
+   "ask": "这段为什么算错？举两个具体输入说明，并给出修法。",
+   "answer": "整数除法先把小时数截断了，ceil 作用在已经取整的值上，等于什么也没做。停 2.5 小时算出 hours=2，收 1000 美分而应是 1500；停 5 分钟 hours=0，收 0 而应收 500。修法：先判断余数，hours = diff / 3600000，若 diff % 3600000 > 0 则 hours += 1；或者用 (diff + 3599999) / 3600000 做向上取整。另外金额全程用整型美分，不要用浮点。",
+   "must": [
+    "指出整数除法在 ceil 之前就丢了小数部分",
+    "用具体输入验证（如 2.5 小时、5 分钟、整点）",
+    "给出向上取整的正确写法，并说明用整型美分而不是 float"
+   ],
+   "bonus": [
+    "提到停 0 毫秒的边界要不要收 1 小时"
+   ],
+   "traps": [
+    "说把 hourlyRate 改成 double 就行",
+    "只说「ceil 写错了」但解释不出为什么"
+   ],
+   "pushback": "正好停 2 小时整点的时候，你的修法收多少？",
+   "diff": 1
+  },
+  {
+   "id": "pklot-08",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "验证 computeFee：小时价 500 美分（$5），ticket 入场时间 14:10，出场时间 16:41。面试官让你手算一遍，再说说如果有人 14:10 入场、14:10 马上出场会怎样。",
+   "ask": "先算出这位车主应付多少美分，写出过程；再说 0 分钟停留的结果和是否合理。",
+   "answer": "停留 16:41 − 14:10 = 2 小时 31 分，余数大于 0，向上取整为 3 小时，3 × 500 = 1500 美分（$15）。0 分钟停留：diff = 0，余数不大于 0，若严格实现 diff % 3600000 > 0 才加一，则 0 小时、收 0；需求说「不足一小时按一小时」，进了门就算占用，所以更稳妥的是把最少计 1 小时写进规则（hours = max(1, ceil)），并和面试官确认。所有金额都用整型美分，$15 = 1500。",
+   "must": [
+    "算出 3 小时、1500 美分，并说明 2 小时 31 分向上取整",
+    "指出 0 分钟停留是边界，需要明确规则",
+    "说出金额用整型美分而不是浮点"
+   ],
+   "bonus": [],
+   "traps": [
+    "算成 2.5 × 500 = 1250（没有取整）",
+    "用 float 存美元"
+   ],
+   "pushback": "如果规则改成前 15 分钟免费，你改哪一处？",
+   "diff": 1,
+   "num": {
+    "value": 1500,
+    "unit": "美分",
+    "tol": 0.2,
+    "facts": [
+     "小时价 500 美分",
+     "入场 14:10",
+     "出场 16:41",
+     "不足 1 小时按 1 小时"
+    ]
+   }
+  },
+  {
+   "id": "pklot-09",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "面试官：现在有南北两个入口，两辆车同时进来。候选人的 enter 是这样写的：\nenter(vehicleType)\n    spot = findAvailableSpot(vehicleType)   // 扫 spots，跳过 occupiedSpotIds 里的\n    if spot == null: throw NoSpotException\n    occupiedSpotIds.add(spot.id)\n    ticket = Ticket(genId(), spot.id, vehicleType, now())\n    activeTickets[ticket.id] = ticket\n    return ticket\n只剩一个 CAR 车位 C7，没有加任何锁。",
+   "ask": "说出两个线程怎样交错会出错，后果是什么，怎么修，以及为什么这么修。",
+   "answer": "交错：线程 A、B 同时调用 findAvailableSpot，都看到 C7 不在 occupiedSpotIds 里，都拿到 C7；A add、B add（Set 重复添加无报错），各自生成一张 ticket，于是两辆车拿到同一个车位的两张有效 ticket。这是典型的 check-then-act：检查和占用不是原子的。修法：用一个锁把 find + add + 存 ticket 整段包起来（synchronized 整个 enter），简单且对停车场足够；若想提高并发，用读写锁加「写锁内二次确认 + 失败重试」。选粗粒度是因为临界区很短、入口只有几个。",
+   "must": [
+    "指出 find 与 add 之间的 check-then-act 窗口，并说清两个线程都读到同一车位",
+    "后果：同一车位发出两张有效 ticket",
+    "给出加锁或原子 claim + 重试，并比较粗粒度/细粒度的取舍"
+   ],
+   "bonus": [
+    "提到 Node.js 里 await 点也会交错，需要数据库事务/SELECT FOR UPDATE"
+   ],
+   "traps": [
+    "说用 ConcurrentHashMap/线程安全的 Set 就够了（find 与 add 仍分开）",
+    "只在 add 上加锁而不覆盖 find"
+   ],
+   "pushback": "如果改成读写锁，read 锁里选中的车位在拿 write 锁之前被别人抢了怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "pklot-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官问：「你把整个 enter() 都锁住，会不会成为瓶颈？」假设这个停车场 200 个车位，平均每辆车停 2 小时；一次 enter（找车位、生成 ticket、更新状态）持锁约 100 毫秒。入口不限数量。",
+   "ask": "先估算：①锁让系统每秒最多能处理多少次入场；②按车位周转估算平均每秒有多少车入场；③两者相差多少倍，说明锁够不够用。",
+   "answer": "①持锁 100ms，串行处理，最多约 10 次/秒；②200 个车位每 2 小时周转一次，约 200 / 7200 ≈ 0.028 次/秒；③10 / 0.028 ≈ 360 倍余量，即使高峰是平均的十几倍也扛得住，所以粗粒度锁足够，不需要读写锁或每车位一把锁。数量级比精确值重要：关键是 10 与 0.03 差两个数量级以上。",
+   "must": [
+    "算出锁内串行约 10 次/秒，入场需求约 0.03 次/秒",
+    "得出相差两个数量级以上（约 300+ 倍），结论是粗粒度锁足够",
+    "说出何时才需要更细的锁（量级接近时、持锁时间变长时）"
+   ],
+   "bonus": [],
+   "traps": [
+    "把 100ms 当成 100 秒，得出需要拆锁",
+    "只说「细粒度锁更好」不看数字"
+   ],
+   "pushback": "如果持锁时间因为要调外部支付涨到 2 秒呢？",
+   "diff": 2,
+   "num": {
+    "value": 360,
+    "unit": "倍",
+    "tol": 0.3,
+    "facts": [
+     "200 个车位",
+     "平均停 2 小时",
+     "一次 enter 持锁 100ms",
+     "串行处理"
+    ]
+   }
+  },
+  {
+   "id": "pklot-11",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：现在做一个 10 层的商场车库，另外摩托车 3 美元、小汽车 5 美元、大型车 8 美元。「你的设计要改几处？」",
+   "ask": "说出多楼层和分车型定价各改哪几处，哪些类完全不用动，以及为什么价格这里不上 Strategy。",
+   "answer": "多楼层：在 ParkingLot 和 ParkingSpot 之间加 ParkingFloor，lot 持有 floors，spot id 带楼层信息（如 3-A15）；findAvailableSpot 变成遍历楼层，分配策略（先低楼层/均衡）才需要抽象；Ticket 不变，exit 流程不变。分车型价格：hourlyRateCents 改成 Map<VehicleType, long>，computeFee 多接收 vehicleType（Ticket 里早就存了）。只有三个固定费率，用 Map 足够，只有出现动态价格、折扣等复杂规则才引入 PricingStrategy。",
+   "must": [
+    "多楼层加 ParkingFloor 层，Ticket 和 exit 基本不变",
+    "分车型定价：把费率改成 Map，computeFee 加车型参数",
+    "说出 Strategy 只在规则复杂时才值得引入"
+   ],
+   "bonus": [],
+   "traps": [
+    "说要把整个系统重写",
+    "一提扩展就上 Strategy + Factory + Observer 一堆模式"
+   ],
+   "pushback": "如果「摩托车可以停小汽车位」呢？你说的两个 enum 在这里体现了什么价值？",
+   "diff": 2
+  },
+  {
+   "id": "pklot-12",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：你自己评估一下，你这是 Senior 面试，这道题哪些点是你必须主动讲到、而不是等我问的？",
+   "ask": "列出你会主动讲的 4–5 点，每点一句话说明为什么能体现 Senior。",
+   "answer": "①占用状态归谁：它是关系状态，所以放 ParkingLot 的索引里，spot 保持纯数据；并说出冗余需要同步的代价。②边界：double exit、满位不改状态、不足一小时取整、0 分钟停留。③价格放在 ParkingLot 而不是 Ticket，Strategy 只在被追问时引入（YAGNI）。④并发：多入口时 find+add 是 check-then-act，先用粗粒度锁并用数字（10 次/秒 vs 0.03 次/秒）说明足够，再说细粒度的取舍。⑤扩展：多楼层、分车型定价各改几处。主动给出取舍和数字，是 Senior 和 Mid 的区别。",
+   "must": [
+    "说出至少三点：状态归属取舍、边界/错误路径、并发 check-then-act",
+    "带上取舍与数字，而不是只给结论"
+   ],
+   "bonus": [],
+   "traps": [
+    "只列实现细节（用什么集合、UUID）没有设计取舍",
+    "一上来讲复杂模式"
+   ],
+   "pushback": "Staff 会再多讲什么？",
+   "diff": 3
+  },
+  {
+   "id": "pklot-13",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "面试官：你为什么要写两个枚举 SpotType 和 VehicleType，它们的值明明一模一样？",
+   "ask": "选一个，并用一句话说明理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "因为 TypeScript 要求不同枚举才能做类型检查",
+     "tier": "bad",
+     "why": "与语言无关；这不是设计理由。"
+    },
+    {
+     "id": "b",
+     "text": "它们表示不同的概念，分开后车辆到车位的映射规则可以独立演化",
+     "tier": "great",
+     "why": "语义分离，将来出现兼容规则时只改映射。"
+    },
+    {
+     "id": "c",
+     "text": "一个给数据库用，一个给对外 API 用",
+     "tier": "bad",
+     "why": "本题没有这种分层，臆造出来的理由。"
+    },
+    {
+     "id": "d",
+     "text": "分开两个 enum 能提升运行时性能",
+     "tier": "bad",
+     "why": "enum 比较的性能没有区别。"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b：它们是语义上不同的概念——一个是车位的种类，一个是车的种类，只是恰好取值相同。分开以后，将来「摩托车可以停小汽车位」这类跨类型规则只需要改映射函数，而不是到处改「同一个 enum」的含义。",
+   "must": [
+    "说出两个 enum 概念不同、只是当前值相同",
+    "说出分开后以后有兼容映射规则时更容易扩展"
+   ],
+   "bonus": [],
+   "traps": [
+    "说是为了 TypeScript 类型安全或性能"
+   ],
+   "pushback": "现在摩托车位满了可以停小汽车位，你改哪个函数？",
+   "diff": 1
+  }
+ ]
+}

@@ -1,0 +1,513 @@
+{
+ "key": "sd__problem-breakdowns__instagram",
+ "section": "sd",
+ "group": "problem-breakdowns",
+ "title": "Instagram",
+ "title_zh": "Instagram 图片社交",
+ "level": "medium",
+ "brief": "发一次帖、被刷几千次：读写比极端，所以要把合并 feed 的活从读时挪到写时（预计算），再给粉丝几千万的大 V 留一个读时合并的口子。媒体字节绕开服务器直传 S3、从 CDN 发按设备裁好的版本。每一步都要能拿 15 万次/s、200 TB/天这种数字讲出为什么。",
+ "challenges": [
+  {
+   "id": "insta-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：我们来设计 Instagram。先说功能需求，范围你来定。",
+   "ask": "写出 3 条核心功能需求，再列 2–3 条你会主动放到 below the line 的，并说为什么先砍它们。",
+   "answer": "核心：发帖（照片/视频 + 一段 caption）、关注别人（单向关系）、看关注对象帖子组成的按时间排序的 feed。点赞评论、搜索用户/话题/地点、Stories、直播都放到 below the line：它们各自是一套独立难题（搜索索引、短时内容过期、实时流），不影响「发帖 → 关注 → feed」这条主干，先把主干和它的规模问题讲透更值。",
+   "must": [
+    "三条：发帖（图/视频+caption）/ 单向关注 / 关注对象的时间序 feed",
+    "说明砍掉的功能为什么不影响主干，避免在 45 分钟里摊薄"
+   ],
+   "bonus": [
+    "点出关注是单向的（我关注梅西，梅西不关注我），这决定了 Follow 表的建模方向",
+    "说明 feed 是按时间排序而不是推荐排序，省掉了排序模型"
+   ],
+   "traps": [
+    "把点赞、评论、搜索、推荐算法都塞进核心需求"
+   ],
+   "pushback": "如果产品说 feed 要按兴趣排序而不是按时间，你的设计哪里要变？",
+   "diff": 1
+  },
+  {
+   "id": "insta-02",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：规模是 5 亿 DAU，每天 1 亿条新帖。非功能需求呢？",
+   "ask": "写出这道题最关键的 3–4 条非功能需求，每条带一个数字，并说它会怎样改变设计。",
+   "answer": "①可用性优先于一致性，feed 晚 2 分钟看到新帖可以接受——这让 feed 可以异步预计算、用最终一致的存储；②feed 请求端到端 < 500ms——逼着我们不能在读时现场合并上千个关注对象；③图片/视频要「秒开」，照片最大约 8MB、视频最大约 4GB——决定了直传对象存储 + CDN；④撑住 5 亿 DAU——读远大于写，要按读路径优化。安全、不丢数据、行为分析放 below the line。",
+   "must": [
+    "可用性 > 一致性，并给出可接受的延迟（约 2 分钟最终一致）",
+    "feed 低延迟（< 500ms）",
+    "媒体秒开 / 大文件（视频可到 GB 级）",
+    "至少一条说清它如何改变设计（如：最终一致 → 可以异步 fanout）"
+   ],
+   "bonus": [
+    "主动指出读写比极端（一个人一天刷很多次、偶尔才发帖）"
+   ],
+   "traps": [
+    "要求 feed 强一致，发完帖粉丝必须立刻看到",
+    "只写「高可用、可扩展、低延迟」不带数字也不说影响"
+   ],
+   "pushback": "用户自己刚发的帖，自己刷新也要等 2 分钟才看得到吗？",
+   "diff": 1
+  },
+  {
+   "id": "insta-03",
+   "kind": "calc",
+   "stage": "req",
+   "scene": "面试官：每天 1 亿条新帖，假设平均每条媒体约 2MB，每条帖子的元数据（作者、caption、时间、媒体 key）约 1KB。",
+   "ask": "先复述问题，再算：①每天新增多少媒体字节？②10 年累计多少？③元数据每天多少？最后说这些数字怎么影响存储选型。",
+   "answer": "①1 亿 × 2MB = 200 TB/天；②200 TB × 365 ≈ 73 PB/年，10 年约 700+ PB；③元数据 1 亿 × 1KB = 100 GB/天，10 年约 365 TB。媒体比元数据大约 2000 倍，所以字节必须放对象存储（S3），数据库只存指向 S3 的 key；700 PB 级别要上生命周期策略，很久没人看的媒体降到 Glacier 这类冷存储。元数据 100 GB/天对分片的 DynamoDB 或 Postgres 都不是问题，冷数据也可以下沉。",
+   "must": [
+    "算出约 200 TB/天、10 年数百 PB 的量级",
+    "算出元数据约 100 GB/天，比媒体小三个数量级",
+    "结论：字节进对象存储、DB 只存 key；冷数据分层降级省钱"
+   ],
+   "bonus": [
+    "说出 CDN → 内存 → SSD → HDD → 磁带 越冷越便宜，按访问频率往下挪",
+    "提到多尺寸变体会让存储再翻几倍"
+   ],
+   "traps": [
+    "把图片字节存进数据库 BLOB 字段",
+    "单位算错成 200 GB/天或 200 PB/天"
+   ],
+   "pushback": "如果每张图再生成 4 个尺寸 + WebP 版本，这个数字变成多少？值不值？",
+   "diff": 1,
+   "num": {
+    "value": 200,
+    "unit": "TB/天（新增媒体）",
+    "tol": 0.3,
+    "facts": [
+     "每天 1 亿条新帖",
+     "平均每条媒体约 2MB"
+    ]
+   }
+  },
+  {
+   "id": "insta-04",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：好，核心实体有哪些？",
+   "ask": "列出核心实体，并说清两点：照片和视频要不要分成两个实体？媒体字节算不算一个实体、放哪？",
+   "answer": "User、Post、Media、Follow。Post 一个实体同时承载照片和视频，靠媒体类型字段区分，否则 feed 要合并两张表；Media 是实际字节，放 S3，Post 里只存它的引用（object key）和 caption、作者、时间。Follow 是 follower → followee 的单向关系，一行一条边。",
+   "must": [
+    "User / Post / Media / Follow 四个",
+    "照片和视频共用一个 Post 实体",
+    "Media 字节在对象存储里，Post 只存引用"
+   ],
+   "bonus": [
+    "Follow 是单向边，强调方向（followerId → followedId）"
+   ],
+   "traps": [
+    "PhotoPost 和 VideoPost 分两张表",
+    "把 feed 当作需要持久化的核心实体"
+   ],
+   "pushback": "Post 上要不要有上传状态字段？什么时候用得上？",
+   "diff": 1
+  },
+  {
+   "id": "insta-05",
+   "kind": "write",
+   "stage": "api",
+   "scene": "面试官：每条功能需求给一个接口。",
+   "ask": "写出 3 个接口，并说明 follower 的 id 从哪来、feed 分页为什么用 cursor。",
+   "answer": "POST /posts {caption, 媒体信息} → postId（媒体字节后面走预签名 URL 单独上传）；POST /follows {followedId}；GET /feed?cursor=&limit= → Post[] + nextCursor。follower 的 id 从 JWT/session 里取，不信任请求体，最小权限。feed 一直有新帖插到最前面，用 offset 分页会重复或漏帖，cursor（上一页最后一条的时间戳/postId）是稳定的。",
+   "must": [
+    "三个接口与三条功能需求对应",
+    "当前用户 id 从认证 token 取，不放请求体",
+    "feed 用 cursor 分页，理由是新帖不断插入，offset 会重复/漏"
+   ],
+   "bonus": [
+    "主动说媒体字节不走这个 JSON 接口，而是拿预签名 URL 直传"
+   ],
+   "traps": [
+    "GET /feed?page=3 用 offset 分页且说不出问题",
+    "POST /follows 里带 followerId 并直接信任"
+   ],
+   "pushback": "cursor 里放什么？时间戳相同的两条帖子怎么办？",
+   "diff": 1
+  },
+  {
+   "id": "insta-06",
+   "kind": "write",
+   "stage": "hld",
+   "scene": "面试官：先不管大文件，假设媒体很小、一个请求就能传完。发帖这条链路怎么走？",
+   "ask": "写出发帖的组件和步骤，说清元数据和字节分别落在哪、为什么分开。",
+   "answer": "客户端 → API Gateway（鉴权、限流、路由）→ Post Service：把 caption、作者、时间、媒体 key 写进 Posts DB，把字节写进 S3，返回 postId。分开是因为两者访问模式和大小完全不同：元数据小、要按 userId+时间查询；字节大、只按 key 整个读，放对象存储便宜又无限扩。这是一个先跑起来的版本，大文件和读路径留给 deep dive。",
+   "must": [
+    "Gateway → Post Service → Posts DB（元数据）+ S3（字节）",
+    "说出分开存的理由：大小与访问模式不同"
+   ],
+   "bonus": [
+    "主动标注「字节穿过 Post Service」是后面要改的瓶颈"
+   ],
+   "traps": [
+    "把字节塞进数据库"
+   ],
+   "pushback": "视频 4GB 时这条链路哪一步先撑不住？",
+   "diff": 1
+  },
+  {
+   "id": "insta-07",
+   "kind": "write",
+   "stage": "hld",
+   "scene": "面试官：关注功能呢？顺便——你让 Follow Service 和 Post Service 写同一个数据库，有人会说这违反了「每个服务独占自己的数据」。",
+   "ask": "写出 Follow 表的主键设计（它要支持哪个查询），再回应共享数据库的质疑。",
+   "answer": "Follow 表每条关注一行：partition key = followerId，sort key = followedId，正好支持「我关注了谁」（读 feed 时用）。之后做 fanout 还要「谁关注了我」，再加一个 GSI：followedId 做 partition key。单独的 Follow Service 是因为关注频率远低于发帖和刷 feed，可以独立扩缩。共享一个库在大厂很常见：跨领域事务简单、引用完整性好；代价是耦合、一方的慢查询会影响另一方。这两个领域本来就紧密相关，先共享、需要时再拆是务实选择。",
+   "must": [
+    "PK=followerId、SK=followedId，支持查「我关注了谁」",
+    "知道反向查询（谁关注了我）需要 GSI/反向索引",
+    "共享库的取舍：事务/完整性简单 vs 耦合、互相影响性能"
+   ],
+   "bonus": [
+    "说出演进路线：先共享，出现隔离需求再拆"
+   ],
+   "traps": [
+    "坚持每个服务必须独占数据库，说不出代价（分布式事务、运维成本）",
+    "关注建成双向好友关系"
+   ],
+   "pushback": "取消关注以后，已经推进他 feed 的帖子要不要删？",
+   "diff": 2
+  },
+  {
+   "id": "insta-08",
+   "kind": "calc",
+   "stage": "hld",
+   "scene": "面试官：你的第一版 feed 是读时现场算：查出我关注的人，逐个查他们最近的帖子，合并排序。5 亿 DAU，每人每天刷 5 次，晚高峰约 15 万次 feed 请求/s；活跃用户平均关注约 1000 个账号；DynamoDB BatchGetItem 一次最多 100 个 item。",
+   "ask": "先复述，再算：①平均 feed QPS 是多少？②高峰时每秒要对 Posts 表做多少次读、多少次 batch 调用？③这能不能满足 500ms？说出结论。",
+   "answer": "①5 亿 × 5 = 25 亿次/天 ÷ 86400 ≈ 2.9 万次/s，高峰 15 万/s 约是平均的 5 倍；②每次刷新要读 1000 个关注对象 → 15 万 × 1000 = 1.5 亿次读/s，按 100 个一批也要 ≥ 10 次 batch → 150 万次 batch 调用/s；每次还要合并约 1 万条候选帖（1000 人 × 每天 10 条）。③读放大巨大、热门帖被重复读几百万次、延迟随关注数剧烈波动——要么疯狂超配数据库，要么高峰违反 500ms。根因是把合并的活放在了用户等着的读时，所以要改成写时预计算。",
+   "must": [
+    "算出平均约 3 万次/s（25 亿/天）",
+    "算出高峰对 Posts 表约 1.5 亿次读/s（或 ≥150 万次 batch/s）的量级",
+    "结论：读放大 + 延迟随关注数波动，fan-out on read 撑不住，要把工作挪到写时"
+   ],
+   "bonus": [
+    "指出重复劳动：很多人关注同一批账号，同一条帖子被读几百万次",
+    "指出延迟不可预测，关注 5000 人的用户最慢"
+   ],
+   "traps": [
+    "以为 BatchGet 并行一下就能解决",
+    "只看平均 QPS 不看每次请求背后的读放大"
+   ],
+   "pushback": "给 Posts 表前面加一层 Redis 缓存能不能救回来？",
+   "diff": 2,
+   "num": {
+    "value": 150000000,
+    "unit": "次/s（高峰时对 Posts 表的读）",
+    "tol": 0.3,
+    "facts": [
+     "高峰 15 万次 feed 请求/s",
+     "平均每人关注约 1000 个账号",
+     "fan-out on read：每个关注对象至少读一次"
+    ]
+   }
+  },
+  {
+   "id": "insta-09",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：读时合并撑不住 15 万/s、500ms。你怎么改 feed 生成？",
+   "ask": "选一个方案，并说明它为什么比其它几个好、代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "发帖时异步把 postId 写进每个粉丝的 Redis ZSET；粉丝数超过某个阈值的账号不推，读 feed 时再把这些账号的最新帖子查出来合并",
+     "tier": "great",
+     "why": "绝大多数读是一次 ZRANGE，大 V 不产生千万级写放大；代价是两套路径、阈值要调"
+    },
+    {
+     "id": "b",
+     "text": "保留读时合并，在 Posts 表前加一层 Redis，按 feed:{userId}:{cursor} 缓存每页结果",
+     "tier": "bad",
+     "why": "治标：命中率要很大的缓存才高，未命中时还是要做完整的读放大"
+    },
+    {
+     "id": "c",
+     "text": "发帖时异步把 postId 写进所有粉丝的 Redis ZSET，读 feed 只读自己的 ZSET",
+     "tier": "good",
+     "why": "读很快，但粉丝几千万的账号一发帖就要写几千万次，fanout 积压"
+    },
+    {
+     "id": "d",
+     "text": "把 Posts 表按 userId 分到更多分片，并给每个分片加读副本",
+     "tier": "bad",
+     "why": "读放大的总量一点没变，只是花钱摊开"
+    }
+   ],
+   "correct": "a",
+   "answer": "混合方案：普通账号 fan-out on write，发帖后经队列交给 fanout 服务，用 Follow 表的 GSI 找出全部粉丝，把 postId 按时间戳 ZADD 进各自的 feed:{userId}；粉丝超过约 10 万的大 V 不推，读 feed 时从 Redis 取预计算部分，再查他关注的几个大 V 的最新帖子合并。读路径变成一次 ZRANGE + 批量补元数据（先查 Redis 帖子缓存，miss 再 BatchGetItem）。代价：多了一套读时合并，关注很多大 V 的用户会慢一些，阈值要调，Redis 需要 AOF/主备保证不丢。",
+   "must": [
+    "预计算把工作从读时挪到写时，读变成一次 ZSET 读取",
+    "纯 fan-out on write 的问题：大 V 一条帖子要写几千万次（写放大）",
+    "混合：大 V 读时合并，并说出阈值与其取舍"
+   ],
+   "bonus": [
+    "讲清 postId → 帖子内容的补全：Redis 帖子缓存 + BatchGetItem 兜底",
+    "主动说 Redis 用 AOF + Sentinel/主备，防止 feed 全丢"
+   ],
+   "traps": [
+    "说加缓存就解决了读放大",
+    "以为预计算要把整条帖子内容复制进每个粉丝的 feed"
+   ],
+   "pushback": "阈值设 10 万，太低和太高各会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "insta-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：假设你用纯 fan-out on write。一个有 5000 万粉丝的球星发了一张图。fanout 集群（队列 consumer + Redis Cluster）总共能做约 50 万次 ZADD/s，平时普通用户发帖已经用掉其中一部分。",
+   "ask": "先复述，再算：①这一条帖子推完要多久？②推送期间别人的帖子会怎样？③这些数字怎么支持你的混合方案和阈值？",
+   "answer": "①5000 万 ÷ 50 万/s = 100 秒，这还是假设整个集群只干这一件事；实际要和平时的 fanout 抢，更久。②推送期间普通用户的帖子排在后面，粉丝看到新帖的延迟会超过需求里的 2 分钟；几个大 V 同时发帖（比如比赛结束）就更糟。③所以粉丝超过阈值（如 10 万）的账号不推：读 feed 时多查几个大 V 的最新帖子，一个人一般只关注几十个大 V，每次多几十次读，可以用大 V 帖子缓存挡住。阈值太低会让读时合并变多，太高写放大没解决。",
+   "must": [
+    "算出约 100 秒（分钟级），并指出会突破 2 分钟最终一致的要求",
+    "指出普通用户的 fanout 会被堵在后面（队头阻塞）",
+    "结论：大 V 改读时合并，阈值的高低取舍"
+   ],
+   "bonus": [
+    "提出大 V 最新帖子单独缓存，读时合并几乎不打 DB",
+    "提出 fanout 队列按发帖人分级/分队列，大任务不堵小任务"
+   ],
+   "traps": [
+    "说多加几台 fanout worker 就能把 5000 万次写变成瞬间完成",
+    "数量级错成几秒或几小时"
+   ],
+   "pushback": "5 亿用户每人在 Redis 存 500 个 postId，内存要多少？你会全存吗？",
+   "diff": 2,
+   "num": {
+    "value": 100,
+    "unit": "秒（一条大 V 帖子推完）",
+    "tol": 0.3,
+    "facts": [
+     "粉丝 5000 万",
+     "fanout 总写入能力约 50 万次 ZADD/s",
+     "每个粉丝一次写"
+    ]
+   }
+  },
+  {
+   "id": "insta-11",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人的大文件上传：\n1. 客户端把视频（最大 4GB）通过 POST /posts 一次性传给 Post Service\n2. Post Service 收完后写到 S3，再写 Posts 表\n3. 为了省事，上传完成后由客户端发 PATCH 把 Post 状态改成 complete",
+   "ask": "指出至少两个坑、各自的后果，以及怎么修。",
+   "answer": "①单个 HTTP 请求的 body 通常受限（< 2GB），4GB 传不上去，失败了还要从头重传；②几 GB 的字节穿过我们自己的服务，占满带宽和内存，Post Service 要为字节而不是业务扩容；③靠客户端上报完成不可靠：App 被杀、网络断了，帖子就永远停在 pending，或者被伪造成 complete。修法：POST /posts 先建元数据（状态 pending）并返回一个限时（如 1 小时）的预签名 URL，客户端用 S3 multipart 分片直传、可并行可断点续传；S3 的上传完成事件触发 Lambda/后台任务把状态改成 complete 并写入 object key。",
+   "must": [
+    "单请求大小限制 / 失败要整段重传 → 改分片（multipart）上传",
+    "字节不该穿过应用服务器 → 预签名 URL 直传 S3",
+    "客户端上报完成不可靠 → 用 S3 事件通知由服务端更新状态"
+   ],
+   "bonus": [
+    "预签名 URL 要设过期时间，只授权上传这一个对象",
+    "分片可以并行、可以只重传失败的分片"
+   ],
+   "traps": [
+    "说把 Post Service 机器加大、超时调长就行"
+   ],
+   "pushback": "上传成功但 S3 事件丢了，帖子会一直 pending 吗？怎么兜底？",
+   "diff": 2
+  },
+  {
+   "id": "insta-12",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：媒体都在 us-east-1 的 S3 里。新加坡用户打开 feed，图片要好几秒才出来，而且 S3 出口流量账单很吓人。",
+   "ask": "选一个方案，说明它为什么比其它几个好、代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "feed 接口直接返回 S3 的 URL，客户端从 S3 下载",
+     "tier": "bad",
+     "why": "离 region 远的用户延迟高、没有缓存、所有请求都打 S3，且所有设备拿同一个大文件"
+    },
+    {
+     "id": "b",
+     "text": "S3 前面放 CloudFront，上传后由媒体处理服务生成多种分辨率、WebP、视频多码率，CDN 按设备和网络返回合适的版本，热门内容加长缓存并提前预热",
+     "tier": "great",
+     "why": "既就近又按需裁小，省带宽、命中率更高；代价是多份存储和一条处理流水线"
+    },
+    {
+     "id": "c",
+     "text": "S3 前面放 CloudFront，图片在边缘缓存 24 小时",
+     "tier": "good",
+     "why": "解决了距离，但手机慢网也拿高清原图，热门内容可能被挤出边缘缓存"
+    },
+    {
+     "id": "d",
+     "text": "在每个大洲各建一个 S3 bucket，上传时同步复制到所有 bucket",
+     "tier": "bad",
+     "why": "存储成本乘以区域数，冷门内容也全量复制，延迟仍不如边缘节点"
+    }
+   ],
+   "correct": "b",
+   "answer": "CDN 解决的是距离：媒体上传后几乎不变，非常适合在边缘长缓存。但光有 CDN，手机慢网也会下 2MB 原图。再加上传后的媒体处理：多分辨率、WebP、视频多码率（自适应码流），客户端带上设备/网络信息，CDN 返回合适的变体；热门内容缓存更久、爆款提前预热到预测会火的区域。代价是每个媒体要存多份、上传后多一段处理延迟，需要监控处理流水线。",
+   "must": [
+    "CDN 把内容放到离用户近的边缘，媒体不可变所以缓存效果好",
+    "按设备/网络返回不同尺寸格式的变体，省带宽、更快",
+    "说出代价：多份存储 + 处理流水线的延迟和复杂度"
+   ],
+   "bonus": [
+    "热门内容更长 TTL、爆款按区域预热"
+   ],
+   "traps": [
+    "以为把 S3 换到离用户近的 region 就等于 CDN"
+   ],
+   "pushback": "刚上传的帖子还没处理完变体，粉丝已经在 feed 里看到它了，显示什么？",
+   "diff": 2
+  },
+  {
+   "id": "insta-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：假设你面的是 Senior，这题哪些点必须主动讲到，不能等我提示？",
+   "ask": "列出 Senior 必须主动覆盖的点，并说出它和 Mid、Staff 的差别。",
+   "answer": "Mid：端到端能跑的设计，S3 存媒体、知道为什么要 CDN；可以先提读时合并，在提示下认出问题并走到 fan-out on write。Senior：主动讲清 fan-out on read / on write / 混合三者的取舍和大 V 问题，大文件用预签名 URL + 分片上传，媒体分发讲到多尺寸变体，能说清分区键/排序键怎么为读路径设计，技术选型给出理由。Staff：一眼看出瓶颈就是 feed 生成和媒体分发并聚焦；讲演进——从 100 万到 5 亿用户哪一步才需要复杂方案；主动谈故障模式（Redis 挂了怎么办、fanout 积压）和运维。",
+   "must": [
+    "Senior 要主动比较三种 feed 方案并讲清大 V 问题",
+    "大文件上传（预签名 + 分片）和 CDN 变体",
+    "说出与 Mid（可被引导到 fan-out on write）的差别"
+   ],
+   "bonus": [
+    "能说出 Staff 多出的演进视角和故障模式"
+   ],
+   "traps": [
+    "把 Senior 标准说成「组件画得更多」"
+   ],
+   "pushback": "只剩 5 分钟，feed 和媒体分发你先讲哪个？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "insta-14",
+   "kind": "quiz",
+   "stage": "deep",
+   "scene": "混合 feed 方案里，把「大 V」阈值从 10 万粉丝调到 1000 粉丝，最可能的后果是？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "fanout 写放大变得更严重"
+    },
+    {
+     "id": "b",
+     "text": "大量普通账号改成读时合并，读 feed 时要查的账号变多，延迟往 fan-out on read 退回去"
+    },
+    {
+     "id": "c",
+     "text": "Redis 里的 feed 会变得强一致"
+    },
+    {
+     "id": "d",
+     "text": "没有影响，阈值只影响统计报表"
+    }
+   ],
+   "correct": "b",
+   "answer": "阈值越低，被当成大 V、不预推的账号越多，读时要合并的人越多，读延迟和读放大又回来了；阈值太高则写放大没解决。阈值要按读写两头的成本去调。",
+   "must": [
+    "阈值低 → 更多账号走读时合并 → 读变慢"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "insta-sb1",
+   "kind": "flow",
+   "title": "从 5000 万到 5 亿 DAU",
+   "brief": "现在的 Instagram 有 5000 万 DAU：feed 读时现场合并，图片从 S3 直接下载，上传的字节穿过 Post Service。平时还能跑，但用户要涨 10 倍到 5 亿 DAU。把它改到能扛住 ×10，不超预算、没有单点故障。",
+   "facts": [
+    "现在：刷 feed 1.5 万/s，看图 15 万/s，发帖 350/s",
+    "目标 ×10（5 亿 DAU）",
+    "读时合并：一次刷新查约 1000 个关注对象，Posts DB 每分片约扛 1000 次/s，最多 64 片",
+    "直连 S3 每单位约 3 万次 GET/s、$8K/月（主要是出口流量）",
+    "月预算 $75K"
+   ],
+   "target": 10,
+   "budget": 75000,
+   "classes": [
+    {
+     "id": "feed",
+     "label": "刷 feed",
+     "rate": 15000,
+     "path": ["users", "gw", "feed", "fcache", "pdb"]
+    },
+    {
+     "id": "media",
+     "label": "看图/视频",
+     "rate": 150000,
+     "path": ["users", "cdn", "s3"]
+    },
+    {
+     "id": "upload",
+     "label": "发帖上传",
+     "rate": 350,
+     "path": ["users", "gw", "post", "s3"]
+    }
+   ],
+   "nodes": [
+    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
+    {"id": "gw", "type": "lb", "label": "API Gateway", "x": 1, "y": 1, "n": 2, "cap": 50000, "max": 40, "cost": 250, "note": "无状态，可以水平扩"},
+    {"id": "cdn", "type": "cdn", "label": "CDN", "x": 2, "y": 0, "off": true, "hit": 0.9, "cap": 100000000, "n": 1, "cost": 15000, "note": "媒体上传后不再改，适合在边缘长缓存"},
+    {"id": "post", "type": "service", "label": "Post Service", "x": 2, "y": 2, "n": 10, "cap": 40, "max": 120, "cost": 300, "capNote": "每次上传要把平均 2MB、最大 4GB 的字节穿过服务器，单实例约 40 个/s"},
+    {"id": "feed", "type": "service", "label": "Feed Service", "x": 2, "y": 1, "n": 10, "cap": 2000, "max": 200, "cost": 200, "capNote": "读时合并：每个请求要并发发 10+ 次 BatchGet 再在内存里合并排序，单实例约 2000 次/s"},
+    {"id": "fcache", "type": "cache", "label": "Redis 预计算 feed", "x": 3, "y": 1, "off": true, "hit": 0.9, "n": 1, "cap": 100000, "max": 30, "cost": 600, "note": "feed:{userId} 的 ZSET；未命中的部分 = 回 DB 补帖子元数据或合并大 V 帖子"},
+    {"id": "pdb", "type": "db", "label": "Posts DB", "x": 4, "y": 1, "n": 16, "cap": 1000, "max": 64, "cost": 1500, "capNote": "读时合并：一次刷新要查约 1000 个关注对象（≥10 次 BatchGet），每分片约 1000 次 feed 生成/s"},
+    {"id": "s3", "type": "blob", "label": "S3（us-east-1）", "x": 4, "y": 0, "n": 6, "cap": 30000, "max": 40, "cost": 8000, "capNote": "每单位约 3 万次 GET/s，成本主要是出口流量；离得远的用户要等几秒"}
+   ],
+   "upgrades": [
+    {
+     "id": "presign",
+     "label": "预签名 URL + 分片直传 S3",
+     "desc": "Post Service 只建元数据、发预签名 URL，字节不再穿过服务器",
+     "set": {"post": {"cap": 3000, "capNote": "只处理元数据和签发 URL，单实例约 3000 次/s"}}
+    },
+    {
+     "id": "fanout",
+     "label": "全部 fan-out on write",
+     "desc": "发帖时把 postId 写进所有粉丝的 Redis feed，读只读自己的 ZSET",
+     "on": ["fcache"],
+     "set": {"feed": {"cap": 8000}, "pdb": {"cap": 2500, "capNote": "只剩按 postId 批量补元数据，每分片约 2500 次/s"}},
+     "risk": "粉丝几千万的账号一发帖要写几千万次，fanout 队列积压、新帖延迟超过 2 分钟",
+     "excl": ["hybrid"]
+    },
+    {
+     "id": "hybrid",
+     "label": "混合：普通账号推、大 V 读时合并",
+     "desc": "粉丝 >10 万的账号不预推，读 feed 时合并他们的最新帖子（带大 V 帖子缓存）",
+     "on": ["fcache"],
+     "set": {"fcache": {"hit": 0.85}, "feed": {"cap": 6000}, "pdb": {"cap": 2500, "capNote": "补元数据 + 少量大 V 帖子查询，每分片约 2500 次/s"}},
+     "cost": 2000,
+     "excl": ["fanout"]
+    },
+    {
+     "id": "cdn",
+     "label": "S3 前面放 CDN",
+     "desc": "边缘节点就近返回，未命中才回源 S3",
+     "on": ["cdn"]
+    },
+    {
+     "id": "mediaopt",
+     "label": "多尺寸/WebP/多码率 + 热门预热",
+     "desc": "上传后生成变体，按设备返回合适版本；爆款提前推到边缘",
+     "set": {"cdn": {"hit": 0.96}},
+     "cost": 6000
+    }
+   ],
+   "rubric": {
+    "answer": "按 ×10 看：feed 15 万/s，读时合并每次约 1000 次读，Posts DB 要 150 个分片，超过 64 的上限，加机器到顶也只能撑约 ×4，所以必须改成预计算。纯 fan-out on write 读很快，但大 V 一条帖子 5000 万次写、按 50 万/s 要 100 秒，会突破 2 分钟要求，所以用混合：Redis 命中约 85%，DB 只剩 2.25 万/s，约 9 个分片；Feed Service 每实例约 6000/s，要 25 台；Redis 15 万/s 要 2 个分片（同时消除单点）。看图 150 万/s：直连 S3 要 50 个单位，超上限也超预算；加 CDN（90% 命中）后回源 15 万/s 要 6 个单位约 $48K，总成本仍超预算；再做多尺寸变体 + 预热把命中率拉到约 96%，回源约 6.35 万/s，3 个单位。上传 3500/s 如果字节穿过 Post Service 要 88 台，改预签名直传后 2 台就够。网关约 15 万/s 要 4 台。合计约 $68K，在 $75K 以内。",
+    "must": [
+     "算出读时合并在 ×10 下需要约 150 个 DB 分片、超过上限，必须改预计算，并说明为什么选混合而不是纯 fan-out on write（大 V 写放大，带数字）",
+     "算出看图回源流量：直连需要约 50 个 S3 单位，CDN + 变体把回源压到几万/s",
+     "上传字节改预签名直传，说出 Post Service 从约 88 台降到个位数",
+     "按负载算出 Feed Service / Redis / 网关的实例数，并控制在预算内"
+    ],
+    "traps": [
+     "把 Posts DB 和 S3 拉到上限想硬扛",
+     "选纯 fan-out on write 却不提大 V 的写放大"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,389 @@
+{
+ "key": "lld__concurrency__coordination",
+ "section": "lld",
+ "group": "concurrency",
+ "title": "Concurrency: Coordination",
+ "title_zh": "并发协调：生产者消费者与背压",
+ "level": "medium",
+ "brief": "协调问题要同时解决三件事：高效等待（不空转）、背压（生产者太快时要有界并有明确的满队列策略）、线程安全的交接。默认答案是有界阻塞队列加固定数量的 worker，actor 留给有大量独立状态实体的场景。",
+ "challenges": [
+  {
+   "id": "conc-coord-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：注册接口要发欢迎邮件，连接邮件服务器发送一封要 500 ms。注册接口要求 50 ms 内返回，邮件失败可以稍后重试，高峰可能有突发。",
+   "ask": "选一种实现，并说明为什么优于其它。",
+   "options": [
+    {
+     "id": "a",
+     "text": "在请求线程里同步发送，发完再返回",
+     "tier": "bad",
+     "why": "每个注册请求被拖到 500 ms 以上，违反 50 ms 要求，邮件服务变慢整个接口变慢。"
+    },
+    {
+     "id": "b",
+     "text": "每次注册 new Thread 去发邮件",
+     "tier": "bad",
+     "why": "线程数不受控，突发时可能创建上万个线程，内存和调度开销把服务压垮，也无法背压。"
+    },
+    {
+     "id": "c",
+     "text": "请求线程把任务 offer 到容量有界的 BlockingQueue（带超时），固定数量的 worker 线程 take 后发送；队列满则返回 503 或降级",
+     "tier": "great",
+     "why": "请求线程立刻返回；worker 数固定可控；有界队列提供背压，突发被缓冲，满了明确失败而不是 OOM。"
+    },
+    {
+     "id": "d",
+     "text": "用无界 LinkedBlockingQueue 缓冲，worker 慢慢消费",
+     "tier": "good",
+     "why": "解耦是对的，但无界队列在持续过载时会撑爆堆内存，没有背压。"
+    }
+   ],
+   "correct": "c",
+   "answer": "用有界阻塞队列 + 固定数量的 worker。请求路径只做保存用户和入队，毫秒级返回；worker 在队列空时睡眠，有任务立刻被唤醒；队列容量按预期突发长度设置，满了用 offer(timeout) 失败返回，让上游知道并降级。代价是：邮件不再是同步成功，要接受最终一致，并处理 worker 崩溃/重启时队列里的任务丢失（需要持久化或重试）。",
+   "must": [
+    "说出异步化让请求线程不被 500 ms 的慢操作拖住",
+    "说出队列必须有界，满了要有明确的策略（超时拒绝等）",
+    "说出固定数量 worker 而不是每请求一个线程，以及接受的代价（最终一致/任务可能丢）"
+   ],
+   "bonus": [
+    "提到队列在进程内，重启会丢，需要持久化队列做可靠性"
+   ],
+   "traps": [
+    "说无界队列最简单没有问题",
+    "说 worker 线程可以随负载无限增加"
+   ],
+   "pushback": "队列满了你是让注册接口阻塞等待，还是直接返回失败？按什么理由选？",
+   "diff": 1
+  },
+  {
+   "id": "conc-coord-02",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "面试官：一次营销邮件发出后，5 万人在 0.5 秒内点击链接，每次点击往后台队列塞一个任务。8 个 worker 总共每秒能处理约 100 个。代码如下。\n\nclass ClickService {\n  private final BlockingQueue<ClickTask> q = new LinkedBlockingQueue<>();\n  void onClick(ClickTask t) { q.put(t); }\n  void worker() {\n    while (true) { process(q.take()); }\n  }\n}\n\n服务在突发之后几分钟内 OutOfMemoryError 崩溃重启，队列里的任务全丢了。",
+   "ask": "说出哪一侧（哪类线程）在什么情况下把系统推到崩溃，怎么修，以及为什么你的修法比『把 worker 数加到 100 个』更好。",
+   "answer": "生产者（请求线程）的速度远大于消费者：0.5 秒内入队 5 万个，而 worker 每秒只处理 100 个，队列在几百秒里一直保持几万个对象；LinkedBlockingQueue() 默认无界，put 永远不会阻塞，堆内存被积压任务占满，最终 OOM，进程重启，队列里没处理的任务全部丢失。修法：给队列设容量，例如 new LinkedBlockingQueue<>(1000)，请求线程用 offer(task, 100ms) 失败就返回 503 或丢弃（分析类事件可丢），让压力反馈给上游，这叫背压。比加到 100 个 worker 好：worker 加多后每个 worker 处理的仍是同一个下游（数据库/外部服务），下游吞吐未必能跟上，只会把压力转移到下游并增加上下文切换；而且突发再大 10 倍，无界队列依旧会爆。有界队列从根本上限制了内存占用。",
+   "must": [
+    "指出生产者远快于消费者，无界队列让积压无限增长直到 OOM",
+    "修法：有界队列 + offer 超时/拒绝，给出队列满时的处理策略",
+    "说明为什么加 worker 不如有界队列：下游容量有限、突发更大依旧会爆"
+   ],
+   "bonus": [
+    "给出容量估算：处理速率 × 能容忍的突发时长"
+   ],
+   "traps": [
+    "说内存加大就行",
+    "说把 put 改成 offer 但仍是无界队列"
+   ],
+   "pushback": "队列满时你选丢弃、拒绝还是阻塞？分别适合什么业务？",
+   "diff": 2
+  },
+  {
+   "id": "conc-coord-03",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "面试官：有候选人手写了一个有界缓冲区，用 synchronized + wait/notify。\n\nclass Buf {\n  private final Queue<Task> q = new LinkedList<>();\n  private final int cap = 10;\n  synchronized void put(Task t) throws InterruptedException {\n    if (q.size() == cap) wait();\n    q.add(t);\n    notify();\n  }\n  synchronized Task take() throws InterruptedException {\n    if (q.isEmpty()) wait();\n    Task t = q.remove();\n    notify();\n    return t;\n  }\n}\n\n多生产者多消费者下偶尔抛 NoSuchElementException，偶尔所有线程都在 wait 里卡住。",
+   "ask": "说出哪几个线程按什么顺序交错会出错（两类错各给一种），怎么修，以及为什么你的修法比『只把 notify 改成 notifyAll』更好。",
+   "answer": "错一（NoSuchElementException）：队列空，消费者 C1 和 C2 都在 wait。生产者 P 放入一个任务并 notify 唤醒 C1；在 C1 重新拿到锁之前，另一个消费者 C3 先进入 take，看到非空，把任务取走；C1 拿到锁后因为用的是 if，不再检查，直接 q.remove()，队列为空，抛异常。错二（卡死）：同一个对象上既有生产者又有消费者在等，notify 只唤醒任意一个线程：队列满时消费者取走一个并 notify，可能唤醒的是另一个消费者而不是生产者，生产者继续睡；之后所有线程都在 wait，卡死。修法：用 while 循环重新检查条件，并给『不空』和『不满』用两个 Condition（ReentrantLock），消费者只在 notEmpty 上等待，生产者只在 notFull 上等待，信号精准。更好的做法是直接用 ArrayBlockingQueue。比只改 notifyAll 好：notifyAll 能防卡死但会唤醒所有等待者，几十个线程里只有一个能继续，其余白白抢锁再睡，上下文切换浪费；而且 if 的错一不会因为 notifyAll 消失，仍必须改成 while。",
+   "must": [
+    "说出 if 在被唤醒后不重新检查条件，会被其它线程抢先消费（用 while）",
+    "说出共用一个条件时 notify 可能唤醒错类线程导致全部等待",
+    "修法：while + 两个 Condition（notEmpty/notFull）或直接用 BlockingQueue，并说明 notifyAll 的唤醒浪费"
+   ],
+   "bonus": [
+    "提到虚假唤醒"
+   ],
+   "traps": [
+    "只说把 notify 换成 notifyAll 就修好",
+    "说 if 和 while 效果一样"
+   ],
+   "pushback": "如果等待的线程有 50 个，notifyAll 和两个 Condition 在开销上差多少？",
+   "diff": 3
+  },
+  {
+   "id": "conc-coord-04",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "面试官：看这个 worker 和关闭逻辑。\n\nprivate boolean running = true;   // 注意：没有 volatile\nvoid workerLoop() {\n  while (running) {\n    try {\n      Task t = queue.take();\n      handle(t);\n    } catch (InterruptedException e) {\n      // ignore\n    }\n  }\n}\nvoid shutdown() {\n  running = false;\n  for (Thread w : workers) w.interrupt();\n}\n\n发布时调用 shutdown() 之后，进程一直不退出，线程 dump 里 worker 都还活着。",
+   "ask": "说出哪几个线程按什么顺序导致关不掉，怎么修，以及为什么你的修法比『用 System.exit 强杀』更好。",
+   "answer": "关闭线程把 running 置为 false 后对 worker 调用 interrupt。worker 当时阻塞在 take()，被中断后抛出 InterruptedException，但被空 catch 吞掉，中断状态也随之清除，然后回到 while 判断：这里 running 是 false 才会退出，但如果 running 没有声明 volatile，worker 线程可能看不到这次修改，继续循环再次 take()，又永远阻塞，进程关不掉。（两个问题叠加：吞掉中断；running 缺少 volatile。）修法：声明 running 为 volatile，并在 catch 里恢复中断标记 Thread.currentThread().interrupt() 然后 break 退出循环，或者让异常向上传播。要求队列里已有任务不丢的话用毒丸（每个 worker 一个 poison pill）。比 System.exit 好：强杀会中断正在处理的任务，丢数据、不释放资源、不能执行收尾；优雅关闭让正在执行的任务跑完。",
+   "must": [
+    "指出吞掉 InterruptedException 会让中断信号丢失，worker 继续阻塞",
+    "指出 running 缺少 volatile 时对 worker 不可见",
+    "修法：恢复中断/退出循环，必要时毒丸或 poll(timeout)，并说明优雅关闭优于强杀"
+   ],
+   "bonus": [
+    "提到关闭时队列里剩余任务的处理策略要提前定义"
+   ],
+   "traps": [
+    "说 catch 里打印日志就行",
+    "说多 interrupt 几次就好"
+   ],
+   "pushback": "任务正在做一个不可中断的阻塞 I/O 调用，interrupt 没用，怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "conc-coord-05",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：订票提交接口在请求线程里入队，后面 worker 处理。队列已经满了（容量 100,000），而用户端的超时是 3 秒，大促时每秒仍有上万请求涌入。",
+   "ask": "队列满时 submit 的行为应该怎么选，并说明为什么优于其它。",
+   "options": [
+    {
+     "id": "a",
+     "text": "put() 一直阻塞到有空位为止",
+     "tier": "bad",
+     "why": "请求线程会无限堆积，线程池耗尽，用户请求超时失败，且无法给用户明确反馈。"
+    },
+    {
+     "id": "b",
+     "text": "offer(task, 100ms) 超时失败，立刻给用户返回 503/请稍后重试",
+     "tier": "great",
+     "why": "请求路径不能无限等，短超时快速失败，把背压传回客户端，保护服务不被拖垮。"
+    },
+    {
+     "id": "c",
+     "text": "直接丢掉任务并静默返回成功",
+     "tier": "bad",
+     "why": "用户以为下单成功实际没有，是数据丢失；只有分析事件之类允许丢的场景才能这样。"
+    },
+    {
+     "id": "d",
+     "text": "自动把队列扩大一倍",
+     "tier": "bad",
+     "why": "只是推迟爆炸，内存压力变大，积压的延迟也更长，用户依旧超时。"
+    }
+   ],
+   "correct": "b",
+   "answer": "请求路径上用带超时的 offer，失败时返回 503，让客户端重试或降级。内部流水线（后台批处理）才适合 put 阻塞，因为变慢可接受；分析事件才可以直接丢弃。关键判断：这个调用方能不能等、丢了会不会有业务损失。代价是用户会看到失败，需要前端有重试和排队提示。",
+   "must": [
+    "说出请求路径不能无限阻塞，应当超时失败",
+    "指出静默丢弃订单是数据丢失，不能用",
+    "说出三种策略（阻塞/超时拒绝/丢弃）各自适用场景"
+   ],
+   "bonus": [
+    "提到客户端要配合退避重试，否则重试风暴"
+   ],
+   "traps": [
+    "说队列扩大就行",
+    "说全部用 put 阻塞最简单"
+   ],
+   "pushback": "客户端收到 503 后立刻无限重试，会发生什么？",
+   "diff": 2
+  },
+  {
+   "id": "conc-coord-06",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你为后台任务选了 BlockingQueue + worker 池。为什么不用 actor 模型？Akka 不是不用锁吗？",
+   "ask": "说出你选 BlockingQueue 的理由，并说出什么情况你会改选 actor。",
+   "answer": "问题是『把这些任务丢到后台处理』，任务之间彼此独立、worker 无状态，BlockingQueue + 线程池更简单直接，概念少，团队好调试。Actor 的价值在于很多独立实体各自有状态：比如聊天里每个会话一个 actor、游戏里每个房间一个 actor，状态由 actor 独占，消息按顺序处理，不用在业务逻辑里加锁。代价：要引入消息类型、生命周期、邮箱溢出策略；多个发送方之间的顺序没有保证；请求-响应要自己构造；调试跨 actor 的消息流比单调用栈难。所以：任务队列用阻塞队列，需要大量有状态实体按序处理时才用 actor。",
+   "must": [
+    "说出普通后台任务无状态、阻塞队列更简单",
+    "说出 actor 适合很多有独立状态的实体，消除业务逻辑内的锁",
+    "说出 actor 的代价：邮箱溢出、跨发送方顺序、调试和请求响应复杂"
+   ],
+   "bonus": [
+    "提到 actor 邮箱本质上也是一个队列，同样需要有界/背压"
+   ],
+   "traps": [
+    "说 actor 没有任何并发问题",
+    "说阻塞队列无法扩展到多机"
+   ],
+   "pushback": "聊天室里每个用户一个 actor，一万个用户同时给同一个房间 actor 发消息，会发生什么？",
+   "diff": 2
+  },
+  {
+   "id": "conc-coord-07",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：订单系统关机时要求：队列里已经接受的订单一个都不能丢，必须处理完再退出。有 4 个 worker 都阻塞在 take()。",
+   "ask": "选一种关闭方式，并说明为什么优于其它。",
+   "options": [
+    {
+     "id": "a",
+     "text": "设置 volatile running=false，worker 循环检查它",
+     "tier": "bad",
+     "why": "worker 阻塞在 take() 上，看不到标志，空队列时永远醒不来。"
+    },
+    {
+     "id": "b",
+     "text": "对所有 worker 调用 interrupt()，catch 里直接退出",
+     "tier": "bad",
+     "why": "正在处理的任务会被打断、队列里剩余的任务不会被处理，会丢订单。"
+    },
+    {
+     "id": "c",
+     "text": "停止接收新任务后，往队列里放入 4 个毒丸（每个 worker 一个），worker 取到毒丸才退出",
+     "tier": "great",
+     "why": "毒丸排在已有任务之后，FIFO 保证已接受的订单先被处理完，再让 worker 逐个干净退出。"
+    },
+    {
+     "id": "d",
+     "text": "调用 System.exit(0)",
+     "tier": "bad",
+     "why": "强杀，进行中的任务和队列里的任务都丢。"
+    }
+   ],
+   "correct": "c",
+   "answer": "毒丸：先拒绝新提交，再给每个 worker 放入一个哨兵任务。因为队列 FIFO，毒丸在所有已接受任务之后，worker 把前面的任务处理完，取到毒丸才退出。必须一个 worker 一个毒丸，不然有 worker 永远等不到。如果只能用 poll(timeout)+标志位，也能做，但需要等一个超时周期。interrupt 适合『尽快停』，不适合『不丢任务』。",
+   "must": [
+    "说出 interrupt/exit 会丢队列里的任务",
+    "说出毒丸排在已有任务之后，FIFO 保证先处理完",
+    "说出每个 worker 一个毒丸，且要先停止接收新任务"
+   ],
+   "bonus": [
+    "提到 poll(timeout)+标志位的替代方案，代价是最多多等一个超时"
+   ],
+   "traps": [
+    "说只放一个毒丸就够了",
+    "说 running 标志位就够用"
+   ],
+   "pushback": "毒丸放进有界队列时队列正好是满的，会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "conc-coord-08",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：突发流量。0.5 秒内有 50,000 个点击任务涌入后台队列，之后不再有新任务。8 个 worker 合计每秒处理 100 个任务。",
+   "ask": "算无界队列里最后一个任务要等多久才被处理；再算如果队列容量是 1,000，这次突发里约有多少任务会被拒绝（把 0.5 秒内 worker 也在消费算进去），你应该怎么调整设计。",
+   "answer": "排空时间 = 50,000 / 100 = 500 秒，约 8 分 20 秒，最后一个点击的结果要等 8 分多钟，用户早已超时，而且这些对象一直占着堆内存。容量 1,000：0.5 秒内 worker 能消费约 50 个，所以能接住约 1,000 + 50 = 1,050 个，约 48,950 个会被拒绝（约 98%）。这说明容量是个设计取舍，不是越大越好。调整：①先问清业务能容忍多久延迟，如果最多等 10 秒，那么在 100 个/秒的处理速率下队列最多只需要放 1,000 个，超过就拒绝；②要真的消化 5 万个突发就要提高处理能力（例如 worker 提到 800 个/秒，下游能撑住的前提下，排空约 62 秒），或者降级为只记录关键事件/批量写入。",
+   "must": [
+    "算出 50000/100=500 秒，说出远超用户可接受的等待",
+    "算出容量 1,000 时约 49,000 个任务被拒绝",
+    "说出容量应该由可容忍延迟 × 处理速率决定，并给出提高吞吐或降级的办法"
+   ],
+   "bonus": [
+    "提到批量处理能提升单个 worker 的处理速率"
+   ],
+   "traps": [
+    "说把队列容量设成 50,000 就行",
+    "忽略 worker 在 0.5 秒内也在消费"
+   ],
+   "pushback": "如果业务只能容忍 30 秒的排队，队列容量和 worker 速率之间的关系怎么写？",
+   "diff": 2,
+   "num": {
+    "value": 500,
+    "unit": "秒（排空 5 万个任务）",
+    "tol": 0.2,
+    "facts": [
+     "突发 50,000 个任务在 0.5 秒内到达",
+     "8 个 worker 合计每秒处理 100 个",
+     "队列无界"
+    ]
+   }
+  },
+  {
+   "id": "conc-coord-09",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：抢票开售，突发 10,000 个请求/秒，持续 10 秒；平时每秒几百个。后台 100 个 worker，每个 worker 每秒能处理 20 个购买请求（合计 2,000/s）。要求不丢请求（除非队列满）。",
+   "ask": "算要完全吸收这次突发，队列至少要多大；这些请求最慢要等多久；并说这个容量对内存意味着什么（假设每个请求对象约 1 KB）。",
+   "answer": "突发期间每秒净增 10,000 − 2,000 = 8,000 个，持续 10 秒，队列峰值约 8,000 × 10 = 80,000 个（不是 10,000×10 = 100,000，因为 worker 一直在消费）。突发结束时队尾的请求要等 80,000 / 2,000 = 40 秒才被处理，加上突发本身的 10 秒，最后一个进来的请求大约在 40 秒后完成，这个延迟是否可接受要问业务：如果 3 秒超时，大部分请求用户已经放弃。内存：80,000 × 1 KB ≈ 80 MB，对堆来说可接受。结论是容量 80,000 能保证不拒绝，但用户体验差，要么提高处理速率（更多 worker，如果数据库能撑住），要么容量设小一些，主动拒绝超出 3 秒内能处理的请求（约 2,000 × 3 = 6,000 个）。",
+   "must": [
+    "算出净积压速率 8,000/s，队列峰值约 80,000",
+    "算出排空约 40 秒，指出对用户超时的影响",
+    "给出内存估算（约 80 MB）并说明可以按可接受等待时间收紧容量（如 3 秒 × 2,000/s ≈ 6,000）"
+   ],
+   "bonus": [
+    "指出文中直接用 10,000×10 估算会偏大，因为忽略了同时在消费"
+   ],
+   "traps": [
+    "直接用 10,000×10=100,000 且不解释",
+    "只算容量不看等待时间"
+   ],
+   "pushback": "如果下游数据库每秒最多承受 1,500 个写入，而你的 worker 能力是 2,000/s，会怎样？",
+   "diff": 2,
+   "num": {
+    "value": 80000,
+    "unit": "个（队列峰值）",
+    "tol": 0.2,
+    "facts": [
+     "突发 10,000 请求/秒，持续 10 秒",
+     "100 个 worker，每个 20 个/秒",
+     "每个请求对象约 1 KB"
+    ]
+   }
+  },
+  {
+   "id": "conc-coord-10",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：注册接口平均每秒 200 个，每个请求要异步发一封邮件，发送一封耗时 500 ms（线程阻塞在网络 I/O 上）。你要决定邮件 worker 线程数。",
+   "ask": "用 Little's law（并发数 = 到达速率 × 单个耗时）算至少需要几个 worker，并说明为什么还要留余量，以及这个数字为什么和 CPU 核数无关。",
+   "answer": "并发数 = 200/秒 × 0.5 秒 = 100，至少需要 100 个 worker 才能处理得过来；少于 100 个队列会持续增长。要留余量：到达速率有波动、个别邮件慢（比如 2 秒），实际取约 150 个，使常态利用率在 66% 左右，给突发留空间，也让队列不至于一抖动就积压。和核数无关：worker 大部分时间阻塞在网络等待上，不占 CPU，线程数由『到达速率 × 阻塞时间』决定而不是核数；如果邮件服务对并发有上限，需要用 semaphore 限制。另外 100 多个线程的栈内存约 100 MB，要计入。",
+   "must": [
+    "算出 200 × 0.5 = 100 个 worker",
+    "说出需要余量（到达波动、慢请求），常态利用率不能顶满",
+    "说出阻塞 I/O 的线程数由到达速率 × 耗时决定，不取决于核数"
+   ],
+   "bonus": [
+    "提到改用异步 I/O 或批量发送能显著减少线程数"
+   ],
+   "traps": [
+    "说 worker 数等于 CPU 核数",
+    "按平均值刚好 100 个就不留余量"
+   ],
+   "pushback": "邮件服务商限制了你最多 50 个并发连接，你怎么办？",
+   "diff": 2,
+   "num": {
+    "value": 100,
+    "unit": "个 worker（最少）",
+    "tol": 0.2,
+    "facts": [
+     "到达速率 200 个/秒",
+     "每封邮件发送耗时 500 ms",
+     "线程阻塞在网络 I/O"
+    ]
+   }
+  },
+  {
+   "id": "conc-coord-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "快问：sleep 轮询（没任务就 Thread.sleep(100 ms) 再检查）相比忙等（空转检查）引入的新问题是什么？",
+   "ask": "选一个，并用一句话说明为什么另外几个不对。",
+   "options": [
+    {
+     "id": "a",
+     "text": "CPU 占用更高",
+     "tier": "bad",
+     "why": "恰恰相反，sleep 让 CPU 占用下降。"
+    },
+    {
+     "id": "b",
+     "text": "任务到达后最多要多等一个睡眠周期才被处理，增加了延迟",
+     "tier": "great",
+     "why": "睡眠 100 ms 期间到来的任务要等醒来才被发现，是用延迟换 CPU。"
+    },
+    {
+     "id": "c",
+     "text": "会产生死锁",
+     "tier": "bad",
+     "why": "sleep 不持有锁，不会因此引入死锁。"
+    },
+    {
+     "id": "d",
+     "text": "会造成内存泄漏",
+     "tier": "bad",
+     "why": "sleep 本身不会累积对象。"
+    }
+   ],
+   "correct": "b",
+   "answer": "B。睡眠轮询是 CPU 和延迟的权衡：睡得长延迟高，睡得短又回到接近忙等。阻塞队列/条件变量让线程在没任务时真正挂起，任务到达时立刻被唤醒，两个问题都没有。",
+   "must": [
+    "说出 sleep 轮询引入延迟",
+    "说出阻塞队列/条件变量可以同时避免空转和延迟"
+   ],
+   "bonus": [
+    "能指出睡眠周期调到 1 ms 时又接近忙等"
+   ],
+   "traps": [
+    "认为 sleep 会增加 CPU 使用"
+   ],
+   "pushback": "用 BlockingQueue.take() 替代轮询以后，worker 在等待期间的 CPU 占用是多少？",
+   "diff": 1
+  }
+ ]
+}

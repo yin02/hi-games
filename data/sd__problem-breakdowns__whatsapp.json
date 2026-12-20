@@ -1,0 +1,498 @@
+{
+ "key": "sd__problem-breakdowns__whatsapp",
+ "section": "sd",
+ "group": "problem-breakdowns",
+ "title": "WhatsApp",
+ "title_zh": "即时通讯",
+ "level": "medium",
+ "brief": "消息要「先落库、再推送」：Message + 每个收件人的 Inbox 是可靠性的底，WebSocket 和 Pub/Sub 只负责快。几亿个长连接撑不进一台机器，chat server 横向扩开以后的核心问题是「接收方连在哪台」，用 Pub/Sub 按 userId 路由；再用心跳 + 序列号在几十秒内发现断线和漏消息。每一步都要能用 2 亿在线、每台 100 万连接、每秒几万条消息这些数字讲出来。",
+ "challenges": [
+  {
+   "id": "wa-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计 WhatsApp。功能需求先说说。",
+   "ask": "写出 4 条核心功能需求，并指出哪一条最容易被漏掉、它会怎样改变设计。",
+   "answer": "建群聊（最多 100 人，1:1 是 2 人的特例）；收发消息；离线期间的消息上线后能收到（保留 30 天）；消息里能带图片视频等媒体。最容易漏的是离线消息：它要求消息先持久化到每个收件人的收件箱，等对方上线再投递并靠 ack 删除，可靠性设计全从这里来。音视频通话、商家功能、注册和资料管理放 below the line。",
+   "must": [
+    "四条：群聊（上限 100）/ 收发 / 离线 30 天内补收 / 媒体",
+    "指出离线投递要求消息持久化 + 收件箱 + ack，决定了可靠性设计"
+   ],
+   "bonus": [
+    "把 1:1 当成 2 人群聊统一处理"
+   ],
+   "traps": [
+    "只写「发消息、收消息」，默认对方永远在线"
+   ],
+   "pushback": "30 天这个上限对存储意味着什么？",
+   "diff": 1
+  },
+  {
+   "id": "wa-02",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：非功能需求呢？",
+   "ask": "写出 4 条非功能需求，每条说一句它会把设计推向哪里。",
+   "answer": "在线用户的消息投递延迟 < 500 ms → 需要长连接推送；消息必须送达 → 先持久化、客户端 ack、重试；支撑十亿级用户和高吞吐 → chat server 必须横向扩、要解决跨机路由；消息在服务器上不多留 → 送达即删、TTL 兜底；单个组件挂掉不影响整体 → 不能有单机内存里的唯一状态。安全细节和反垃圾放 below the line。",
+   "must": [
+    "低延迟（< 500 ms）→ 长连接推送",
+    "保证送达 → 持久化 + ack",
+    "十亿级规模 → 横向扩展 chat server",
+    "消息不在服务器上久留 → 送达删除 / TTL"
+   ],
+   "bonus": [
+    "先问面试官使用分布：多数是 1:1 还是大群、人均每天发多少条"
+   ],
+   "traps": [
+    "写「强一致」：聊天要的是送达和低延迟，不是全局强一致"
+   ],
+   "pushback": "「保证送达」和「服务器上不留消息」矛盾吗？",
+   "diff": 1
+  },
+  {
+   "id": "wa-03",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：核心实体有哪些？",
+   "ask": "列出核心实体，并说清为什么要把 Client 从 User 里单独拎出来。",
+   "answer": "User、Chat（2–100 人）、Message、Client（设备）。一个人有手机、平板、电脑好几台设备，每台设备的送达进度不一样：手机收到了不代表笔记本收到了。所以投递和收件箱要按 Client 记，而不是按 User 记，否则一台设备 ack 了，另一台就永远收不到。",
+   "must": [
+    "User / Chat / Message / Client",
+    "多设备各自的送达进度不同，收件箱要按设备而不是按用户"
+   ],
+   "bonus": [
+    "限制每个账号的设备数（比如 3 台），控制存储和写放大"
+   ],
+   "traps": [
+    "只有 User / Message，默认一人一台设备"
+   ],
+   "pushback": "一台旧手机再也不上线了，它的收件箱怎么办？",
+   "diff": 1
+  },
+  {
+   "id": "wa-04",
+   "kind": "write",
+   "stage": "api",
+   "scene": "面试官：API 怎么设计？还是 REST 吗？",
+   "ask": "说出你用什么协议、为什么，再列出客户端发出的和服务器推下来的主要命令，并解释 ack 的作用。",
+   "answer": "用 WebSocket（走 TLS）：聊天是双向、高频的，服务器要随时往下推，REST 轮询既慢又浪费。客户端发：createChat、sendMessage（返回 messageId 和成功/失败）、getAttachmentTarget（拿上传地址）、modifyChatParticipants。服务器推：newMessage、chatUpdate。每条推下来的命令客户端都要回 ack：服务器只有收到 ack 才知道消息真的到了设备上，才能删掉收件箱里的那条，否则就要重发。",
+   "must": [
+    "选 WebSocket 并说明原因：双向、高频、服务器主动推",
+    "列出 sendMessage / createChat / newMessage 等核心命令",
+    "ack 用来确认送达到设备，收到 ack 才删收件箱、否则重发"
+   ],
+   "bonus": [
+    "面试中可以先只写命令名，后面再补字段"
+   ],
+   "traps": [
+    "以为 TCP 送达了就等于用户收到了，不需要应用层 ack"
+   ],
+   "pushback": "客户端回了 ack 但服务器没收到，会发生什么？",
+   "diff": 1
+  },
+  {
+   "id": "wa-05",
+   "kind": "write",
+   "stage": "hld",
+   "scene": "面试官：先做第一条：建群。说说组件和表怎么设计。",
+   "ask": "说出建群的流程、ChatParticipant 表的主键和索引，并解释负载均衡为什么用 L4 就够。",
+   "answer": "客户端通过 L4 负载均衡连到 Chat Server，发 createChat；服务写一条 Chat，再给每个成员写一条 ChatParticipant（小群一个 DynamoDB 事务就行，接近 100 人要分批），返回 chatId。ChatParticipant 用 chatId 做分区键、participantId 做排序键，查「这个群有谁」；再建一个 participantId 为分区键的 GSI，查「这个人在哪些群」。L4 就够，因为 WebSocket 是长连接，我们不需要按路径/头路由或把一个连接的请求拆到多台机器，L4 性能更好。",
+   "must": [
+    "ChatParticipant 以 chatId 为分区键 + participantId 为排序键",
+    "再建 participantId 为分区键的 GSI，支持查用户的所有群",
+    "L4 足够：长连接、不需要 L7 的路由能力"
+   ],
+   "bonus": [
+    "指出 DynamoDB 事务一次最多 100 个 item，大群要分批写"
+   ],
+   "traps": [
+    "把成员列表存成 Chat 记录里的一个数组，查「我的群」要全表扫"
+   ],
+   "pushback": "GSI 是异步同步的，刚被拉进群的人立刻查不到这个群怎么办？",
+   "diff": 1
+  },
+  {
+   "id": "wa-06",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人的发消息流程：\n1. Chat Server 在内存 hash map 里记 userId → WebSocket 连接\n2. 收到 sendMessage，查出群成员，在 hash map 里找到每个人的连接直接推送\n3. 推送失败（对方不在线）时，再把消息写进数据库等他上线\n4. 推完就给发送方回 SUCCESS",
+   "ask": "指出这个流程里会丢消息的地方，说清后果和正确的顺序。",
+   "answer": "问题在「先推、失败了才落库」：推送「成功」只代表写进了 socket 缓冲区，对方手机可能已经断网、App 被杀，这条消息就永远丢了；Chat Server 在推和写库之间崩溃，也会丢。正确顺序：先把消息写进 Message 表，并给每个收件人写一条 Inbox，再给发送方回 SUCCESS；然后尽力推送；客户端 ack 后才删除 Inbox 那条。离线的人上线时查自己的 Inbox 补收，同样 ack 后删除，TTL 清理 30 天以上的。",
+   "must": [
+    "指出推送成功不等于对方收到，先推后存会丢消息",
+    "正确顺序：先写 Message + 每个收件人的 Inbox，再回 SUCCESS，再推送",
+    "收到客户端 ack 才删除 Inbox；上线时从 Inbox 补收"
+   ],
+   "bonus": [
+    "点出单机内存 hash map 只在一台服务器时成立，横向扩展后要解决路由",
+    "用 TTL 自动清理过期的 Inbox 和 Message"
+   ],
+   "traps": [
+    "说用 TCP 的可靠传输就能保证送达"
+   ],
+   "pushback": "同一条消息推送了两次（重试），客户端怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "wa-07",
+   "kind": "calc",
+   "stage": "hld",
+   "scene": "面试官：你要给每条消息写 Message、再给每个收件人写 Inbox。我们有 2 亿日活，人均每天发约 20 条，绝大多数是 1:1 聊天。",
+   "ask": "先算平均每秒多少条消息、数据库每秒多少次写，再说这个数字对选库和分区键意味着什么。",
+   "answer": "2 亿 × 20 = 每天 40 亿条 ÷ 86,400 秒 ≈ 4.6 万条/秒，按约 4 万/秒的量级说即可。1:1 聊天每条要写 Message 一次 + 收件人 Inbox 一次，算上群聊扇出和峰值，大约每秒 10 万次写。这个量对 DynamoDB 这类可横向扩的 KV 库完全没问题，前提是分区键要散：Inbox 用 recipient（userId/clientId）做分区键，写入自然打散；不能用一个全局递增 id 或按时间做分区键，否则会成热点。单机 Postgres 每秒几千到一万写，扛不住，要么分片要么选 KV 库。",
+   "must": [
+    "算出约 4–5 万条/秒（每天 40 亿条），写入约每秒 10 万次量级",
+    "结论：需要能横向扩的 KV 库（或分片），单机关系库不够",
+    "Inbox 按收件人做分区键，避免热点"
+   ],
+   "bonus": [
+    "提到峰值通常是平均的 2–3 倍，要按峰值配容量"
+   ],
+   "traps": [
+    "把每天 40 亿条直接当成每秒 40 亿",
+    "忘了 Inbox 是按收件人扇出的写放大"
+   ],
+   "pushback": "一个 100 人的群发一条消息，写放大是多少？",
+   "diff": 2,
+   "num": {
+    "value": 46000,
+    "unit": "条/秒（平均消息量）",
+    "tol": 0.3,
+    "facts": [
+     "2 亿日活",
+     "人均每天发约 20 条消息",
+     "一天 86,400 秒"
+    ]
+   }
+  },
+  {
+   "id": "wa-08",
+   "kind": "pick",
+   "stage": "hld",
+   "scene": "面试官：用户要在消息里发一段 20 MB 的视频。媒体文件怎么走？",
+   "ask": "选一个方案，说明它比其它两个强在哪里、还剩什么问题没解决。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Chat Server 通过 WebSocket 收下视频，转存到对象存储（TTL 30 天），收件人凭预签名 URL 下载",
+     "tier": "good",
+     "why": "存储对了，但大文件的上行带宽还是要穿过 Chat Server，多了一跳无用功"
+    },
+    {
+     "id": "b",
+     "text": "客户端先向 Chat Server 要一个预签名上传 URL，直接把视频传到对象存储，再把文件 URL 放在消息里发出",
+     "tier": "great",
+     "why": "大流量完全绕开 Chat Server，Chat Server 只转一个 URL；下载同样走预签名 URL"
+    },
+    {
+     "id": "c",
+     "text": "Chat Server 通过 WebSocket 收下视频，存进 DynamoDB，再加一个取附件的命令",
+     "tier": "bad",
+     "why": "数据库不适合存大二进制（DynamoDB 单条 400 KB 上限），还占满 Chat Server 的带宽"
+    }
+   ],
+   "correct": "b",
+   "answer": "选预签名直传：客户端发 getAttachmentTarget，拿到对象存储的预签名上传地址，直接把字节传上去，消息里只带一个不透明的 URL；收件人也用预签名 URL 下载。Chat Server 是长连接和消息路由的关键资源，不该拿它的带宽去搬几十 MB 的视频。CDN 收益不大，因为群上限 100 人，一个文件最多被下载几十次。没解决的问题：所有收件人都下载后提前删除文件、端到端加密的密钥管理。",
+   "must": [
+    "预签名 URL 让客户端直传对象存储，大流量绕开 Chat Server",
+    "说出经 Chat Server 转存的问题：浪费它的带宽、多一跳",
+    "说出存数据库的问题：不适合大二进制 / 有单条大小上限"
+   ],
+   "bonus": [
+    "解释为什么这里 CDN 收益小：群最多 100 人，缓存复用率低",
+    "对象存储设 30 天 TTL，与消息保留期一致"
+   ],
+   "traps": [
+    "默认加 CDN 并说它会大幅降低成本"
+   ],
+   "pushback": "怎么做到「所有人都下载过了就删」？",
+   "diff": 2
+  },
+  {
+   "id": "wa-09",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：一台机器装不下所有长连接，你要上很多台 Chat Server。A 连在 1 号机，B 连在 2 号机，A 给 B 发消息，1 号机怎么把消息送到 B？",
+   "ask": "选一个方案，说明为什么它胜过其它几个，以及它的代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每个用户一个 Kafka topic，用户连到哪台机器，那台就订阅他的 topic",
+     "tier": "bad",
+     "why": "Kafka 不是为十亿个 topic 设计的，每个 topic 约 50 KB 元数据，十亿用户就是 50 TB 以上"
+    },
+    {
+     "id": "b",
+     "text": "按 userId 一致性哈希把用户固定分到某台 Chat Server，ZooKeeper 记录环，机器之间互相直连转发",
+     "tier": "good",
+     "why": "能路由，但机器两两互连只能「少而大」；扩缩容要迁移连接、双发防丢、防惊群"
+    },
+    {
+     "id": "c",
+     "text": "用户连上时，所在 Chat Server 订阅 Redis Pub/Sub 里这个 userId 的 channel；发消息时先落库，再往收件人的 channel 发布",
+     "tier": "great",
+     "why": "路由交给轻量的 Pub/Sub（只有内存里的订阅指针），Chat Server 可以随便加减；at-most-once 由先落库兜底"
+    },
+    {
+     "id": "d",
+     "text": "前面放负载均衡，Chat Server 直接横向加机器",
+     "tier": "bad",
+     "why": "收消息的机器不一定持有接收方的连接，消息根本投不到"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 Pub/Sub：每台 Chat Server 为它上面连着的每个用户订阅一个 user channel；发送时先写 Message + Inbox（持久），给发送方回成功，再 PUBLISH 到收件人的 channel，持有连接的那台机器收到后推给设备。Redis Pub/Sub 不存消息，channel 只是内存里的订阅指针，单机每秒能转十万级消息，按 userId 分片成集群即可。代价：多一跳（个位数毫秒），而且是 at-most-once，丢了要靠 Inbox 补；每台 Chat Server 要连所有 Redis 分片，但分片数不多。按 user 而不是按 chat 建 channel，因为 1:1 占绝大多数，按 chat 会让每个在线用户订阅几百个 channel。",
+   "must": [
+    "点出根因：横向扩展后，接收方的连接可能在另一台机器上",
+    "Pub/Sub 按 userId 订阅/发布，Chat Server 可以自由扩缩",
+    "说出 at-most-once 的风险，并用「先落库再发布」兜底"
+   ],
+   "bonus": [
+    "解释为什么按 user 而不是按 chat 分 channel，以及大群可自适应改成 chat channel",
+    "说出 Kafka 每用户一个 topic 的元数据量（约 50 TB）"
+   ],
+   "traps": [
+    "直接加负载均衡横向扩",
+    "认为 Pub/Sub 会保证送达，不需要 Inbox"
+   ],
+   "pushback": "如果用户群聊大多是 100 人的大群，你还按 user 分 channel 吗？",
+   "diff": 2
+  },
+  {
+   "id": "wa-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：10 亿用户，任一时刻大约 20% 在线。一台 Chat Server 能稳定扛 100 万–200 万个长连接。心跳每 10 秒一次。",
+   "ask": "先复述要算什么，再算：①同时在线多少连接、要多少台 Chat Server；②心跳每秒多少次；③这些数字让你在设计上做什么决定。",
+   "answer": "①10 亿 × 20% = 2 亿个长连接。按每台 100 万算要 200 台，按 200 万算要 100 台，再留冗余，几百台的量级。②2 亿 ÷ 10 秒 = 每秒 2,000 万次 ping/pong，包很小，分到几百台机器上每台每秒几万次，可以接受。③几百台意味着：不能让机器两两直连（一致性哈希方案要全互连，只能少而大），路由交给 Pub/Sub；任何一台挂掉会有 100 万–200 万人同时重连，要做重连退避，并从 Inbox 补收，否则会把数据库打爆。",
+   "must": [
+    "算出约 2 亿连接、100–200 台 Chat Server（几百台量级）",
+    "算出心跳约 2,000 万次/秒，并判断分摊到每台后可接受",
+    "由数字推出设计：路由交给 Pub/Sub、单机故障会引发百万级重连需要退避"
+   ],
+   "bonus": [
+    "提到 WhatsApp 用 Erlang 单机扛 100 万–200 万连接的经验值"
+   ],
+   "traps": [
+    "按每台几千连接估，算出几万台",
+    "把 10 亿注册用户直接当成同时在线"
+   ],
+   "pushback": "一台扛 200 万连接的机器重启，200 万人同时重连查 Inbox，数据库每秒要扛多少？",
+   "diff": 2,
+   "num": {
+    "value": 200,
+    "unit": "台 Chat Server（按每台 100 万连接）",
+    "tol": 0.3,
+    "facts": [
+     "10 亿用户，同时在线约 20%",
+     "每台 Chat Server 扛约 100 万长连接"
+    ]
+   }
+  },
+  {
+   "id": "wa-11",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：两个问题一起来：用户在地铁里，WebSocket 看着还开着，其实早断了；另外 Redis Pub/Sub 偶尔会丢一条消息，消息还躺在 Inbox 里，但在线的用户没收到。你怎么让用户尽快拿到消息？",
+   "ask": "选一个方案，说明它怎样同时解决这两个问题、代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "什么都不做，等 TCP 超时断开，客户端重连时从 Inbox 补收",
+     "tier": "bad",
+     "why": "TCP keepalive 往往是分钟级，用户长时间以为自己在线却收不到消息"
+    },
+    {
+     "id": "b",
+     "text": "推送后等客户端 ack，1–2 秒没回就重发，几次失败就关掉连接逼客户端重连",
+     "tier": "good",
+     "why": "能发现有消息要发时的断线，但安静时断了发现不了；Pub/Sub 丢的消息也发现不了"
+    },
+    {
+     "id": "c",
+     "text": "在线客户端每 30 秒发一次 sync，服务器查 Inbox 把漏掉的发下来",
+     "tier": "good",
+     "why": "能补漏，但 2 亿在线每 30 秒一次就是每秒约 700 万次查询，延迟和负载要互相妥协"
+    },
+    {
+     "id": "d",
+     "text": "服务器每 10–30 秒发应用层心跳，5 秒内没 pong 就断开；心跳里带上该用户的全局消息序列号，客户端发现自己落后就立刻同步",
+     "tier": "great",
+     "why": "断线在十几秒内被发现；漏消息在一个心跳周期内被发现，几乎不增加额外请求"
+    }
+   ],
+   "correct": "d",
+   "answer": "用应用层心跳：服务器定期 ping，客户端限时回 pong，否则断开，客户端重连后从 Inbox 同步；心跳间隔 10 秒、超时 5 秒，断线最多 15 秒内被发现。同时给每个用户维护一个递增序列号（Redis INCR），每条发给他的消息加 1，心跳里捎带当前序列号；客户端本地序列号落后，就说明 Pub/Sub 丢了消息，立刻同步。这样补漏几乎不增加请求。代价：每用户的原子计数器是一个新依赖，心跳本身 2 亿连接 ÷ 10 秒 = 每秒 2,000 万个小包。实践中会三者组合：心跳检测断线、序列号检测漏消息、低频轮询做最后兜底。",
+   "must": [
+    "应用层心跳把断线发现时间从分钟级降到十几秒",
+    "序列号捎带在心跳里，客户端落后就同步，补上 Pub/Sub 丢的消息",
+    "说出定时轮询的代价：约每秒数百万次查询"
+   ],
+   "bonus": [
+    "按每用户（而非每群）一个序列号，一个数就能覆盖所有群",
+    "说明生产上三种手段组合，轮询退到低频兜底"
+   ],
+   "traps": [
+    "依赖 TCP keepalive",
+    "只靠 ack 重试，忽略了安静期断线"
+   ],
+   "pushback": "心跳间隔设 10 秒还是 30 秒？各自换来了什么？",
+   "diff": 3
+  },
+  {
+   "id": "wa-12",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：加一个「最后在线时间」。候选人的方案：每次心跳 pong 回来，就把 users.lastSeen 更新成当前时间。2 亿在线，心跳每 10 秒一次。",
+   "ask": "先算这个方案每秒写多少次，再说为什么不行、你会怎么做。",
+   "answer": "2 亿 ÷ 10 秒 = 每秒 2,000 万次写，比整个消息系统的写入（约 10 万次/秒）大两个数量级，就为了一个写完马上过期、价值很低的字段，DynamoDB 也扛不住、钱也付不起。改法：只在断开连接时写一次 LastSeen（条件写：新时间更大才覆盖，避免两台机器互相覆盖）。有人查某人的最后在线时，Chat Server 同时做两件事：查 LastSeen 表，并通过 Pub/Sub 问对方所在的机器；对方在线就回「在线」，客户端合并两个结果。",
+   "must": [
+    "算出约 2,000 万次写/秒，并和消息写入量对比",
+    "改成只在断开（或连上）时写，在线状态从活跃连接实时问",
+    "条件写防止乱序覆盖"
+   ],
+   "bonus": [
+    "指出 Chat Server 崩溃时断开时间可能没写，连上时也写一次做兜底"
+   ],
+   "traps": [
+    "说把写改成批量/异步就解决了，没意识到这本身就是不需要的写",
+    "算成每秒 2,000 次"
+   ],
+   "pushback": "客户端先收到数据库的「3 分钟前在线」，再收到「在线」，界面怎么处理？",
+   "diff": 2,
+   "num": {
+    "value": 20000000,
+    "unit": "次写/秒",
+    "tol": 0.3,
+    "facts": [
+     "同时在线 2 亿",
+     "心跳每 10 秒一次",
+     "每次心跳都写一次 lastSeen"
+    ]
+   }
+  },
+  {
+   "id": "wa-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：假设你面的是 Senior，这道题哪些点你必须主动讲出来？",
+   "ask": "列出 Senior 必须主动覆盖的点，并说出它和 Mid、Staff 的差别。",
+   "answer": "所有级别都应该立刻指出单机 Chat Server 扛不住。Mid：API 清楚、高层设计能用，扩展方案有毛边但知道缺陷在哪。Senior：快速过完高层设计，把时间花在扩展和健壮性上：跨机路由（一致性哈希 vs Pub/Sub）、长连接的机制（心跳、断线、重连）、按 user 还是按 chat 分区的取舍。Staff：往下挖两三层，讲故障模式、瓶颈、区域化和 cell 架构。",
+   "must": [
+    "Senior 要主动讲跨机路由并比较一致性哈希与 Pub/Sub",
+    "Senior 要懂长连接的机制：心跳、断线检测、重连补收",
+    "说出 Mid 可以被引导、扩展方案允许有毛边"
+   ],
+   "bonus": [
+    "说出 Staff 的额外信号：故障模式、区域化、cell-based 架构"
+   ],
+   "traps": [
+    "把 Senior 标准说成「组件画得更全」"
+   ],
+   "pushback": "只剩 5 分钟，你优先讲路由还是心跳？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "wa-14",
+   "kind": "quiz",
+   "stage": "deep",
+   "scene": "下面哪一项不是消息系统里使用 ack（确认）机制的好处？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "支持重试逻辑"
+    },
+    {
+     "id": "b",
+     "text": "防止网络故障时丢消息"
+    },
+    {
+     "id": "c",
+     "text": "降低服务器内存占用"
+    },
+    {
+     "id": "d",
+     "text": "确认消息已送达接收方"
+    }
+   ],
+   "correct": "c",
+   "answer": "ack 的作用是确认送达、驱动重试；为了能重试，服务器反而要把未确认的消息留着（Inbox / 待确认列表），不会省内存。",
+   "must": [
+    "ack 需要保留未确认消息以便重发，所以不会减少内存占用"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "wa-sb1",
+   "kind": "flow",
+   "title": "从 100 万在线到 2 亿在线",
+   "brief": "面试官：现在只有一台很强的 Chat Server，100 万人在线、每秒几百条消息，内存里一个 hash map 记连接，跑得挺好。目标是 2 亿人同时在线（×200）。注意第一条请求流量的单位是「同时在线的连接数」，不是每秒请求数：Chat Server 的瓶颈是能挂住多少长连接。把系统改到扛住 ×200，消息不能投错机器，不超预算、没有单点故障。",
+   "facts": [
+    "现在：100 万在线，消息 500 条/s；目标 ×200（2 亿在线、10 万条/s）",
+    "一台 Chat Server 稳定挂约 100 万连接（含心跳和收发）",
+    "在线客户端每 30 秒查一次收件箱补漏：2 亿 ÷ 30 ≈ 670 万次/s",
+    "DynamoDB 每个容量单元约 25,000 次/s，最多买 40 个",
+    "Redis Pub/Sub 单实例每秒转约 10 万条",
+    "月预算 $300K"
+   ],
+   "target": 200,
+   "budget": 300000,
+   "classes": [
+    {
+     "id": "conn",
+     "label": "在线长连接（按同时在线数计）",
+     "rate": 1000000,
+     "path": ["users", "l4", "chat1", "fleet"]
+    },
+    {
+     "id": "msg",
+     "label": "发消息（写 Message + Inbox，再推送）",
+     "rate": 500,
+     "path": ["users", "l4", "chat1", "fleet", "ddb", "pubsub"]
+    },
+    {
+     "id": "sync",
+     "label": "收件箱补漏同步",
+     "rate": 33333,
+     "path": ["poll", "seq", "ddb"]
+    }
+   ],
+   "nodes": [
+    {"id": "users", "type": "client", "label": "用户设备", "x": 0, "y": 1},
+    {"id": "poll", "type": "client", "label": "在线客户端定时补漏（每 30 秒）", "x": 2, "y": 2},
+    {"id": "l4", "type": "lb", "label": "L4 负载均衡", "x": 1, "y": 1, "n": 2, "cap": 10000000, "max": 40, "cost": 400, "capNote": "按连接数算，每台约 1,000 万连接"},
+    {"id": "chat1", "type": "service", "label": "单台 Chat Server", "x": 2, "y": 0, "n": 1, "cap": 1600000, "max": 1, "cost": 1500, "capNote": "所有连接都在这台机器内存的 hash map 里，加第二台就找不到接收方的连接"},
+    {"id": "fleet", "type": "service", "label": "Chat Server 集群", "x": 3, "y": 1, "off": true, "n": 2, "cap": 1000000, "max": 300, "cost": 1200, "capNote": "每台约 100 万长连接"},
+    {"id": "seq", "type": "cache", "label": "心跳带序列号：只有落后才同步", "x": 3, "y": 2, "off": true, "n": 2, "max": 2, "hit": 0.98, "cap": 1000000000, "cost": 0, "note": "比对在 Chat Server 上随心跳完成；约 98% 的客户端没漏消息，不用查库"},
+    {"id": "ddb", "type": "db", "label": "DynamoDB（Message / Inbox）", "x": 5, "y": 1, "n": 2, "ha": true, "cap": 25000, "max": 40, "cost": 2000, "capNote": "按 userId 分区，可横向扩；托管多可用区"},
+    {"id": "pubsub", "type": "stream", "label": "Redis Pub/Sub 集群", "x": 6, "y": 0, "off": true, "n": 1, "cap": 100000, "max": 20, "cost": 600, "note": "按 userId 分片，只存订阅关系，不存消息"}
+   ],
+   "upgrades": [
+    {"id": "naive", "label": "L4 后面直接横向加 Chat Server", "desc": "连接分散到多台，什么路由都不做", "off": ["chat1"], "on": ["fleet"], "risk": "收消息的机器不一定持有接收方的连接，实时投递会丢，只能等对方重连查收件箱", "excl": ["chash", "kafka", "pubsub"]},
+    {"id": "chash", "label": "按 userId 一致性哈希分配 Chat Server（ZooKeeper 记录）", "desc": "机器之间两两直连转发消息", "off": ["chat1"], "on": ["fleet"], "cost": 3000, "risk": "机器要两两互连，扩缩容时要迁移连接、双发防丢，容易引发重连惊群", "excl": ["naive", "kafka", "pubsub"]},
+    {"id": "kafka", "label": "每个用户一个 Kafka topic", "desc": "Chat Server 订阅自己上面用户的 topic", "off": ["chat1"], "on": ["fleet"], "cost": 80000, "risk": "十亿个 topic、每个约 50 KB 元数据，Kafka 不是为此设计的", "excl": ["naive", "chash", "pubsub"]},
+    {"id": "pubsub", "label": "Chat Server 集群 + Redis Pub/Sub 按 userId 路由", "desc": "先落库，再发布到收件人的 channel", "off": ["chat1"], "on": ["fleet", "pubsub"], "excl": ["naive", "chash", "kafka"]},
+    {"id": "seq", "label": "心跳里捎带每用户序列号", "desc": "客户端发现落后才同步，不再定时查收件箱", "on": ["seq"]}
+   ],
+   "rubric": {
+    "answer": "按 ×200 看：2 亿个长连接，单台 160 万的 Chat Server 差两个数量级，必须横向扩；但一扩开，消息就可能落在没有接收方连接的机器上，所以要加路由：Redis Pub/Sub 按 userId 订阅，先写 Message + Inbox 再发布，at-most-once 靠 Inbox 兜底（一致性哈希要机器两两互连、扩缩容麻烦；每用户一个 Kafka topic 撑不住十亿 topic）。Chat Server 按每台 100 万连接要约 200 台（消息也走它，实际 201 台），约 $241K；L4 按每台 1,000 万连接要 21 台。消息 10 万条/s，Pub/Sub 单实例刚好够，开 2 个防单点。定时补漏 2 亿 ÷ 30 秒 ≈ 670 万次/s，DynamoDB 每单元 2.5 万、40 个也只有 100 万，扛不住；改成心跳捎带序列号，只有约 2% 落后的客户端才查库，剩约 13 万次/s，加上 10 万次/s 消息写，约 10 个单元。总成本约 $271K。",
+    "must": [
+     "算出 2 亿连接 ÷ 每台 100 万 ≈ 200 台 Chat Server，并指出单机 hash map 扩开后要解决跨机路由",
+     "选 Pub/Sub 按 userId 路由，说出先落库再发布、at-most-once 由 Inbox 兜底",
+     "算出定时补漏约 670 万次/s 超过数据库上限，用心跳带序列号把查库降到约 2%",
+     "给 Pub/Sub、L4 留副本，消除单点"
+    ],
+    "traps": [
+     "直接横向加 Chat Server，不处理接收方连在哪台",
+     "每用户一个 Kafka topic"
+    ]
+   }
+  }
+ ]
+}

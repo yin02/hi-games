@@ -1,0 +1,597 @@
+{
+ "key": "sd__deep-dives__dynamodb",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "DynamoDB",
+ "title_zh": "DynamoDB",
+ "level": "medium",
+ "brief": "DynamoDB 什么都能扛，前提是 partition key 选得对：每个分区只有 3,000 RCU / 1,000 WCU，同一个 key 永远落在同一个分区，加表容量救不了热 key。面试里要会用这几个数字算出热分区、算出成本，并清楚 GSI 只有最终一致、强一致读要两倍 RCU、DAX 只缓存最终一致读这些边界。",
+ "challenges": [
+  {
+   "id": "ddbd-01",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：视频播放数存在 DynamoDB，item 的 partition key 是 video_id，每次播放 UpdateItem ADD views 1。某个首映视频峰值每秒 5 万次播放。",
+   "ask": "先写估算：①这个 item 需要多少 WCU，超过单分区上限多少倍？②把表的预置容量调大能不能解决？③你怎么改，改完读播放数要付出什么代价？",
+   "answer": "①每次写不到 1KB 也按 1 WCU 算，5 万次/s = 5 万 WCU；单分区上限 1,000 WCU，超了 50 倍。②不能：同一个 partition key 永远哈希到同一个分区，表总容量加再多也分不到这个 key 上，切 on-demand 也一样受单分区上限约束。③两条路：写分片——key 改成 video_id#0…#N，N 至少 50，留余量取 64–100，读播放数时要读 N 个 item 求和；或者先聚合再写——按 video_id 在内存/流里攒 1 秒，每秒只写一次 ADD 5 万，WCU 从 5 万降到个位数，代价是计数有秒级延迟、聚合器崩溃要能从流里重放。",
+   "must": [
+    "算出 5 万 WCU，是单分区 1,000 WCU 的 50 倍",
+    "说明同一个 key 只落在一个分区，加表容量或切 on-demand 都没用",
+    "给出写分片（至少 50 个后缀）或先聚合再写，并说出读放大/延迟的代价"
+   ],
+   "bonus": [
+    "指出写分片不省钱（WCU 总量不变），聚合才省钱",
+    "聚合器要在写入成功后再提交流的 offset，崩溃可重放"
+   ],
+   "traps": [
+    "以为 DynamoDB 自动拆分区能把单个 key 拆开",
+    "以为小于 1KB 的写只算零点几个 WCU"
+   ],
+   "pushback": "写分片后，首页每秒 10 万次读这个视频的播放数，读的成本变成多少？",
+   "diff": 2,
+   "num": {
+    "value": 50,
+    "unit": "倍（超过单分区写上限多少）",
+    "tol": 0.2,
+    "facts": [
+     "首映视频峰值每秒 5 万次 +1",
+     "每次写不到 1KB 也按 1 WCU",
+     "单分区上限 1,000 WCU"
+    ]
+   }
+  },
+  {
+   "id": "ddbd-02",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：全站视频播放事件每秒 1,000 万次，你打算每次播放都直接写 DynamoDB。预置容量大约 $0.00065 每 WCU·小时。",
+   "ask": "先写估算：①至少要多少个分区的写容量？②一天光写入要花多少钱？③这个数字怎么改变你的设计？",
+   "answer": "①每次写至少 1 WCU，1,000 万 WCU ÷ 每分区 1,000 WCU ≈ 1 万个分区。②1,000 万 × $0.00065 × 24 ≈ $15.6 万/天，一个月近 $500 万，on-demand 更贵。③这个量级不能「每个事件写一次」：先在流（Kinesis/Kafka）里按 video_id 聚合，每个视频每秒或每分钟写一次累加值，写入次数从事件数降到活跃视频数；原始事件进对象存储做离线分析。几十万写/s 以上时 DynamoDB 的按请求计费会让成本压过它的便利，这时要么聚合，要么考虑自建的写优化存储。",
+   "must": [
+    "算出约 1 万个分区的写容量",
+    "算出约 $15 万/天（每月几百万美元）的量级",
+    "由成本推出：先聚合再写，写入次数降到活跃 key 数量级"
+   ],
+   "bonus": [
+    "指出原始事件放对象存储/数据仓库做分析",
+    "说出高写入量时 DynamoDB 成本是选型的限制条件"
+   ],
+   "traps": [
+    "算成每月几百美元，量级差几个数量级",
+    "觉得切 on-demand 会更便宜"
+   ],
+   "pushback": "聚合成每分钟写一次，用户看到的播放数最多滞后多久？可以接受吗？",
+   "diff": 2,
+   "num": {
+    "value": 156,
+    "unit": "千美元/天",
+    "tol": 0.3,
+    "facts": [
+     "每秒 1,000 万次写",
+     "每次写至少 1 WCU",
+     "预置 $0.00065 每 WCU·小时，按 24 小时算"
+    ]
+   }
+  },
+  {
+   "id": "ddbd-03",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：做 Yelp。候选人把商家信息和它所有评论都塞进一个 item，热门商家的 item 有 300 KB。商家卡片只要名字和地址，他用 ProjectionExpression 只取这两个字段，读用最终一致。",
+   "ask": "先写估算：①读一次这个商家卡片消耗多少 RCU？②一个热门商家的卡片每秒最多能读多少次？③怎么改？",
+   "answer": "①ProjectionExpression 只减少网络传输，RCU 仍按整个 item 算：300 KB ÷ 4 KB = 75 个单位，最终一致每单位 0.5 RCU → 37.5 RCU/次。②一个 item 只在一个分区，单分区 3,000 RCU ÷ 37.5 ≈ 80 次/s——热门商家页面每秒几百人看就被限流。③把评论拆到单独的 reviews 表（partition key = business_id，sort key = 评论 ID 或时间），商家 item 只剩约 1–2 KB，一次读 0.5 RCU，同一个分区就能扛约 6,000 次/s；再加 DAX 挡热门商家的重复读。",
+   "must": [
+    "指出 ProjectionExpression 不减少 RCU，按整个 item 大小计费",
+    "算出每次约 37.5 RCU、单个热门商家最多约 80 次/s",
+    "改法：把评论拆成单独的表，让常读的 item 变小"
+   ],
+   "bonus": [
+    "提到 item 上限 400KB，这个设计迟早写不进去",
+    "热门商家的读再加 DAX"
+   ],
+   "traps": [
+    "以为只取两个字段就只按两个字段的字节计费",
+    "忘了最终一致读是 0.5 RCU 每 4KB"
+   ],
+   "pushback": "评论表里一个超热门商家有上百万条评论，分页读最新评论会有热分区吗？",
+   "diff": 2,
+   "num": {
+    "value": 80,
+    "unit": "次/秒（单个热门商家卡片的读上限）",
+    "tol": 0.3,
+    "facts": [
+     "item 大小 300 KB",
+     "最终一致读每 4KB 0.5 RCU",
+     "单分区上限 3,000 RCU"
+    ]
+   }
+  },
+  {
+   "id": "ddbd-04",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：群聊消息表 partition key 是 chat_id、sort key 是 message_id。现在要加一个页面：「我在所有群里发过的消息」，按时间倒序。",
+   "ask": "选一个方案，并说明它为什么比其它几个好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Scan 整张表，用 FilterExpression 过滤 sender_id",
+     "tier": "bad",
+     "why": "每次都读全表、按读取量计费，表越大越慢越贵"
+    },
+    {
+     "id": "b",
+     "text": "建一个 LSI，sort key 用 sender_id",
+     "tier": "bad",
+     "why": "LSI 的 partition key 仍是 chat_id，只能在一个群内排序，跨不了群；而且只能建表时定义"
+    },
+    {
+     "id": "c",
+     "text": "建一个 GSI，partition key 是 sender_id，sort key 是 message_id",
+     "tier": "great",
+     "why": "按发送者重新分区，一次 Query 拿到跨群的消息且有序，可以随时加"
+    },
+    {
+     "id": "d",
+     "text": "应用层每条消息再写一份到 messages_by_sender 表",
+     "tier": "good",
+     "why": "能实现，但双写的一致性和失败重试都得自己处理，GSI 由 DynamoDB 自动维护"
+    }
+   ],
+   "correct": "c",
+   "answer": "要按非主键属性跨分区查询，就是 GSI 的场景：GSI 是一张独立分区的内部表，用 sender_id 做 partition key、message_id 做 sort key，一次 Query 拿到有序结果。代价：GSI 异步更新、只支持最终一致读，有独立的读写容量，每次主表写入都多一份索引写入成本。LSI 只能换 sort key 不能换 partition key，而且必须建表时就定。",
+   "must": [
+    "跨 chat_id 按发送者查询需要换 partition key，所以是 GSI 不是 LSI",
+    "Scan 读全表，成本和延迟随表增长",
+    "说出 GSI 的代价：异步更新只能最终一致、额外的写入成本"
+   ],
+   "bonus": [
+    "提到 LSI 必须建表时定义、单 partition key 10GB 上限"
+   ],
+   "traps": [
+    "以为 LSI 可以换 partition key",
+    "以为 FilterExpression 能减少 RCU"
+   ],
+   "pushback": "某个机器人账号每秒发几千条消息，这个 GSI 会出什么问题？",
+   "diff": 1
+  },
+  {
+   "id": "ddbd-05",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你的订票系统用 DynamoDB，为了避免读到旧数据，你说「所有读都用 ConsistentRead=true」。为什么不呢？",
+   "ask": "说出全部强一致读的代价，以及你会怎么划分。",
+   "answer": "强一致读每 4KB 消耗 1 RCU，是最终一致的两倍，延迟也略高，因为必须路由到分区的 leader；GSI 根本不支持强一致读；DAX 也不缓存强一致读，会直接透传到表。所以不该全局打开。一致性是按请求选的：「这个座位还在不在」这种下单前的检查用强一致读或条件写/事务；浏览列表、详情页这种读多、能容忍几百毫秒滞后的路径用默认的最终一致，还能走 DAX。",
+   "must": [
+    "强一致读消耗两倍 RCU、只走 leader",
+    "GSI 不支持强一致，DAX 不缓存强一致读",
+    "按请求划分：关键检查用强一致/条件写，浏览路径用最终一致"
+   ],
+   "bonus": [
+    "提到真正防超卖靠条件写或 TransactWriteItems，而不是强一致读"
+   ],
+   "traps": [
+    "以为一致性是表级别的配置",
+    "以为强一致读就能防止并发超卖"
+   ],
+   "pushback": "强一致读到「座位空闲」，下一毫秒别人就订走了，你怎么保证不超卖？",
+   "diff": 2
+  },
+  {
+   "id": "ddbd-06",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人这样保证邮箱唯一：\n1. users 表 partition key 是 user_id，在 email 上建了 GSI\n2. 注册时先在 GSI 上 Query 这个 email\n3. 查不到就 PutItem 新用户",
+   "ask": "指出问题、后果、怎么修。",
+   "answer": "两个坑叠在一起：先查后写本身不是原子的，两个并发注册都会通过检查；而 GSI 是异步更新的、只支持最终一致读，刚写进去的用户可能几百毫秒内在 GSI 里查不到，连串行的两次注册都可能撞。后果是同一个邮箱出现两个账号。修法：用一个以 email 为 partition key 的唯一性 item，用 TransactWriteItems 同时写用户 item 和 email item，email 那条带 attribute_not_exists 条件，任何一条失败整个事务回滚。",
+   "must": [
+    "GSI 异步更新、只能最终一致读，刚写的数据可能查不到",
+    "先查后写不原子，并发下都会通过",
+    "修法：以 email 为主键的条件写（attribute_not_exists），配合事务同时写用户"
+   ],
+   "bonus": [
+    "提到 TransactWriteItems 最多 100 个 item、可跨表"
+   ],
+   "traps": [
+    "说在 GSI 上用强一致读就行（GSI 不支持）"
+   ],
+   "pushback": "用户改邮箱时，这套唯一性 item 要怎么维护？",
+   "diff": 2
+  },
+  {
+   "id": "ddbd-07",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人的商品详情：\n1. API 读写都通过 DAX 客户端\n2. 另有一个夜间批处理 Lambda，用普通 DynamoDB SDK 直接批量改价\n3. 第二天早上，很多用户看到的还是旧价格，过了很久才变",
+   "ask": "指出原因，并给出修法。",
+   "answer": "DAX 是读穿/写穿缓存，只有经过 DAX 的写才会让它的缓存失效。批处理绕过 DAX 直接写表，DAX 里缓存的旧 item 和旧 query 结果会一直留到 TTL 过期或被淘汰，所以用户看到旧价格。修法：让批处理也通过 DAX 客户端写；或者用 DynamoDB Streams 捕获变更再主动刷新/失效缓存；或者把 DAX 的 TTL 调短，接受更多回源。价格这类敏感数据还可以在下单时用强一致读核对（DAX 会直接透传强一致读）。",
+   "must": [
+    "DAX 只对经过它的写自动失效，绕过 DAX 的写会留下旧缓存",
+    "旧数据要等 TTL 过期或被淘汰才消失",
+    "修法：所有写都走 DAX，或用 Streams 触发失效，或缩短 TTL"
+   ],
+   "bonus": [
+    "下单时用强一致读核对价格，DAX 不缓存强一致读"
+   ],
+   "traps": [
+    "以为 DAX 能自动感知表上所有变化"
+   ],
+   "pushback": "缩短 TTL 会让表的 RCU 压力怎样变化？你怎么估？",
+   "diff": 2
+  },
+  {
+   "id": "ddbd-08",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：消息表 partition key 是 chat_id，sort key 用什么？要按时间排序翻页，而且不能有主键冲突。",
+   "ask": "选一个，并说明它为什么比其它几个好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "created_at，毫秒时间戳",
+     "tier": "bad",
+     "why": "同一毫秒两条消息主键相同，后写的会覆盖先写的"
+    },
+    {
+     "id": "b",
+     "text": "UUID v7 或 Snowflake ID",
+     "tier": "great",
+     "why": "前缀是时间，按字符串/数值就能排序，而且唯一，不需要中心协调"
+    },
+    {
+     "id": "c",
+     "text": "随机 UUID v4",
+     "tier": "bad",
+     "why": "唯一但无序，按 sort key 翻页得到的不是时间顺序"
+    },
+    {
+     "id": "d",
+     "text": "单独一个 counter item，每条消息原子 +1 拿全局序号",
+     "tier": "bad",
+     "why": "所有写都要先打同一个 item，变成全局热分区，1,000 WCU 封顶"
+    }
+   ],
+   "correct": "b",
+   "answer": "sort key 要同时满足有序和唯一。UUID v7 / Snowflake / ULID 都是时间在前、随机或机器号在后，天然按时间排序且不会撞；UUID v7 还不像 v1 那样暴露 MAC 地址。时间戳会撞，UUID v4 无序，全局计数器把所有写都压到一个 item 上。",
+   "must": [
+    "sort key 需要同时有序且唯一",
+    "时间戳会冲突覆盖，全局计数器 item 是热分区"
+   ],
+   "bonus": [
+    "提到 UUID v7 优于 v1：不暴露 MAC 地址"
+   ],
+   "traps": [
+    "用时间戳并认为毫秒精度不会撞"
+   ],
+   "pushback": "多台服务器时钟不完全同步，Snowflake ID 排序会出什么小问题？能接受吗？",
+   "diff": 1
+  },
+  {
+   "id": "ddbd-09",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：商品主数据在 DynamoDB，搜索要用 Elasticsearch。怎么让 Elasticsearch 跟上 DynamoDB 的变化？",
+   "ask": "选一个方案，并说明理由和代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "应用写 DynamoDB 成功后，再同步写一次 Elasticsearch",
+     "tier": "bad",
+     "why": "双写：第二步失败或进程崩溃就永久不一致，还拖慢写请求"
+    },
+    {
+     "id": "b",
+     "text": "每小时 Scan 整张表，全量重建索引",
+     "tier": "bad",
+     "why": "最多滞后一小时，而且每次 Scan 都在烧整张表的 RCU"
+    },
+    {
+     "id": "c",
+     "text": "开 DynamoDB Streams，由 Lambda 消费变更记录写入 Elasticsearch",
+     "tier": "great",
+     "why": "CDC：每次插入/更新/删除都会进流，可重试，秒级同步，不影响写路径"
+    }
+   ],
+   "correct": "c",
+   "answer": "用 Streams 做 CDC：表上每个变更都被记录下来，Lambda 消费后写入 Elasticsearch，失败可以重试，写路径不受影响，延迟通常是秒级。代价：搜索结果是最终一致的；消费者要幂等（同一条变更可能重复投递）。需要进数据仓库分析时，走 Kinesis Data Streams 再接 Firehose。",
+   "must": [
+    "Streams 捕获所有变更，异步同步，不拖慢写路径",
+    "双写有部分失败导致永久不一致的问题",
+    "说出代价：搜索最终一致、消费者要幂等"
+   ],
+   "bonus": [
+    "提到 Firehose 不能直接读 DynamoDB Streams，要经过 Kinesis 或 Lambda"
+   ],
+   "traps": [
+    "认为双写加 try/catch 就能保证一致"
+   ],
+   "pushback": "Lambda 消费出错卡住了一个小时，恢复后怎么保证 Elasticsearch 里没有乱序覆盖？",
+   "diff": 1
+  },
+  {
+   "id": "ddbd-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：下单要同时扣库存、建订单、扣用户余额，三张表。你选了 DynamoDB——NoSQL 不是没有事务吗？",
+   "ask": "回应这个质疑，并说出这个方案的边界。",
+   "answer": "DynamoDB 现在支持 TransactWriteItems：一个事务最多 100 个 item、可以跨多张表，提供可串行化隔离，配合条件表达式（库存 >= 1、余额足够）要么全成要么全不成。所以三张表各写一个 item 完全可以。边界：单事务上限 100 个 item；事务比普通写更贵、更慢；它不能替代灵活查询——如果后面还要做多表 JOIN、ad-hoc 报表，或者大量依赖 GSI/LSI，那关系型数据库（Postgres）更合适。",
+   "must": [
+    "说出 TransactWriteItems 支持跨表原子写、可串行化",
+    "配合条件表达式保证库存/余额不出错",
+    "说出边界：单事务最多 100 个 item，不能替代 JOIN/ad-hoc 查询"
+   ],
+   "bonus": [
+    "提到热门商品库存 item 同样受单分区写上限约束"
+   ],
+   "traps": [
+    "仍然坚持「DynamoDB 不支持事务」"
+   ],
+   "pushback": "秒杀时一个商品每秒几万次下单，这个事务会卡在哪里？",
+   "diff": 2
+  },
+  {
+   "id": "ddbd-11",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：群聊表明天上线（partition key chat_id，sort key message_id）。产品现在说：①群里要能按附件数排序找消息；②以后可能要按用户查所有消息；③可能还有我们没想到的查询。",
+   "ask": "写出你今天建表时要定下哪些索引、哪些可以以后再加，并说清理由和限制。",
+   "answer": "①在同一个群内换排序维度，用 LSI（partition key 仍是 chat_id，sort key 换成 num_attachments），它支持强一致读、和主表同步更新；但 LSI 只能建表时定义、以后删不掉，同一个 partition key 下数据总量上限 10GB，还和主表共用容量——所以必须今天就定。②按用户查是换 partition key，用 GSI，可以上线后随时加。③未知查询不要预先堆索引：每个索引都增加写入成本，最多 5 个 LSI、20 个 GSI；如果发现需要很多索引和 ad-hoc 查询，说明访问模式不适合 DynamoDB，应考虑 Postgres。",
+   "must": [
+    "群内按附件数排序用 LSI，且必须建表时定义",
+    "说出 LSI 的限制：单 partition key 10GB 上限、和主表共享容量",
+    "按用户查用 GSI，可以以后再加；不要为未知查询预建索引"
+   ],
+   "bonus": [
+    "指出大量索引需求是该换关系型数据库的信号",
+    "说出 LSI 最多 5 个、GSI 最多 20 个"
+   ],
+   "traps": [
+    "以为 LSI 以后也能随时加",
+    "给每个属性都建 GSI"
+   ],
+   "pushback": "一个超大群的消息加 LSI 后超过 10GB 会怎样？你怎么提前避免？",
+   "diff": 2
+  },
+  {
+   "id": "ddbd-12",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "DynamoDB 的强一致读为什么能保证读到最新写入？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "它会同时读三个副本，取时间戳最新的那个"
+    },
+    {
+     "id": "b",
+     "text": "它被路由到分区的 leader，所有写都先经过 leader"
+    },
+    {
+     "id": "c",
+     "text": "它先去 DAX 查最新值"
+    },
+    {
+     "id": "d",
+     "text": "它会等全局所有 GSI 都更新完"
+    }
+   ],
+   "correct": "b",
+   "answer": "每个分区是一主两从的 Multi-Paxos 复制组，写由 leader 处理、多数派持久化后确认。强一致读直接找 leader，所以一定有最新值；最终一致读可以落到任意副本，可能稍旧但更便宜（0.5 RCU 每 4KB）。",
+   "must": [
+    "强一致读路由到 leader，leader 处理所有写"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "ddbd-sb1",
+   "kind": "flow",
+   "title": "首映夜的热 key",
+   "brief": "面试官：播放数存在 DynamoDB，partition key 是 video_id，每次播放 UpdateItem +1。今晚有个大首映，所有流量会到平时的 ×50，而且几乎都压在这一个视频上：它的播放 +1 和播放数读取都打同一个 item。把设计改到能扛住 ×50，月预算 $20K。改完写清楚瓶颈在哪个分区、你用了什么、数字怎么算的。",
+   "facts": [
+    "平时：首映视频 +1 800/s，其他视频 +1 400/s，读首映视频播放数 2,000/s",
+    "首映当晚 ×50",
+    "单分区上限 1,000 WCU / 3,000 RCU",
+    "写不到 1KB 也算 1 WCU；最终一致读每 4KB 0.5 RCU，强一致读 1 RCU",
+    "每 1,000 WCU 预置约 $475/月",
+    "月预算 $20K"
+   ],
+   "target": 50,
+   "budget": 20000,
+   "classes": [
+    {
+     "id": "hotw",
+     "label": "首映视频 +1",
+     "rate": 800,
+     "path": [
+      "users",
+      "api",
+      "agg",
+      "hotW"
+     ]
+    },
+    {
+     "id": "tailw",
+     "label": "其他视频 +1",
+     "rate": 400,
+     "path": [
+      "users",
+      "api",
+      "tbl"
+     ]
+    },
+    {
+     "id": "hotr",
+     "label": "读首映播放数",
+     "rate": 2000,
+     "path": [
+      "users",
+      "api",
+      "dax",
+      "hotR"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "计数 API",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 5000,
+     "max": 60,
+     "cost": 150,
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "agg",
+     "type": "cache",
+     "label": "Kinesis + 计数聚合器",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 15000,
+     "hit": 0.999,
+     "max": 10,
+     "cost": 400,
+     "note": "按 video_id 开 1 秒窗口累加，每个实例每秒只写一次 ADD n；这里的命中率 = 被合并掉的写入比例。写成功后才提交 Kinesis 位点，崩溃可重放",
+     "capNote": "每个实例每秒约消费 1.5 万条事件"
+    },
+    {
+     "id": "dax",
+     "type": "cache",
+     "label": "DAX",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "n": 3,
+     "cap": 50000,
+     "hit": 0.95,
+     "max": 10,
+     "cost": 600,
+     "note": "读穿/写穿缓存，只缓存最终一致读；强一致读会直接透传到表"
+    },
+    {
+     "id": "hotW",
+     "type": "db",
+     "label": "首映视频所在分区（写）",
+     "x": 5,
+     "y": 0,
+     "n": 1,
+     "cap": 1000,
+     "max": 1,
+     "cost": 475,
+     "ha": true,
+     "capNote": "单分区上限 1,000 WCU；同一个 video_id 永远落在这个分区，加表容量分不到它头上",
+     "note": "三个 AZ 三副本，不是单点"
+    },
+    {
+     "id": "tbl",
+     "type": "db",
+     "label": "其他分区（长尾视频）",
+     "x": 5,
+     "y": 1,
+     "n": 1,
+     "cap": 1000,
+     "max": 40,
+     "cost": 475,
+     "ha": true,
+     "capNote": "每个分区 1,000 WCU；加实例 = 调高表的预置 WCU，DynamoDB 自动拆分区",
+     "note": "按预置 WCU 计费，每 1,000 WCU 约 $475/月"
+    },
+    {
+     "id": "hotR",
+     "type": "db",
+     "label": "首映视频所在分区（读）",
+     "x": 5,
+     "y": 2,
+     "n": 1,
+     "cap": 6000,
+     "max": 1,
+     "cost": 285,
+     "ha": true,
+     "capNote": "单分区上限 3,000 RCU；item 不到 4KB，最终一致读 0.5 RCU/次，折合约 6,000 次/s"
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "agg",
+     "label": "热门 key 走 Kinesis + 聚合器，1 秒合并一次再写",
+     "desc": "首映视频的 +1 先进流，按 video_id 累加后每秒写一次",
+     "on": [
+      "agg"
+     ]
+    },
+    {
+     "id": "shard",
+     "label": "video_id 加随机后缀 #0–#9 写分片",
+     "desc": "写分散到 10 个子 key，读播放数时读 10 个 item 求和",
+     "set": {
+      "hotW": {
+       "cap": 10000,
+       "cost": 4750,
+       "capNote": "10 个子 key 落到约 10 个分区，合计约 1 万 WCU；WCU 总量不变，钱一分没省"
+      }
+     }
+    },
+    {
+     "id": "dax",
+     "label": "开 DAX 缓存读",
+     "desc": "播放数的读先查 DAX，命中就不打表",
+     "on": [
+      "dax"
+     ]
+    },
+    {
+     "id": "ondemand",
+     "label": "表切到 on-demand 计费",
+     "desc": "按请求付费，流量涨了自动扩",
+     "cost": 3000
+    },
+    {
+     "id": "strong",
+     "label": "播放数改用强一致读（ConsistentRead=true）",
+     "desc": "保证用户看到的是最新播放数",
+     "set": {
+      "dax": {
+       "hit": 0,
+       "note": "强一致读 DAX 不缓存，全部透传到表"
+      },
+      "hotR": {
+       "cap": 3000,
+       "capNote": "强一致读每 4KB 1 RCU，单分区只剩约 3,000 次/s"
+      }
+     }
+    }
+   ],
+   "rubric": {
+    "answer": "先按 ×50 看：首映视频 +1 到 4 万/s，全打在同一个 video_id 上，单分区 1,000 WCU，差 40 倍；同一个 key 永远落在同一个分区，切 on-demand 或者调高表容量都分不到它头上。写分片 #0–#9 只到 1 万 WCU，要 40 个以上后缀才够，读还要 scatter-gather，而且 4 万 WCU 一个月约 $19K，钱一分没省。正解是先聚合：首映的 +1 进 Kinesis，聚合器按 video_id 每秒合并一次，4 万次/s 变成每个实例每秒 1 次写，WCU 几乎为零；聚合器 4 万 ÷ 1.5 万 ≈ 3 个实例。读播放数 10 万/s 打同一个 item，单分区最终一致读约 6,000 次/s，开 DAX 命中 95% 后只剩 5,000 次/s 落表；不能改强一致读——RCU 翻倍而且 DAX 不缓存。长尾视频 2 万写/s 分布均匀，调到约 20 个分区的 WCU（约 $9.5K）。API 总量 16 万/s ÷ 5,000 ≈ 32 台。合计约 $18K。代价：播放数有约 1 秒延迟；聚合器要写成功后才提交 Kinesis 位点，否则崩溃会丢计数。",
+    "must": [
+     "指出热点是单个 video_id 所在分区：×50 时 4 万 WCU vs 单分区 1,000 WCU，并说明切 on-demand / 加表容量无效",
+     "用聚合（或足够多后缀的写分片）解决写热点，并用数字比较两者：分片 10 个后缀只到 1 万 WCU、WCU 成本不降",
+     "读热点用 DAX 挡住：10 万读/s vs 单分区约 6,000 次最终一致读，并说明不能用强一致读（RCU 翻倍、DAX 不缓存）",
+     "算出长尾分区数（约 20）、聚合器（约 3）和 API（约 32）的规模，并说出计数延迟的代价"
+    ],
+    "traps": [
+     "以为切 on-demand 或调高整表 WCU 就能解决单个热 key",
+     "为了「准确」把读改成强一致，结果读分区先垮"
+    ]
+   }
+  }
+ ]
+}

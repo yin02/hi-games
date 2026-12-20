@@ -1,0 +1,668 @@
+{
+ "key": "sd__deep-dives__time-series-databases",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "Time Series Databases",
+ "title_zh": "时序数据库",
+ "level": "medium",
+ "brief": "时序库快 10–100 倍，靠的是对数据的强假设：只追加、按时间写、相邻值相近、tag 基数低。会用的人先拿写入速率 × 保留期算出数据量，再用追加写 + 批量写扛住写入、用按时间分区和降采样管住存储；而一旦 tag 基数爆炸或要跨海量 series 排序聚合，这些假设全部失效，它反而比通用数据库更差。",
+ "challenges": [
+  {
+   "id": "tsdb-01",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：给一家云厂商做监控。10 万台服务器，每台上报 5 个指标（CPU、内存、磁盘 IO、网络……），每 10 秒报一次。用户要看看板、配告警、查过去一周的数据。你第一反应是建一张 Postgres 表 metrics(timestamp, host, metric_name, value)。",
+   "ask": "先算写入速率（点/秒）和每天的点数，再估一下这张 Postgres 表一天涨多少，最后说这些数字怎么改变你的选型。",
+   "answer": "10 万 × 5 ÷ 10 s = 5 万点/秒，一天 5 万 × 86,400 ≈ 43 亿点，一周约 300 亿行。Postgres 每行反复存 host 和 metric_name 字符串，加上行头约 50–100 B，按 75 B 算一天约 320 GB，再加索引更多；而真正的信息只是一个时间戳加一个 float，16 B。写入侧：单机 Postgres 逐行 INSERT、带几个索引大概几千到一万 TPS，5 万/秒（突发更高）差 5–10 倍，索引越多写得越慢。所以要么批量写入 + 按时间分区硬撑，要么上时序库：追加写、列式按 series 存、压缩到每点 1–2 字节，一天只剩几 GB。",
+   "must": [
+    "算出 5 万点/秒、每天约 43 亿点",
+    "估出 Postgres 一天几百 GB（每行 50–100 B），指出真正信息只有约 16 B",
+    "对比单机 Postgres 几千到一万写 TPS，得出逐行写入扛不住，需要批量写/时序库"
+   ],
+   "bonus": [
+    "提到突发（故障时大家同时上报、agent 补发积压）会远高于平均值"
+   ],
+   "traps": [
+    "把 5 万点/秒算成 5 千或 50 万（漏了或多乘了 10 秒）",
+    "说加几个索引就能让 Postgres 扛住"
+   ],
+   "pushback": "如果先不换数据库，只在 Postgres 上做批量 COPY，能撑到多少？瓶颈会转移到哪？",
+   "diff": 1,
+   "num": {
+    "value": 50000,
+    "unit": "点/秒（写入速率）",
+    "tol": 0.2,
+    "facts": [
+     "10 万台服务器",
+     "每台 5 个指标",
+     "每 10 秒上报一次"
+    ]
+   }
+  },
+  {
+   "id": "tsdb-02",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：做「实时 Top K 热门商品」，每次点击都带时间戳，那就是时序数据。为什么不直接上 InfluxDB？",
+   "ask": "说出你会不会用时序库、为什么，以及什么情况下你才会换成时序库。",
+   "answer": "有时间戳不等于需要时序库。时序库擅长的是「按 tag 选出少数几条 series，再在一段时间上聚合」；Top K 要在海量 series（每个商品一条）之间排序、汇总，这恰好是大多数时序库不擅长的，而且商品 id 当 tag 会造成高基数，内存索引爆掉。这里更合适的是流式聚合（计数 + 堆，或 Count-Min Sketch）或 OLAP。总体原则：先把 Postgres / DynamoDB 这类通用方案用到极限，确实撞上写入吞吐或存储瓶颈、而且数据满足低基数 tag、规则采样这些假设时，才引入时序库。",
+   "must": [
+    "指出时序库适合按 tag 选少数 series 做时间聚合，不擅长跨海量 series 排序/汇总",
+    "指出商品 id 作为 tag 会造成基数爆炸",
+    "给出原则：先用通用数据库，遇到真瓶颈且数据符合假设才换专用库"
+   ],
+   "bonus": [
+    "给出替代方案：流式计数 + 堆 / CMS / OLAP"
+   ],
+   "traps": [
+    "认为只要数据带时间戳就该用时序库"
+   ],
+   "pushback": "那监控 10 万台机器的 CPU 呢？这次你为什么愿意上时序库？",
+   "diff": 2
+  },
+  {
+   "id": "tsdb-03",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：每秒要持续写入几十万个指标点，几乎没有更新和删除，读多是「最近一段时间」。存储引擎的写路径你怎么设计？",
+   "ask": "选一个方案，说明它为什么比其它选项好，代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "B-tree 表按 (series, timestamp) 建主键，每个点原地插入到对应位置",
+     "tier": "bad",
+     "why": "每次写都要找页、读、改、写回，是随机 IO，写放大和页分裂会把吞吐压垮"
+    },
+    {
+     "id": "b",
+     "text": "先写 WAL，再写进内存中有序的 memtable，满了顺序刷成不可变的 SSTable，后台 compaction 合并",
+     "tier": "great",
+     "why": "把随机写变成顺序写，写入只碰内存和日志，整理工作挪到后台"
+    },
+    {
+     "id": "c",
+     "text": "每条 series 一个文件，新点直接追加到对应文件末尾",
+     "tier": "good",
+     "why": "单文件是顺序追加，但几百万条 series 就是几百万个文件，整体写入变成在文件之间跳来跳去"
+    },
+    {
+     "id": "d",
+     "text": "全部放进 Redis 的 sorted set，每条 series 一个 key，按时间戳当 score",
+     "tier": "bad",
+     "why": "全内存，一周几百亿点的数据量内存成本不可接受，持久化也弱"
+    }
+   ],
+   "correct": "b",
+   "answer": "LSM：WAL 保证宕机可恢复，memtable 是内存中的有序结构，写入只碰 RAM；满了以后整块顺序刷成有序的 SSTable，不做任何原地修改。SSD 顺序写每秒几十万次，HDD 也有几万次，而随机 IO 在 HDD 上只有一两百次。代价：读可能要查多个 SSTable（读放大），compaction 会把数据反复重写（写放大），所以要配 Bloom filter、块元数据和后台合并。",
+   "must": [
+    "说明追加写把随机 IO 变成顺序 IO，写入不再阻塞在磁盘寻址上",
+    "说出 memtable 有序的原因：刷盘后文件有序，便于范围查和合并",
+    "说出代价：读放大和 compaction 写放大"
+   ],
+   "bonus": [
+    "提到 WAL 负责持久性",
+    "给出顺序 vs 随机 IO 的数量级差别"
+   ],
+   "traps": [
+    "说 LSM 读写都比 B-tree 快"
+   ],
+   "pushback": "compaction 跟不上写入速度时会发生什么？",
+   "diff": 2
+  },
+  {
+   "id": "tsdb-04",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：原始数据每个点是 8 字节时间戳 + 8 字节 double，16 字节。采样间隔固定 10 秒，CPU 这类值相邻两次通常只差零点几。你要把存储压下来，选哪种编码？",
+   "ask": "选一个，说明它利用了数据的什么特性，以及什么情况下它会失效。",
+   "options": [
+    {
+     "id": "a",
+     "text": "时间戳存 delta-of-delta 再做变长编码，数值和前一个值做 XOR，只存有意义的那几位",
+     "tier": "great",
+     "why": "规则间隔让时间戳几乎为 0 bit，相近的 float XOR 后前后大段是 0，平均约 1.4 字节/点"
+    },
+    {
+     "id": "b",
+     "text": "每个数据块整体用 gzip 压缩",
+     "tier": "good",
+     "why": "通用压缩有效果，但没利用时间戳规则和值相近的结构，压缩率和解压速度都不如专用编码"
+    },
+    {
+     "id": "c",
+     "text": "把 double 改存 float32，时间戳改成秒级 int32，每点 8 字节",
+     "tier": "bad",
+     "why": "只省一半还损失精度，没利用任何时序特性"
+    },
+    {
+     "id": "d",
+     "text": "只对 host、metric_name 这类字符串做字典编码，数值照原样存",
+     "tier": "bad",
+     "why": "解决的是行存里重复存标签的问题，数值和时间戳这 16 字节一点没省"
+    }
+   ],
+   "correct": "a",
+   "answer": "时序数据两个强规律：时间戳等间隔，delta 恒为 10、delta-of-delta 几乎全为 0，Gorilla 的实践中平均约 1 bit；相邻值接近，XOR 之后只剩中间几个有效位，平均约 1.37 字节。合起来从 16 字节降到 1–2 字节，约 10 倍。代价和失效条件：采样不规律、值剧烈跳变（比如随机 id、哈希值）时压缩率大幅下降；解码要从块头顺序往后解，不能随机访问单个点，所以按块组织。",
+   "must": [
+    "说明 delta-of-delta 利用了等间隔采样",
+    "说明 XOR 利用了相邻值相近",
+    "说出失效条件：间隔不规律或值跳变大时压缩率下降"
+   ],
+   "bonus": [
+    "给出 16 字节 → 约 1.5 字节的量级"
+   ],
+   "traps": [
+    "以为 float 总要占 8 字节，变长编码没用"
+   ],
+   "pushback": "这种编码为什么要求数据按 series 聚在一起存？如果还是按行混着存呢？",
+   "diff": 2
+  },
+  {
+   "id": "tsdb-05",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：业务又大了：现在有 500 万条 series（10 万台机器 × 50 个指标），每 10 秒一个点，也就是每秒 50 万点。需求方说「所有数据 10 秒精度保留 1 年」。时序库压缩后每点约 2 字节；如果放在普通行存里每行约 75 字节。",
+   "ask": "先算一年全精度要多少存储（压缩后、行存各一个数），再说这个数字让你在需求上做什么动作。",
+   "answer": "一年约 3,150 万秒，50 万 × 3,150 万 ≈ 1.6 × 10¹³ 个点。压缩后 × 2 B ≈ 32 TB；行存 × 75 B ≈ 1.2 PB，差了约 40 倍，这本身就说明为什么要用列式压缩。32 TB 不是不能存，但几乎没人会去看一年前某台机器 10 秒粒度的 CPU，而且查长时间范围要扫的数据量也跟着放大。所以要主动谈需求：最近一周保留原始精度，之后降采样到 5 分钟、1 小时，并问对方能不能接受——提前预见问题、讲清代价、给出替代方案。",
+   "must": [
+    "算出约 1.6 × 10¹³ 个点，压缩后约 30 TB 量级",
+    "算出行存约 1 PB 量级，说明压缩/列式的必要性",
+    "由数字导出动作：和面试官协商分层保留 + 降采样"
+   ],
+   "bonus": [
+    "按时间分区后，过期数据整块删除，保留策略几乎零成本"
+   ],
+   "traps": [
+    "算成 GB 级（漏掉一年的秒数量级）",
+    "直接接受需求，不提降采样"
+   ],
+   "pushback": "如果对方坚持要一年的原始数据用来做容量规划回测，你怎么放才便宜？",
+   "diff": 2,
+   "num": {
+    "value": 32,
+    "unit": "TB（1 年全精度，压缩后）",
+    "tol": 0.3,
+    "facts": [
+     "写入 50 万点/秒",
+     "全精度保留 1 年（约 3,150 万秒）",
+     "压缩后每点约 2 字节"
+    ]
+   }
+  },
+  {
+   "id": "tsdb-06",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人：「指标都在一张大表 metrics 里，只保留 7 天。我每天凌晨跑一个 DELETE FROM metrics WHERE ts < now() - interval '7 days'，在 ts 上有索引，所以删起来很快。」这张表每天进 40 多亿行。",
+   "ask": "指出这个设计的问题、后果，以及怎么修。",
+   "answer": "每天要删 40 多亿行：DELETE 是逐行操作，要走索引、写 WAL、留下大量死元组等 vacuum 回收，跑几个小时，期间和白天 5 万/秒的写入抢 IO 和锁，表和索引还会膨胀。修法是按时间分区：每天（或每小时）一个分区/chunk，写入永远只落在「当前」分区，查询按时间范围只扫相关分区，过期就整块 DROP 掉分区文件，毫秒级完成、不产生垃圾。这是几乎所有时序库（TimescaleDB 的 chunk、Prometheus 的 block）的标准做法，Postgres 也可以用声明式分区实现。",
+   "must": [
+    "指出逐行 DELETE 几十亿行很慢、产生大量 WAL 和死元组/表膨胀，并与写入争资源",
+    "改成按时间分区，过期直接 DROP 整个分区",
+    "说出按时间分区对写入（只写当前分区）和查询（只扫相关分区）的好处"
+   ],
+   "bonus": [
+    "提到 Postgres 原生分区或 TimescaleDB chunk 就能做到"
+   ],
+   "traps": [
+    "说改成每小时删一次、分批删就解决了"
+   ],
+   "pushback": "分区粒度选一天还是一小时？分区太多有什么坏处？",
+   "diff": 1
+  },
+  {
+   "id": "tsdb-07",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：好，按你说的降采样。还是 500 万条 series、每 10 秒一点、压缩后每点 2 字节。策略：原始精度保留 7 天，5 分钟粒度保留 30 天，1 小时粒度保留 1 年。每个 rollup 点存 min / max / sum / count，约 16 字节。",
+   "ask": "先算三层各要多少存储、加起来多少，和一年全精度（约 32 TB）比一比；再说降采样的代价。",
+   "answer": "原始 7 天：50 万点/秒 × 60.48 万秒 ≈ 3 × 10¹¹ 点 × 2 B ≈ 600 GB。5 分钟 30 天：每条 series 每天 288 点 × 30 天 × 500 万 ≈ 4.3 × 10¹⁰ × 16 B ≈ 690 GB。1 小时 1 年：24 × 365 × 500 万 ≈ 4.4 × 10¹⁰ × 16 B ≈ 700 GB。合计约 2 TB，比 32 TB 小约 16 倍；查「上个月平均 CPU」读 5 分钟表，比读 10 秒原始数据少 30 倍。代价：老数据的细节永久丢了（5 分钟平均会抹平十几秒的尖刺，所以要存 max 而不只是 avg）；后台要持续算 rollup，多一份写放大；告警和排障只能在 7 天窗口内看到原始精度。",
+   "must": [
+    "三层分别算出约 600 GB / 700 GB / 700 GB 量级，合计约 2 TB",
+    "和 32 TB 对比得出约一个数量级的节省",
+    "说出代价：细节丢失（要存 min/max 防尖刺被抹平）和后台计算的写放大"
+   ],
+   "bonus": [
+    "说出查询会按时间范围自动选对应粒度的表"
+   ],
+   "traps": [
+    "以为 rollup 点和原始点一样只占 2 字节",
+    "只存 avg，导致看不到历史尖刺"
+   ],
+   "pushback": "rollup 是写入时流式算还是定时批量算？迟到的数据怎么办？",
+   "diff": 3,
+   "num": {
+    "value": 2,
+    "unit": "TB（三层合计）",
+    "tol": 0.35,
+    "facts": [
+     "500 万条 series，每 10 秒一点，压缩后 2 字节/点",
+     "rollup 点存 min/max/sum/count，约 16 字节",
+     "原始保留 7 天，5 分钟粒度 30 天，1 小时粒度 1 年"
+    ]
+   }
+  },
+  {
+   "id": "tsdb-08",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：运维总监每天早上打开一个看板：「过去 12 个月，每个 region 每天的平均 CPU 和峰值 CPU」。现在这个查询要扫一年的 10 秒原始数据，跑好几分钟。",
+   "ask": "选一个方案，说明为什么，以及代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "把查询结果放进 Redis 缓存，TTL 一天",
+     "tier": "bad",
+     "why": "第一次和每次缓存过期后仍然要扫一年原始数据，换个时间范围或 region 就又失效"
+    },
+    {
+     "id": "b",
+     "text": "多加几个只读副本分摊查询",
+     "tier": "bad",
+     "why": "单个查询要扫的数据量一点没变，还是几分钟"
+    },
+    {
+     "id": "c",
+     "text": "后台持续把原始数据降采样成 1 小时粒度的 rollup（存 min/max/sum/count），看板查 rollup 表",
+     "tier": "great",
+     "why": "预聚合后一年只有 8,760 个点/series，查询直接读结果，avg 和峰值都能算"
+    },
+    {
+     "id": "d",
+     "text": "查询时只随机抽 1% 的原始点来算平均",
+     "tier": "good",
+     "why": "平均值大致对，但峰值会被漏掉，而且仍然要在一年的数据里定位抽样点"
+    }
+   ],
+   "correct": "c",
+   "answer": "这是典型的「长时间范围的聚合查询」，答案是预计算：后台把 10 秒数据滚成 1 小时 rollup，每个点存 min/max/sum/count，avg = sum/count、峰值 = max，一年每条 series 只有 8,760 个点，比原始的 315 万点少 360 倍。缓存和加副本都没减少单次要扫的数据量；抽样会丢峰值。代价：要多存一份、后台要持续计算，且只能回答 rollup 里预先存的那几种聚合。",
+   "must": [
+    "指出瓶颈是单次查询要扫的数据量，缓存/加副本解决不了",
+    "用预聚合 rollup 把扫描量降两个数量级以上",
+    "说明 rollup 要存 min/max/sum/count 才能同时回答平均和峰值"
+   ],
+   "bonus": [
+    "能算出 315 万点 → 8,760 点，约 360 倍"
+   ],
+   "traps": [
+    "说 rollup 只存 avg 就够了"
+   ],
+   "pushback": "总监问「去年 3 月 5 号下午 2 点那次故障，CPU 到底冲到多少」，你的 rollup 能回答吗？",
+   "diff": 2
+  },
+  {
+   "id": "tsdb-09",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：查询「host-42 过去 30 天的 CPU」。按天分区，每个分区里有 20 个 SSTable，这条 series 在每个分区里实际只出现在 2 个 SSTable 中。每个 SSTable 带一个误判率 1% 的 Bloom filter（约每个 key 10 bit）。",
+   "ask": "先算有 Bloom filter 和没有 Bloom filter 时各要读多少次磁盘（按每个要检查的 SSTable 算一次），再说 Bloom filter 的代价。",
+   "answer": "需要看的文件：30 × 20 = 600 个。没有 Bloom filter，每个文件都得去读它的索引才知道有没有这条 series，约 600 次磁盘读。有 Bloom filter：真正包含的 30 × 2 = 60 个必读；剩下 540 个里 1% 误判，约 5 个；合计约 65 次，少了约 9 倍，而检查 filter 本身是纯内存操作。时间分区已经先把 30 天以外的分区排除掉了，Bloom filter 再在分区内部排除。代价：filter 要常驻内存，假设每个 SSTable 有 500 万个 key，10 bit/key ≈ 6 MB，600 个就是约 3.6 GB；它只对点查某条 series 有用，对「所有 host 的平均值」这类扫描帮不上忙。",
+   "must": [
+    "算出无 Bloom filter 约 600 次、有 Bloom filter 约 65 次",
+    "说明 Bloom filter 的「肯定不在」让大部分文件零磁盘 IO 跳过，误判只多读约 1%",
+    "说出代价：常驻内存，且只帮点查不帮全量扫描"
+   ],
+   "bonus": [
+    "估出 filter 的内存在 GB 量级",
+    "提到 compaction 减少每分区的 SSTable 数也能降低读放大"
+   ],
+   "traps": [
+    "以为 Bloom filter 会漏掉包含该 series 的文件",
+    "把误判算成 600 × 1% = 6 次就是全部读数（漏掉必读的 60 个）"
+   ],
+   "pushback": "如果 compaction 把每个分区合并成 1 个 SSTable，Bloom filter 还有必要吗？",
+   "diff": 2,
+   "num": {
+    "value": 65,
+    "unit": "次磁盘读（有 Bloom filter 时）",
+    "tol": 0.3,
+    "facts": [
+     "查 30 天，每天一个分区，每分区 20 个 SSTable",
+     "这条 series 在每个分区只出现在 2 个 SSTable 里",
+     "每个 SSTable 带 1% 误判率的 Bloom filter"
+    ]
+   }
+  },
+  {
+   "id": "tsdb-10",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：API 网关要上报请求延迟。每条记录有：服务名（约 200 个）、region（6 个）、HTTP 方法、状态码、延迟毫秒数、请求体字节数、request_id、user_id。你来定时序库的数据模型。",
+   "ask": "写出 measurement、哪些是 tag、哪些是 field，每个决定一句理由。",
+   "answer": "measurement：http_request。tag（建索引、用来过滤和分组）：service、region、method、status_code——都是低基数，组合约 200 × 6 × 5 × 十几个 ≈ 几万到十几万条 series，内存索引扛得住。field（实际的值，不建索引）：latency_ms、body_bytes。request_id 和 user_id 绝不能当 tag：每个取值都会生成新的 series，基数几千万到几十亿，内存索引直接爆掉；要么当 field 存（能写但没法高效按它查），要么根本不进时序库，放到日志/链路追踪系统里按 id 查。",
+   "must": [
+    "service / region / method / status_code 做 tag，理由是低基数且需要过滤分组",
+    "latency_ms / body_bytes 做 field",
+    "request_id / user_id 不能做 tag，理由是高基数导致 series 数量和内存索引爆炸"
+   ],
+   "bonus": [
+    "估出 tag 组合的 series 数量级",
+    "建议按 id 查的需求交给日志或 tracing 系统"
+   ],
+   "traps": [
+    "把 latency 当 tag 以便按延迟过滤",
+    "把 user_id 当 tag 方便按用户查"
+   ],
+   "pushback": "产品要看「每个大客户的 p99 延迟」，一共 300 个大客户，customer_id 能当 tag 吗？",
+   "diff": 2
+  },
+  {
+   "id": "tsdb-11",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：现在 1,000 台 host、每台 50 个指标，一共 5 万条 series，时序库跑得很好。产品要求给所有指标加一个 tag customer_id，共有 10 万个客户。时序库为每条活跃 series 在内存索引里大约要 1 KB。",
+   "ask": "先算加 tag 后的潜在 series 数和内存索引需要多少，再说你怎么满足这个需求。",
+   "answer": "原来 1,000 × 50 = 5 万条 series，索引约 50 MB。加上 customer_id 后潜在组合 5 万 × 10 万 = 50 亿条 series，× 1 KB ≈ 5 TB 内存索引——不可能放进内存，查询也会因为索引太大而变慢，写入时每个新组合都要建新 series。这就是 cardinality 爆炸：时序库的优势建立在低基数 tag 的假设上，一旦打破就比通用数据库还差。做法：customer_id 不当 tag；如果需要按客户分析，在写入前的流处理里按客户预聚合出少量指标（比如每个客户的请求数、错误数），或者把明细送进 ClickHouse 这类列式 OLAP，按 customer_id 做 GROUP BY。",
+   "must": [
+    "算出约 50 亿条潜在 series（5 万 × 10 万）",
+    "算出内存索引约 5 TB 量级，说明放不下、写入和查询都会崩",
+    "给出替代：不作为 tag，改为预聚合或交给 OLAP"
+   ],
+   "bonus": [
+    "指出实际活跃组合可能少于潜在组合，但仍然是数量级的增长，要先量一下"
+   ],
+   "traps": [
+    "认为加内存或加节点就能解决基数问题",
+    "把 series 数算成 5 万 + 10 万（相加而不是相乘）"
+   ],
+   "pushback": "如果只对前 300 个大客户打 customer_id tag，其他客户统一记成 other，可行吗？",
+   "diff": 2,
+   "num": {
+    "value": 50,
+    "unit": "亿条 series（潜在）",
+    "tol": 0.2,
+    "facts": [
+     "1,000 台 host",
+     "每台 50 个指标",
+     "新增 tag customer_id，10 万个取值"
+    ]
+   }
+  },
+  {
+   "id": "tsdb-12",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "LSM tree 的 compaction 阶段发生了什么？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "用 delta 编码压缩数据块"
+    },
+    {
+     "id": "b",
+     "text": "把 memtable 刷成有序的 SSTable 文件"
+    },
+    {
+     "id": "c",
+     "text": "把较小的 SSTable 合并成大的，同时去掉重复数据和 tombstone"
+    },
+    {
+     "id": "d",
+     "text": "写入确认后截断 WAL"
+    }
+   ],
+   "correct": "c",
+   "answer": "compaction 是后台把多个小 SSTable 归并成大文件，顺带清掉重复版本和删除标记，减少查询时要看的文件数；把 memtable 刷盘是 flush，不是 compaction。",
+   "must": [
+    "说出 compaction 是合并 SSTable、去重和清 tombstone，用来减少读时要查的文件"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "tsdb-sb1",
+   "kind": "flow",
+   "title": "监控指标写入洪峰",
+   "brief": "面试官：我们的监控系统现在接 1 万台机器，每台 5 个指标每 10 秒一报，约 5,000 点/秒，逐条 INSERT 进一张 Postgres 大表；值班看板每秒约 20 次查询，直接扫原始数据。明年机器涨到 10 万台，再加上故障时 agent 补发和大家同时盯看板，要按 ×20 设计。把它改到能扛住 ×20、没有单点、不超月预算 $14K，然后写清楚改了什么、每处的数字依据。",
+   "facts": [
+    "平时：写入 5,000 点/秒，看板查询 20 次/秒",
+    "目标 ×20：10 万点/秒 + 400 次查询/秒",
+    "Postgres 逐条 INSERT（带索引）约 8,000 行/秒，批量 COPY 约 3 万行/秒，单主",
+    "时序库 ingester：逐点写约 2.5 万点/秒，批量写约 15 万点/秒",
+    "扫原始数据的看板查询：Postgres 约 40 次/秒，时序库 querier 约 100 次/秒",
+    "月预算 $14K"
+   ],
+   "target": 20,
+   "budget": 14000,
+   "classes": [
+    {
+     "id": "ingest",
+     "label": "指标写入（点/秒）",
+     "rate": 5000,
+     "path": [
+      "agents",
+      "lb",
+      "ingest",
+      "kafka",
+      "pg",
+      "tsdb"
+     ]
+    },
+    {
+     "id": "dash",
+     "label": "看板查询",
+     "rate": 20,
+     "path": [
+      "agents",
+      "lb",
+      "query",
+      "rollup",
+      "pgr",
+      "tsq"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "agents",
+     "type": "client",
+     "label": "机器 agent / 值班看板",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "接入网关",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 20,
+     "cost": 250,
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "ingest",
+     "type": "service",
+     "label": "指标接收服务",
+     "x": 2,
+     "y": 0,
+     "n": 2,
+     "cap": 20000,
+     "max": 30,
+     "cost": 180,
+     "capNote": "每实例约 2 万点/秒（解析 + 校验）",
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "kafka",
+     "type": "queue",
+     "label": "Kafka 缓冲 + 批量写入",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 3,
+     "cap": 200000,
+     "max": 6,
+     "cost": 600,
+     "capNote": "每个 broker 约 20 万点/秒",
+     "note": "吸收突发，下游按几千点一批写入存储"
+    },
+    {
+     "id": "pg",
+     "type": "db",
+     "label": "Postgres metrics 大表",
+     "x": 5,
+     "y": 0,
+     "n": 1,
+     "cap": 8000,
+     "max": 1,
+     "cost": 3000,
+     "capNote": "逐条 INSERT、带 host/metric/ts 索引，约 8,000 行/秒；单主，加机器对写没用"
+    },
+    {
+     "id": "tsdb",
+     "type": "db",
+     "label": "时序库 ingester",
+     "x": 6,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 25000,
+     "max": 12,
+     "cost": 3000,
+     "capNote": "逐点写约 2.5 万点/秒（每点一个请求，开销在请求本身）",
+     "note": "WAL + memtable 追加写，按 series 压缩到约 2 字节/点，按时间分区"
+    },
+    {
+     "id": "query",
+     "type": "service",
+     "label": "查询服务",
+     "x": 2,
+     "y": 2,
+     "n": 2,
+     "cap": 500,
+     "max": 10,
+     "cost": 180,
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "rollup",
+     "type": "cache",
+     "label": "降采样 rollup 表",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "hit": 0.9,
+     "cap": 5000,
+     "max": 6,
+     "cost": 300,
+     "note": "后台把 10 秒数据滚成 1 分钟 / 1 小时的 min/max/sum/count；约 90% 的看板面板是长时间范围，直接读 rollup"
+    },
+    {
+     "id": "pgr",
+     "type": "db",
+     "label": "Postgres 只读副本",
+     "x": 5,
+     "y": 2,
+     "n": 1,
+     "cap": 40,
+     "max": 4,
+     "cost": 3000,
+     "capNote": "看板查询要按索引去散落的行里取几百万行原始数据，约 40 次/秒"
+    },
+    {
+     "id": "tsq",
+     "type": "db",
+     "label": "时序库 querier",
+     "x": 6,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "cap": 100,
+     "max": 8,
+     "cost": 1200,
+     "capNote": "tag 倒排索引定位 series + 只读相关时间分区的块，扫原始数据约 100 次/秒"
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "batch",
+     "label": "agent 攒批 + Kafka 缓冲批量写",
+     "desc": "agent 每次上报一批点，Kafka 吸收突发，写入端几千点一批 COPY / 批量写",
+     "on": [
+      "kafka"
+     ],
+     "set": {
+      "pg": {
+       "cap": 30000,
+       "capNote": "批量 COPY 约 3 万行/秒，但仍是单主、索引越大越慢"
+      },
+      "tsdb": {
+       "cap": 150000,
+       "capNote": "批量写约 15 万点/秒：请求开销被几千个点摊薄，顺序追加写"
+      }
+     }
+    },
+    {
+     "id": "tsdb",
+     "label": "迁到时序库（ingester + querier）",
+     "desc": "写入走 LSM 追加写 + 按 series 压缩，查询走 tag 索引 + 时间分区",
+     "on": [
+      "tsdb",
+      "tsq"
+     ],
+     "off": [
+      "pg",
+      "pgr"
+     ]
+    },
+    {
+     "id": "rollup",
+     "label": "后台降采样（rollup）",
+     "desc": "10 秒原始数据只保留 7 天，滚成 1 分钟 / 1 小时的 min/max/sum/count 供长范围查询",
+     "on": [
+      "rollup"
+     ]
+    },
+    {
+     "id": "pgha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "pg": {
+       "ha": true
+      }
+     },
+     "cost": 3000
+    },
+    {
+     "id": "hightag",
+     "label": "把 user_id / request_id 也写成 tag",
+     "desc": "方便以后按用户、按请求查指标",
+     "set": {
+      "tsdb": {
+       "cap": 3000,
+       "capNote": "series 数爆炸到上亿，每个新组合都要建索引项，内存索引被撑爆，写入暴跌"
+      },
+      "tsq": {
+       "cap": 10,
+       "capNote": "倒排索引巨大，按 tag 求交集要扫海量 series"
+      }
+     },
+     "risk": "cardinality 爆炸：内存索引撑爆，时序库比 Postgres 还慢"
+    }
+   ],
+   "rubric": {
+    "answer": "先算 ×20：写入 10 万点/秒，看板 400 次/秒。Postgres 逐条写 8,000 行/秒，只够 ×1.6；就算批量 COPY 到 3 万行/秒也只到 ×6，而且单主没法水平扩，所以存储必须换成时序库。时序库逐点写每节点 2.5 万点/秒，要 4 个 ingester（$12K），加上别的组件就超预算；先让 agent 攒批、过 Kafka 批量写，每节点到 15 万点/秒，10 万点/秒 2 个 ingester 就够（第二个是为了没有单点），Kafka 3 个 broker 吸收突发。接收服务 10 万 ÷ 2 万 = 5 台，网关 (10 万 + 400) ÷ 5 万 ≈ 3 台。读侧：400 次/秒全扫原始数据要 4 个 querier（$4.8K）；加降采样 rollup 后约 90% 的长范围面板读预聚合表，只剩 40 次/秒到 querier，2 个就够；查询服务 2 台。合计约 $12.8K，在 $14K 以内。不要把 user_id / request_id 写成 tag：series 数爆炸，ingester 掉到 3,000 点/秒。代价：rollup 丢掉老数据细节，要存 max 防止尖刺被抹平；Kafka 多了一跳，指标有秒级延迟。",
+    "must": [
+     "算出 ×20 时写入 10 万点/秒，并用数字说明 Postgres（逐条 8,000、批量 3 万、单主）扛不住，必须换时序库",
+     "用批量写把 ingester 单节点从 2.5 万提到 15 万点/秒，算出只需约 2 个 ingester（不批量要 4 个、超预算）",
+     "用降采样让约 90% 的看板查询走 rollup，算出 querier 从 4 个降到 2 个",
+     "算出接收服务约 5 台、网关约 3 台，且没有单点、总成本在预算内"
+    ],
+    "traps": [
+     "不批量、直接堆 ingester 和 querier 硬扛，成本超预算",
+     "为了方便查询把 user_id / request_id 写成 tag"
+    ]
+   }
+  }
+ ]
+}

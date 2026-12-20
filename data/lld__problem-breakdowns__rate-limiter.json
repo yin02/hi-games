@@ -1,0 +1,411 @@
+{
+ "key": "lld__problem-breakdowns__rate-limiter",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Rate Limiter",
+ "title_zh": "限流器（进程内）",
+ "level": "hard",
+ "brief": "这题的重点是把『算法』藏在一个只有 allow(key) 的接口后面，每种算法自己管 per-key 状态，用工厂把异构配置变成对象；难点在细节：惰性补充的整数除法吞时间、check-then-act 让一个令牌放行两个请求、per-key 状态永不淘汰。数字要会算：capacity 管突发，rate 管长期平均。",
+ "challenges": [
+  {
+   "id": "lldrl-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：「给 API 网关做一个进程内的限流器。外部配置服务按 endpoint 给出规则，每个 endpoint 可以用不同算法，比如 TokenBucket，参数是 capacity 和 refillRatePerSecond。」",
+   "ask": "写出你要问的 5 个澄清问题，每个说明答案怎么改变设计，并指出哪个问题你会故意放到后面再答。",
+   "answer": "问：①不同算法的参数是否不同（是，algoConfig 结构各异，决定创建要走工厂）；②请求带什么（clientId + endpoint，决定 per-client 的 key）；③返回什么（allowed、remaining、retryAfterMs，决定返回值是结构化对象而不是 boolean）；④endpoint 没配置怎么办（回落到默认配置，不拒绝）；⑤单进程还是分布式、配置是否热更新（单进程内存、启动加载，砍掉协调和 reload）。并发面试官说先不管，要把它记在『之后会被追问』的清单上：先把单线程正确的核心做干净，再扩展。",
+   "must": [
+    "问到了异构的 algoConfig 并推出需要工厂/按算法分派",
+    "问到返回值要带 remaining 与 retryAfterMs，所以要结构化结果",
+    "问到未配置 endpoint 的默认策略和单进程/静态配置的范围",
+    "说明并发被延后不是不重要，要在扩展阶段主动回来"
+   ],
+   "bonus": [
+    "主动把分布式限流、动态配置、监控列为 out of scope"
+   ],
+   "traps": [
+    "把分布式、Redis 当成默认前提",
+    "只问 allowed/denied，不问重试信息"
+   ],
+   "pushback": "面试官说『并发先不管』，你在设计时怎么为它留余地？",
+   "diff": 1
+  },
+  {
+   "id": "lldrl-02",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "需求里的名词有：Request、Client、Endpoint、Algorithm、Config、Result。",
+   "ask": "哪些要建成类，哪些不建？对 RateLimitResult 说清为什么它值得一个类型。",
+   "answer": "建：RateLimiter（入口，持有 endpoint→Limiter 映射和默认 Limiter，负责回落）、Limiter 接口（allow(key) → RateLimitResult，每种算法一个实现，自己管 per-key 状态）、RateLimitResult（不可变值对象：allowed、remaining、retryAfterMs 可空）。不建：Request 是入口参数 (clientId, endpoint)；Client 只是 key；Endpoint 只是查找用的字符串；配置以原始 map/JSON 的形式流过工厂，不需要为每种算法建一个配置类。Result 值得单独类型是因为三个字段总是一起返回，retryAfterMs 用可空而不是 0 当哨兵值。",
+   "must": [
+    "Request/Client/Endpoint 只是参数或 key，不建成类",
+    "Limiter 是接口、每种算法一个实现",
+    "RateLimitResult 是不可变值对象，retryAfterMs 允许为 null"
+   ],
+   "bonus": [],
+   "traps": [
+    "为每个 client 建一个 Client 类",
+    "用 boolean 返回值，再用另一个方法查 remaining"
+   ],
+   "pushback": "retryAfterMs 为什么叫这个名字，而不是 retryAfter？",
+   "diff": 1
+  },
+  {
+   "id": "lldrl-03",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「Token Bucket、Sliding Window Log、Fixed Window Counter 都要支持。你怎么抽象 Limiter 这一层？」",
+   "ask": "选一种抽象方式，并说明它为什么能容纳这三种算法。",
+   "options": [
+    {
+     "id": "a",
+     "text": "抽象基类 Limiter，基类里放 Map<client, 通用 State>，子类填字段",
+     "tier": "bad",
+     "why": "通用 State 要容纳所有算法的字段，要么大量字段为空，要么用 Object 强转。"
+    },
+    {
+     "id": "b",
+     "text": "一个 RateLimiter 类，里面按 algorithm 字符串 switch，直接维护各算法的状态 map",
+     "tier": "bad",
+     "why": "新增算法要改核心类，三种状态 map 混在一起，没有边界。"
+    },
+    {
+     "id": "c",
+     "text": "Limiter 接口，仅 allow(key) -> RateLimitResult；每种算法一个实现类自管 per-key 状态",
+     "tier": "great",
+     "why": "状态差异大，接口是最小契约，新增算法不改调用方。"
+    },
+    {
+     "id": "d",
+     "text": "每种算法配一个 Config 类和一个 State 类，RateLimiter 通过泛型 <Config, State> 统一调度",
+     "tier": "good",
+     "why": "类型严谨，但对只有一个方法的契约是过度设计，题目规模下得不偿失。"
+    }
+   ],
+   "correct": "c",
+   "answer": "用只有 allow(key) 一个方法的接口。三种算法的 per-key 状态完全不同：Token Bucket 是 (tokens, lastRefillTime)，Sliding Window Log 是一条时间戳队列，Fixed Window 是 (count, windowStart)，没有可上提到基类的公共字段或方法，抽象基类会变成一个没字段没方法的壳，等于多绕一圈的接口。让每个实现自己管自己的状态，RateLimiter 只依赖接口。",
+   "must": [
+    "说出各算法 per-key 状态结构不同，没有共同状态可以上提",
+    "说出抽象基类在这里没有可复用内容，接口更干净",
+    "说出每个 Limiter 自己管理 per-key 状态，RateLimiter 不集中存"
+   ],
+   "bonus": [],
+   "traps": [
+    "说『接口比抽象类快』",
+    "让 RateLimiter 集中保存所有算法的状态"
+   ],
+   "pushback": "如果三种算法有共同的『过期清理』逻辑，你会把它放哪里？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-04",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「配置是 {endpoint, algorithm, algoConfig} 这种 JSON，algoConfig 里的字段随算法不同。谁负责把它变成 Limiter 对象？」",
+   "ask": "选一种创建方式，并说明新增一种算法时改动面有多大。",
+   "options": [
+    {
+     "id": "a",
+     "text": "RateLimiter 构造函数里直接写 switch，new 出各 Limiter",
+     "tier": "good",
+     "why": "能工作，但创建逻辑和路由逻辑混在一个类里，将来 reload 配置还要复制。"
+    },
+    {
+     "id": "b",
+     "text": "LimiterFactory.create(config)：按 algorithm 判别，取出 algoConfig 里的参数传给对应构造函数",
+     "tier": "great",
+     "why": "创建集中一处，新增算法影响面最小，未知算法 fail fast。"
+    },
+    {
+     "id": "c",
+     "text": "每个 Limiter 构造函数接收整个原始 map，自己挑需要的 key",
+     "tier": "bad",
+     "why": "每个实现都要懂配置格式，判别字段无人处理，配置错误到运行时才暴露。"
+    },
+    {
+     "id": "d",
+     "text": "为每种算法定义 TokenBucketConfig、SlidingWindowConfig 等类，再建解析器、校验器",
+     "tier": "good",
+     "why": "类型安全，但对『参数直接传构造函数』的需求是过度工程。"
+    }
+   ],
+   "correct": "b",
+   "answer": "用一个 LimiterFactory.create(config)：读 algorithm 作为判别字段，从 algoConfig 里取该算法需要的参数，传给对应 Limiter 的构造函数，未知算法立刻抛错。新增算法 = 新实现类 + 工厂里加一个 case，RateLimiter 和已有的 Limiter 都不动。创建逻辑集中在一处，而不是散落在每个用到的地方。算法很多、要运行时插件化时再演进到注册表。",
+   "must": [
+    "说出创建逻辑集中在工厂，由 algorithm 判别字段分派",
+    "说出新增算法只改『新类 + 一个 case』",
+    "说出未知算法要 fail fast"
+   ],
+   "bonus": [],
+   "traps": [
+    "让每个 Limiter 构造函数自己解析原始 map",
+    "给每种算法都建一个 Config 子类并写一个解析层"
+   ],
+   "pushback": "switch 版工厂在算法有几十种时会出什么问题？你怎么演进？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-05",
+   "kind": "pick",
+   "stage": "entity",
+   "scene": "面试官：「Token Bucket 里令牌是持续补充的。你怎么实现『补充』？」",
+   "ask": "选一个方案，并说明它在 100 万个 client、绝大多数很久不来的情况下为什么更合适。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每秒一个定时任务给所有 bucket 加 rate 个令牌",
+     "tier": "bad",
+     "why": "要遍历全部 bucket，百万 client 每秒扫一遍；还要和请求线程同步。"
+    },
+    {
+     "id": "b",
+     "text": "请求到来时根据距上次补充的时间惰性计算，封顶 capacity",
+     "tier": "great",
+     "why": "零后台开销，O(1)，只为活跃 client 付费。"
+    },
+    {
+     "id": "c",
+     "text": "每个请求固定补 1 个令牌，再扣 1 个",
+     "tier": "bad",
+     "why": "等于没有限流，补充速度与时间无关。"
+    },
+    {
+     "id": "d",
+     "text": "每个 client 一个 ScheduledFuture 精确触发补充",
+     "tier": "good",
+     "why": "定时精度高，但百万个定时任务本身就是负担。"
+    }
+   ],
+   "correct": "b",
+   "answer": "请求到来时按流逝时间惰性补充：tokens = min(capacity, tokens + elapsed × rate)，再更新 lastRefillTime。没有后台线程，不活跃的 client 不耗 CPU；只在有请求时才做一次 O(1) 计算，也不需要给后台线程和请求线程之间再加同步。令牌用 double，因为 0.5 个令牌是合法状态。代价是不活跃 client 的 bucket 一直占内存，需要另外的淘汰策略。",
+   "must": [
+    "说出惰性补充只在请求到来时计算，用 lastRefillTime 推算",
+    "说出后台定时器要遍历所有 bucket，对稀疏流量浪费",
+    "tokens 用浮点数的理由"
+   ],
+   "bonus": [],
+   "traps": [
+    "说定时线程每秒补充更精确",
+    "忘了封顶 capacity"
+   ],
+   "pushback": "一个 client 三天没来，elapsed 会很大，你的公式有什么溢出风险？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-06",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "面试官让你把 Token Bucket 改成线程安全，候选人这样写：\n  buckets = new ConcurrentHashMap()\n  allow(key):\n    if !buckets.containsKey(key):\n      buckets.put(key, new TokenBucket(capacity, now()))\n    bucket = buckets.get(key)\n    refill(bucket)                 // 读 lastRefillTime，改 tokens\n    if bucket.tokens >= 1:\n      bucket.tokens -= 1\n      return ALLOWED\n    return DENIED",
+   "ask": "指出至少两处竞态：给出具体的线程交错、后果，以及你怎么修。",
+   "answer": "第一处是 check-then-act 的建桶：线程 A、B 都发现 key 不在，各自 new 一个并 put，后写的覆盖先写的，先写的那个线程已扣掉的令牌丢了，等于多放行。用 computeIfAbsent 原子创建。第二处更严重：ConcurrentHashMap 只保证 map 本身安全，不保证 bucket 内部。tokens=1 时线程 A、B 同时读到 tokens>=1，各自减 1 都返回 ALLOWED，一个令牌放行了两个请求；refill 里读 lastRefillTime 再写回也会重复加令牌。修法：对每个 bucket 加 per-key 锁（synchronized(bucket)），把 refill、判断、扣减放进同一个临界区，结果对象在锁外构造。",
+   "must": [
+    "指出 containsKey+put 非原子，应用 computeIfAbsent",
+    "指出 tokens 的读-判断-扣减不是原子的，一个令牌可被两个请求拿走",
+    "修法是在 bucket 上加锁，refill+判断+扣减放同一临界区，而不是只靠 ConcurrentHashMap"
+   ],
+   "bonus": [
+    "说出可以把令牌数放大成整数微令牌，用 CAS 循环做无锁，但 lastRefillTime 和 tokens 要一起原子更新"
+   ],
+   "traps": [
+    "说『用了 ConcurrentHashMap 所以线程安全』",
+    "把 tokens 改成 volatile 就当修好了"
+   ],
+   "pushback": "如果把 tokens 换成 AtomicLong，refill 和扣减还会有什么问题？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-07",
+   "kind": "flaw",
+   "stage": "hld",
+   "scene": "候选人的单线程版 refill：\n  allow(key):\n    bucket = getOrCreate(key)\n    now = currentTimeMillis()\n    elapsed = now - bucket.lastRefillTime\n    tokensToAdd = (elapsed / 1000) * refillRatePerSecond   // elapsed、rate 都是 int/long\n    bucket.tokens = min(capacity, bucket.tokens + tokensToAdd)\n    bucket.lastRefillTime = now\n    ...\n配置是 capacity=10、refillRatePerSecond=10，client 每 100ms 发一次请求，桶已经被打空。",
+   "ask": "这段代码在这个场景下会发生什么？为什么？怎么修？",
+   "answer": "elapsed/1000 是整数除法，100ms 得 0，tokensToAdd = 0，但 lastRefillTime 又被推进到了 now，于是每次请求都把已经流逝的 100ms 丢掉，永远补不上令牌：这个 client 被永久限死，明明速率只有 10 次/秒。修法：先乘后除并用浮点，tokensToAdd = elapsed × rate / 1000.0（用 double），保留小数令牌；或者只在真的补出整数令牌时才推进 lastRefillTime。重试时间同理要 ceil((1 - tokens) × 1000 / rate)，取整向上，避免让客户端过早重试。",
+   "must": [
+    "指出整数除法使 tokensToAdd 为 0，同时 lastRefillTime 被推进，时间被吞掉",
+    "给出先乘后除/用浮点的修法",
+    "说明后果是 client 被永久限流而不是偶发误差"
+   ],
+   "bonus": [],
+   "traps": [
+    "只说『改成 double』，不解释为什么 lastRefillTime 更新使问题变成永久",
+    "认为这只是精度小问题"
+   ],
+   "pushback": "retryAfterMs 为什么要向上取整？向下取整会怎样？",
+   "diff": 1
+  },
+  {
+   "id": "lldrl-08",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "产品要求：某 API 对每个用户『长期平均每分钟 100 次』，但允许用户偶尔一次突发 20 次请求（比如页面一次发出多个调用）。你用 Token Bucket 实现，refill 每秒补充，capacity 一次满桶。",
+   "ask": "先算 capacity 和 refillRatePerSecond 该配多少；再算：用户把突发 20 次打光之后，要等多久才能再发一次 20 次突发？最后说如果 capacity 配成 1000 会有什么后果。",
+   "answer": "capacity = 允许的最大突发 = 20；refillRatePerSecond = 100 / 60 ≈ 1.67 个/秒（也就是约 0.6 秒一个令牌）。打空后恢复满桶要 20 ÷ 1.67 ≈ 12 秒；平均速率仍守住每分钟 100。capacity 配 1000 的话，一个新用户或久未来的用户一次就能打出 1000 次请求，是平均速率的十倍，后端被突发压垮，说明 capacity 决定突发上限、rate 决定长期平均，两者要分开定。",
+   "must": [
+    "算出 rate ≈ 1.67/秒（100÷60），capacity = 突发上限 20",
+    "算出恢复时间 ≈ 12 秒并解释含义",
+    "说清 capacity 管突发、rate 管长期平均，配得太大会让突发超出后端承受"
+   ],
+   "bonus": [
+    "用 retryAfterMs = ceil((1−tokens)×1000/rate) 对 0.3 个令牌算出约 420ms"
+   ],
+   "traps": [
+    "把 rate 设成 100/秒或把 capacity 设成 100，没区分突发与平均",
+    "认为 refill 速率越大越安全"
+   ],
+   "pushback": "retryAfterMs 在桶里还剩 0.3 个令牌时是多少？",
+   "diff": 1,
+   "num": {
+    "value": 1.67,
+    "unit": "个令牌/秒（refillRatePerSecond）",
+    "tol": 0.2,
+    "facts": [
+     "长期平均 100 次/分钟",
+     "允许一次突发 20 次",
+     "令牌每次请求消耗 1 个"
+    ]
+   }
+  },
+  {
+   "id": "lldrl-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：「Sliding Window Log 精确，那为什么不全用它？」场景：限制『每用户每分钟 1,000 次』；同时活跃的用户 100 万；时间戳用 8 字节 long 存在紧凑数组里（先忽略对象头和队列节点开销）。",
+   "ask": "估算最坏情况下所有用户都打满配额时，Sliding Window Log 需要多少内存；对比 Token Bucket；然后说这影响你选哪个算法。",
+   "answer": "Sliding Window Log 最坏要存 100 万 × 1,000 × 8 B ≈ 8 GB，换成 Java LinkedList<Long> 每个元素约 40 B 就是 40 GB，单进程基本扛不住。Token Bucket 每用户只存 tokens(8 B) + lastRefillTime(8 B)，加对象和 map 开销约 100 B，100 万用户约 100 MB，差两个数量级。所以高配额 + 大量用户时选 Token Bucket 或 Sliding Window Counter，Sliding Window Log 只适合配额很小、需要精确窗口的场景。",
+   "must": [
+    "算出 Sliding Window Log 在 GB 量级（约 8 GB 起）",
+    "算出 Token Bucket 在百 MB 量级，指出两个数量级差距",
+    "把内存结论转成算法选择：配额大用户多时不选 Log"
+   ],
+   "bonus": [
+    "提到 Sliding Window Counter：只存当前窗口和上一窗口两个计数加权，状态是 O(1)"
+   ],
+   "traps": [
+    "只说 Log 精度高所以更好，不算内存",
+    "把内存算成 MB 量级（漏掉 ×1,000 的配额）"
+   ],
+   "pushback": "如果必须要精确滑动窗口又要省内存，你有什么折中？",
+   "diff": 2,
+   "num": {
+    "value": 8,
+    "unit": "GB（Sliding Window Log 最坏内存）",
+    "tol": 0.3,
+    "facts": [
+     "100 万活跃用户，全部打满",
+     "每用户每分钟 1,000 次，每次存一个时间戳",
+     "时间戳 8 字节，忽略对象开销"
+    ]
+   }
+  },
+  {
+   "id": "lldrl-10",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "你给 Token Bucket 加了 per-key 锁。面试官：「更省事的写法是把整个 allow() 方法加 synchronized，为什么要费劲搞 per-key？」",
+   "ask": "为 per-key 锁辩护，并说出你会在什么条件下接受 synchronized 整个方法。",
+   "answer": "整个 allow() 加锁会让所有 client 的请求互相等待，A 用户的检查要等 B 用户，吞吐是一个锁的上限，网关上每个请求都过这里。per-key 锁只串行同一个 client 的请求，不同 client 并行，而同一个 client 的检查才真的需要互斥。实现上用 ConcurrentHashMap + computeIfAbsent 原子建桶，再对 bucket 对象 synchronized，结果对象在锁外构造。如果 QPS 低（几百）、临界区只有几次算术，一个全局锁也完全够用，也最容易证明正确，是先做的版本。",
+   "must": [
+    "说出全局锁让不同 client 互相阻塞，吞吐被单锁限制",
+    "说出只有同一 client 才需要互斥，所以锁到 per-key",
+    "承认低流量时全局锁足够，并能说出换锁的依据"
+   ],
+   "bonus": [
+    "提到 lock striping：固定 N 把锁，按 hash(key) 取模"
+   ],
+   "traps": [
+    "说 per-key 锁一定更快，不看流量",
+    "说 synchronized 不可靠，要用分布式锁"
+   ],
+   "pushback": "per-key 锁的锁对象会随 client 数增长，你怎么处理？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-11",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：「配置服务现在要能在线下发新限额，不重启进程。你怎么在 RateLimiter 里支持？」",
+   "ask": "选一个方案，并说出它对『已经快用完配额的 client』意味着什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每次请求都重新读配置服务，按最新配置现场创建 limiter",
+     "tier": "bad",
+     "why": "每次请求都创建对象并丢掉状态，同时依赖外部服务的可用性。"
+    },
+    {
+     "id": "b",
+     "text": "reloadConfig：用工厂新建全部 limiter，一次引用替换",
+     "tier": "good",
+     "why": "简单、原子，但所有 client 的计数被清零，收紧限额时反而放水。"
+    },
+    {
+     "id": "c",
+     "text": "给 Limiter 加 updateConfig，原地改参数、保留 per-key 状态；新 endpoint 新建，换算法时才替换",
+     "tier": "great",
+     "why": "兼顾状态连续性与灵活性，复杂度换来正确的限流历史。"
+    },
+    {
+     "id": "d",
+     "text": "保留旧 limiter 不动，新配置只对新来的 client 生效",
+     "tier": "bad",
+     "why": "老 client 永远用旧规则，配置失去意义。"
+    }
+   ],
+   "correct": "c",
+   "answer": "让 Limiter 多一个 updateConfig(algoConfig)，原地改参数并保留 per-key 状态（比如调低 capacity 时只把超出的令牌裁到新上限）；新 endpoint 才创建新 limiter，算法类型变了才整体替换。这样 90/100 个令牌的 client 不会因为 reload 变回满桶。代价是每种算法要写自己的更新逻辑，并且要和正在处理的请求同步，避免一半用旧配置一半用新配置。『整体替换所有 limiter』最简单，但会清空所有状态，在因为滥用而收紧限额时等于给滥用者清零。",
+   "must": [
+    "说出整体替换会清空 per-key 状态",
+    "说出 updateConfig 保留状态，并给出裁剪 capacity 之类的处理",
+    "说出代价：每个算法要自己实现更新、需要和请求同步"
+   ],
+   "bonus": [],
+   "traps": [
+    "说直接改全局变量就行，不考虑并发",
+    "认为 reload 清零总是可以接受"
+   ],
+   "pushback": "如果配置从 TokenBucket 改成 SlidingWindowLog，你怎么处理？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-12",
+   "kind": "write",
+   "stage": "deep",
+   "scene": "面试官：「你的 buckets 是 HashMap，clientId 是用户 ID。上线半年后进程内存一直涨，最后 OOM。」",
+   "ask": "解释原因，给出两种淘汰方案及各自的代价，并说明被淘汰的 client 再来会发生什么。",
+   "answer": "原因：getOrCreateBucket 只创建不删除，每个出现过的 clientId 都永久占一个 bucket，唯一 key 数量无上限。方案一：每个 bucket 记 lastAccessTime，后台线程定期扫描删除闲置超过阈值（比如 1 小时）的；代价是扫描和要处理与请求的并发。方案二：用有容量上限的 LRU，满了淘汰最久没用的；代价是热点集合若超过容量会误淘汰活跃 client。被淘汰的 client 下次来就是新用户，拿到满桶，对不活跃 client 无所谓；Token Bucket 里闲置够久时桶本来也会补满，所以淘汰一个『已经补满的桶』在语义上几乎无损。",
+   "must": [
+    "指出根因：只增不删的 per-client 状态",
+    "给出至少两种淘汰方案（TTL 扫描/LRU）及代价",
+    "说出被淘汰后拿到满桶，以及它对不活跃 client 为什么基本无损"
+   ],
+   "bonus": [],
+   "traps": [
+    "说加内存就行",
+    "说用 Redis 就没有这个问题而不解释 TTL"
+   ],
+   "pushback": "如果有人故意用 100 万个不同 clientId 来刷，你的淘汰策略会被怎么利用？",
+   "diff": 2
+  },
+  {
+   "id": "lldrl-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "你面的是 Senior，面试官说『看你自己怎么主导这一题』。",
+   "ask": "列出你必须主动讲到的 5 个点，并说一个你预期面试官会追问、你要提前给出的数字例子。",
+   "answer": "主动讲：①Limiter 接口 + 工厂 + 值对象 RateLimitResult 的边界，并说明为什么不用抽象基类；②Token Bucket 惰性补充，用 double 与 lastRefillTime，retryAfter 向上取整；③边界：久未访问时 elapsed 很大（封顶 capacity、防溢出）、整数除法吞时间；④线程安全：computeIfAbsent 建桶 + per-key 锁，临界区含 refill+判断+扣减；⑤扩展：动态配置要保留状态的 updateConfig、per-key 状态的内存淘汰。数字例子：每分钟 100 次、突发 20 → rate≈1.67/s、capacity=20；或 100 万用户 × 1,000 个时间戳 ≈ 8 GB 说明为什么不全用 Log。",
+   "must": [
+    "主动讲到线程安全和它的粒度选择",
+    "主动讲到内存增长/淘汰",
+    "能给出 capacity/rate 或内存的数字例子",
+    "能讲清各设计选择的取舍而不是只给结论"
+   ],
+   "bonus": [],
+   "traps": [
+    "只实现一个算法的 happy path 就结束",
+    "认为分布式限流是这题的必答部分"
+   ],
+   "pushback": "如果面试官问『要扩展到多台机器』，你会先说什么？",
+   "diff": 3
+  }
+ ]
+}

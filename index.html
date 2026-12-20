@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>白板线 · 面试闯关</title>
+<meta name="claude:search" content="系统设计面试的闯关练习游戏：章节画成地铁线路图，每一站是一章，每道题都要写出选择和理由，由 Claude 扮演面试官判分，理由站得住才算过。每天自动排出复习题和新题，记录连续天数和经验值。深蓝夜色地铁风格，带一个会变表情的面试官角色。也叫 system design quiz、面试刷题、间隔复习。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--panel:#131d45;--panel2:#1a2658;--line:#2a3874;--ink:#eef1ff;--dim:#a9b2d9;--yel:#f7e463;--red:#e8452c;--teal:#4fc1c6;--blue:#5b6cf0;--ok:#5ee0a0;--warn:#f7b955;
+--hd:"Red Hat Display","Noto Sans SC",system-ui,sans-serif;--tx:"Red Hat Text","Noto Sans SC",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light;--bg:#eef0fa;--panel:#ffffff;--panel2:#f3f5ff;--line:#cfd5f0;--ink:#0b1433;--dim:#4a557f;--yel:#b8860b;--teal:#167f86;--ok:#13804f;--warn:#a86400;--red:#c2321c;--blue:#3b4fd8}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]){color-scheme:light;--bg:#eef0fa;--panel:#ffffff;--panel2:#f3f5ff;--line:#cfd5f0;--ink:#0b1433;--dim:#4a557f;--yel:#b8860b;--teal:#167f86;--ok:#13804f;--warn:#a86400;--red:#c2321c;--blue:#3b4fd8}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--tx);overflow-x:clip}
+h1,h2,h3{font-family:var(--hd);line-height:1.1;margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 18px}
+.top{display:flex;align-items:center;gap:14px;padding:16px 18px;max-width:1180px;margin:0 auto;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:10px;font:800 22px var(--hd);letter-spacing:.01em;text-decoration:none;color:var(--ink)}
+.logo i{width:26px;height:26px;border-radius:50%;border:6px solid var(--red);display:inline-block;box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--yel)}
+.stats{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;color:var(--dim);white-space:nowrap}
+.chip b{color:var(--ink);font-family:var(--hd);font-size:16px;margin-right:3px}
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:22px;align-items:stretch;padding:8px 0 26px}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+.board{background:#060b1f;border-radius:18px;padding:22px;border:2px solid #1e2a5c;color:#f4f6ff;position:relative;overflow:hidden}
+.board h1{font-size:clamp(30px,5vw,48px);color:#fff}
+.board .sub{color:#aab4e6;margin:8px 0 18px;max-width:52ch}
+.rows{display:grid;gap:8px;margin-bottom:18px}
+.row{display:grid;grid-template-columns:5.5em minmax(0,1fr) auto;gap:12px;align-items:center;background:#0d1533;border-radius:10px;padding:10px 14px;font-family:var(--hd)}
+.row .k{color:#f7e463;font-weight:700;font-size:14px}
+.row .v{font-weight:700;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .n{font:800 24px var(--hd);color:#4fc1c6}
+.go{display:inline-flex;align-items:center;gap:10px;background:#e8452c;color:#fff;border:0;border-radius:12px;padding:14px 26px;font:800 20px var(--hd);min-height:52px}
+.go:hover{filter:brightness(1.1)}
+.go[disabled]{opacity:.5;cursor:default}
+.ghost{background:transparent;border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-height:44px;color:var(--ink)}
+.ghost:hover{background:var(--panel2)}
+.boss{background:var(--panel);border-radius:18px;border:1px solid var(--line);padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+.boss .say{background:var(--panel2);border-radius:14px;padding:12px 16px;max-width:34ch;font-size:15px}
+/* interviewer sprite */
+.sprite{width:150px;height:150px;flex:none}
+.sprite .m,.sprite .b{display:none}
+.sprite[data-mood=idle] .m-idle,.sprite[data-mood=idle] .b-idle,
+.sprite[data-mood=think] .m-think,.sprite[data-mood=think] .b-think,
+.sprite[data-mood=happy] .m-happy,.sprite[data-mood=happy] .b-idle,
+.sprite[data-mood=stern] .m-stern,.sprite[data-mood=stern] .b-stern{display:inline}
+.sprite .blink{animation:blink 5s infinite;transform-origin:center 62px}
+@keyframes blink{0%,94%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}
+@media(prefers-reduced-motion:reduce){.sprite .blink{animation:none}}
+/* map */
+.sec-h{display:flex;align-items:baseline;gap:12px;margin:10px 0 14px;flex-wrap:wrap}
+.sec-h h2{font-size:28px}
+.sec-h p{margin:0;color:var(--dim);font-size:14px}
+.lines{display:grid;gap:18px;padding-bottom:30px}
+.ln{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px 6px}
+.ln-h{display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap}
+.pill{font:800 14px var(--hd);color:#0b1433;box-shadow:inset 0 0 0 1px #0b143322;border-radius:8px;padding:3px 10px}
+.ln-h .meta{color:var(--dim);font-size:13px}
+.ln-h .bar{flex:1 1 120px;height:6px;background:var(--line);border-radius:3px;overflow:hidden;max-width:220px;margin-left:auto}
+.ln-h .bar i{display:block;height:100%}
+.stops{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));row-gap:4px}
+.stop{position:relative;background:none;border:0;padding:22px 4px 10px;text-align:center;font-size:13px;line-height:1.3;color:var(--ink);min-height:74px}
+.stop::before{content:"";position:absolute;left:0;right:0;top:15px;height:8px;background:var(--c)}
+.stop .dot{position:absolute;left:50%;top:9px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--panel);border:4px solid var(--c);z-index:1}
+.stop.part .dot{background:linear-gradient(90deg,var(--c) 50%,var(--panel) 50%)}
+.stop.done .dot{background:var(--c)}
+.stop.gold .dot{background:#fff;border-color:var(--c);box-shadow:0 0 0 3px var(--yel)}
+.stop.none{opacity:.45;cursor:default}
+.stop span{display:block;margin-top:14px;overflow-wrap:anywhere}
+.stop small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
+.stop:hover:not(.none) span{text-decoration:underline}
+/* station page */
+.st{max-width:820px;margin:0 auto;padding:6px 18px 40px}
+.back{background:none;border:0;color:var(--dim);padding:8px 0;min-height:44px}
+.st h1{font-size:clamp(30px,5vw,44px);margin:6px 0 4px}
+.st .en{color:var(--dim);font-family:var(--hd)}
+.brief{background:var(--panel);border-left:6px solid var(--c);border-radius:10px;padding:14px 16px;margin:16px 0}
+.qlist{list-style:none;margin:0 0 20px;padding:0;display:grid;gap:8px}
+.qlist li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.tag{font:700 12px var(--hd);border-radius:6px;padding:2px 8px;background:var(--panel2);color:var(--dim);white-space:nowrap}
+.st-ok{color:var(--ok);font-weight:700;font-size:13px;white-space:nowrap}
+.st-no{color:var(--warn);font-weight:700;font-size:13px;white-space:nowrap}
+.st-new{color:var(--dim);font-size:13px;white-space:nowrap}
+/* play */
+.play{max-width:820px;margin:0 auto;padding:4px 18px 60px}
+.prog{display:flex;align-items:center;gap:12px;margin:4px 0 14px}
+.prog .track{flex:1;height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
+.prog .track i{display:block;height:100%;background:var(--red);transition:width .3s}
+.scene{display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px;align-items:start}
+.scene .sprite{width:110px;height:110px}
+@media(max-width:520px){.scene{grid-template-columns:70px minmax(0,1fr)}.scene .sprite{width:70px;height:70px}}
+.bubble pre.code{font:13px/1.5 ui-monospace,Menlo,monospace;background:#f4f6fb;color:#1b2240;border:1px solid #d5dbeb;border-radius:8px;padding:10px 12px;margin:8px 0;overflow-x:auto;white-space:pre}
+.bubble{background:var(--panel);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:14px 16px;white-space:pre-wrap}
+.bubble .where{font:700 12px var(--hd);color:var(--dim);display:block;margin-bottom:6px;white-space:normal}
+.ask{font:700 18px var(--hd);margin:18px 0 10px}
+.opts{display:grid;gap:8px;margin-bottom:12px}
+.opt{display:grid;grid-template-columns:2em minmax(0,1fr);gap:8px;text-align:left;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
+.opt b{font-family:var(--hd);color:var(--dim)}
+.opt[aria-pressed=true]{border-color:var(--yel);background:var(--panel2)}
+.opt.right{border-color:var(--ok)}
+.opt.wrong{border-color:var(--red)}
+.opt .tier{display:block;font-size:13px;color:var(--dim);margin-top:4px}
+textarea{width:100%;min-height:150px;resize:vertical;background:var(--panel);color:var(--ink);border:2px solid var(--line);border-radius:12px;padding:12px 14px;font:16px/1.6 var(--tx)}
+textarea:focus{border-color:var(--teal)}
+.acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.mic{display:inline-flex;align-items:center;gap:6px}
+.mic.on{border-color:var(--red);color:var(--red)}
+.hint{color:var(--dim);font-size:13px}
+.verdict{margin-top:18px;border-radius:14px;padding:16px;border:2px solid var(--line);background:var(--panel)}
+.verdict.pass{border-color:var(--ok)}
+.verdict.partial{border-color:var(--warn)}
+.verdict.fail{border-color:var(--red)}
+.verdict h3{font-size:22px;margin-bottom:8px}
+.verdict.pass h3{color:var(--ok)}.verdict.partial h3{color:var(--warn)}.verdict.fail h3{color:var(--red)}
+.pts{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px}
+.pts li{padding-left:1.6em;position:relative}
+.pts li::before{position:absolute;left:0;font-weight:700}
+.pts .h::before{content:"✓";color:var(--ok)}
+.pts .m::before{content:"○";color:var(--warn)}
+.pts .w::before{content:"✗";color:var(--red)}
+.nudge{background:var(--panel2);border-radius:10px;padding:10px 14px;margin:10px 0}
+.nudge b{color:var(--warn)}
+details.ref{margin-top:12px;background:var(--panel2);border-radius:10px;padding:10px 14px}
+details.ref summary{cursor:pointer;font-weight:700;min-height:28px}
+details.ref p{margin:8px 0}
+.selfck label{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer}
+.selfck input{width:20px;height:20px;margin-top:3px;flex:none}
+.sum{text-align:center;padding:30px 0}
+.sum h1{font-size:clamp(32px,6vw,52px);margin:10px 0}
+.big{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:18px 0}
+.big div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 20px;min-width:120px}
+.big b{display:block;font:800 34px var(--hd)}
+.big span{color:var(--dim);font-size:13px}
+.set{display:flex;gap:10px;flex-wrap:wrap;align-items:center;color:var(--dim);font-size:14px;margin:4px 0 26px}
+select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+.note{color:var(--dim);font-size:13px;margin:0 0 24px}
+.spin{display:inline-block;width:16px;height:16px;border:3px solid var(--line);border-top-color:var(--yel);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-3px}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* cards row */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:8px}
+.card h3{font-size:22px}
+.card p{margin:0;color:var(--dim);font-size:14px}
+.card .go{align-self:flex-start;font-size:17px;padding:10px 18px;min-height:44px}
+.card .k{font:700 13px var(--hd);color:var(--yel)}
+/* daily estimate */
+.dl{max-width:760px;margin:0 auto;padding:6px 18px 60px}
+.dl h1{font-size:clamp(28px,5vw,42px);margin:6px 0}
+.facts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.facts span{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-weight:700;font-size:15px}
+.gs{display:grid;gap:8px;margin:14px 0}
+.g{display:grid;grid-template-columns:3em minmax(0,1fr) auto;gap:10px;align-items:center;border:1px dashed var(--line);border-radius:12px;padding:10px 14px;min-height:50px}
+.g.hit{border:2px solid var(--ok)}.g.hi,.g.lo{border-style:solid}
+.g .bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}.g .bar i{display:block;height:100%}
+.gin{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.gin input{font:18px var(--hd);background:var(--panel);color:var(--ink);border:2px solid var(--line);border-radius:12px;padding:10px 14px;min-height:48px;width:100%}
+/* sandbox */
+.sb{max-width:1180px;margin:0 auto;padding:4px 18px 60px}
+.sb-head h2{font-size:clamp(26px,4vw,38px);margin:6px 0}
+.sb-head p{margin:0;color:var(--dim);max-width:80ch}
+.sb-grid{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;margin-top:10px}
+@media(max-width:860px){.sb-grid{grid-template-columns:minmax(0,1fr)}}
+.sb-canvas{background:#070d26;border:1px solid #1e2a5c;border-radius:16px;padding:12px;background-image:radial-gradient(#1e2a5c 1px,transparent 1px);background-size:22px 22px;color:#eef1ff}
+.sb-side{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.sb-side h3{font-size:20px}.sb-side p{margin:6px 0;font-size:14px}
+.sb-side input[type=range]{width:100%;min-height:36px}
+.sb-side select{width:100%}
+.sb-svg{display:block;min-width:620px;width:100%;height:auto}
+.flowline{fill:none;stroke-width:2.5;stroke-dasharray:6 8;animation:flow 1.5s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@media(prefers-reduced-motion:reduce){.flowline{animation:none}}
+.elab{fill:#a9b2d9;font:11px var(--tx);text-anchor:middle}
+.nd{cursor:pointer}.nd rect:first-child{fill:#111a40;stroke-width:2}
+.nd.sel rect:first-child{stroke-width:4}
+.nd.over rect:first-child{fill:#3a1320;animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{fill:#5c1a26}}
+.nd.spof rect:first-child{stroke-dasharray:5 4}
+.nl{fill:#eef1ff;font:700 13px var(--tx)}.ns{fill:#a9b2d9;font:11px var(--tx)}.ub{fill:#25305f}.spt{fill:#e8452c;font:700 11px var(--tx)}
+.mchips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.mc{background:#111a40;border:1px solid #2a3874;border-radius:999px;padding:6px 12px;color:#eef1ff;min-height:36px;font-size:14px}
+.sb-side .mc{background:var(--panel2);color:var(--ink);border-color:var(--line)}
+.mc.on{background:#e8452c;border-color:#e8452c;color:#fff}
+.mc.crash.on{background:#f7b955;border-color:#f7b955;color:#0b1433}
+.mc.play.on{background:#5ee0a0;border-color:#5ee0a0;color:#0b1433}
+.chh{margin:14px 0 6px;font-size:14px}.chb{display:flex;gap:6px;flex-wrap:wrap}
+.cht{font-size:10px;fill:#f7b955;font-weight:700}
+.day{margin-top:8px;background:#0d1533;border:1px solid #2a3874;border-radius:12px;padding:10px 12px}.day svg{width:100%;max-width:560px;display:block}
+.dtr{fill:none;stroke:#6b7bd6;stroke-width:2}.der{fill:none;stroke:#e8452c;stroke-width:2.5}.dax{font-size:10px;fill:#8d97c7;text-anchor:middle}
+.lg{display:inline-block;width:12px;height:3px;vertical-align:middle;margin:0 4px 0 8px}.lg.tr{background:#6b7bd6}.lg.er{background:#e8452c}
+.dayh{margin-top:6px}
+.sb-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
+.stt{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.stt b{display:block;font:800 28px var(--hd)}.stt span{font-size:13px;color:var(--dim)}.stt small{display:block;font-size:12px;color:var(--dim)}
+.stt.ok b{color:var(--ok)}.stt.bad b{color:var(--red)}
+.stt.LS b,.stt.LA b{color:var(--ok)}.stt.LB b{color:var(--teal)}.stt.LC b,.stt.LD b{color:var(--warn)}.stt.LF b{color:var(--red)}
+.sb-stats .warn,.sb-stats .okk{grid-column:1/-1;margin:0}
+.warn{color:var(--warn)}.okk{color:var(--ok)}
+.sb-ups h3{font-size:20px;margin:8px 0}
+.upl{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.up{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:12px 14px;min-height:60px}
+.up span{color:var(--dim);font-size:13px}.up small{color:var(--yel);font-size:12px}
+.up.on{border-color:var(--teal);background:var(--panel2)}
+.sb-sub{margin-top:18px}
+.stepper{display:flex;align-items:center;gap:8px;margin:8px 0}
+.stepper button{min-width:44px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:18px}
+.stepper b{font:800 22px var(--hd);min-width:3em;text-align:center}
+.bp{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;gap:10px;align-items:center}
+@media(max-width:620px){.bp{grid-template-columns:minmax(0,1fr)}.barrow{transform:rotate(90deg);justify-self:center}}
+.bsrc{background:#111a40;border:2px solid #4fc1c6;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;font-size:13px}
+.bsrc b{font-size:14px}
+.barrow{font:800 22px var(--hd);color:#6b7bd6}
+.bwk{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#a9b2d9}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,14px);gap:3px}
+.tiles i{width:14px;height:14px;border-radius:3px;background:#5ee0a0}
+.tiles i.hot{background:#e8452c;animation:pulse2 1s infinite}.tiles i.oom{background:#3a1320;outline:1px solid #e8452c}
+@keyframes pulse2{50%{opacity:.4}}
+.tl{margin-top:14px}.tlbar{position:relative;height:16px;background:#111a40;border-radius:8px;display:flex;overflow:visible}
+.tlbar i{display:block;height:100%;background:#5ee0a0;border-radius:8px 0 0 8px}.tlbar em{display:block;height:100%;background:#e8452c}
+.tlbar b{position:absolute;top:-4px;bottom:-4px;border-left:2px dashed #f7e463;font:700 11px var(--tx);color:#f7e463;padding-left:4px;white-space:nowrap;line-height:24px}
+.tl .hint{color:#a9b2d9}
+.sbl{display:grid;gap:8px;margin:0 0 20px}
+.sbl button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;background:var(--panel);border:2px solid var(--c);border-radius:12px;padding:12px 14px;min-height:56px}
+.hidden{display:none!important}
+.bdhero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;align-items:center;background:#070d26;border:1px solid #1e2a5c;border-radius:20px;padding:20px 22px;margin:8px 0 18px;color:#eef1ff;background-image:radial-gradient(#1e2a5c 1px,transparent 1px);background-size:22px 22px}
+@media(max-width:820px){.bdhero{grid-template-columns:1fr}}
+.bdhero .k{font:800 12px var(--hd);letter-spacing:.12em;color:#f7e463}.bdhero h2{font-size:clamp(26px,4vw,40px);margin:6px 0 8px}.bdhero p{color:#a9b2d9;margin:0 0 12px;max-width:52ch}
+.bdhero .acts{display:flex;gap:8px;flex-wrap:wrap}.bdhero .go{margin:0}.bdhero .ghost{color:#eef1ff;border-color:#2a3874}
+.bdhero ol{margin:0 0 14px;padding-left:20px;color:#cfd5f0;font-size:14px}.bdhero li{margin:3px 0}
+.bdhero svg{width:100%;height:auto;display:block}
+.bdhero .hn rect{fill:#111a40;stroke-width:2}.bdhero .hn text{fill:#eef1ff;font:700 13px var(--tx)}.bdhero .hn .u{font:800 12px var(--hd)}
+.bdhero .he{fill:none;stroke:#6b7bd6;stroke-width:2.5;stroke-dasharray:7 6;animation:bdflow 1s linear infinite}
+@keyframes bdflow{to{stroke-dashoffset:-26}}
+@media(prefers-reduced-motion:reduce){.bdhero .he{animation:none}}
+.tpl{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:10px 0 20px}
+.tpl button{text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;min-height:92px;color:var(--ink)}
+.tpl button:hover{border-color:var(--yel)}.tpl button b{display:block;font:800 17px var(--hd);margin-bottom:4px}.tpl button span{font-size:13px;color:var(--dim)}
+.mysys{display:grid;gap:8px;margin:10px 0 20px}.mysys .it{display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.mysys .it button.op{flex:1;text-align:left;background:transparent;border:0;color:var(--ink);min-height:40px}.mysys .it b{font-family:var(--hd)}
+.mysys .it .del{background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--dim);min-height:38px;padding:6px 10px}
+</style>
+</head>
+<body>
+<claude-header class="top">
+  <a class="logo" href="#" id="home-link"><i></i>白板线</a>
+  <div class="stats">
+    <span class="chip"><b id="s-streak">0</b>天连续</span>
+    <span class="chip"><b id="s-xp">0</b>经验</span>
+    <span class="chip"><b id="s-done">0</b>道已过</span>
+  </div>
+</claude-header>
+
+<main id="v-home" class="wrap">
+  <section class="bdhero" aria-label="搭建沙盘">
+    <div><span class="k">搭建沙盘</span><h2>从「用户」开始，把系统搭出来</h2>
+      <ol><li>拖组件上画布、自己连线：负载均衡、缓存、CDN、队列、分片……</li><li>调流量、加压到 ×1000、拔机器，看谁先变红</li><li>拿到 S–F 评级和修法，再写理由给面试官看</li></ol>
+      <div class="acts"><button class="go" data-act="play-new">从零开始搭 →</button><button class="ghost" data-act="build-list">选模板 / 闯关 / 数据场景</button></div><p class="hint" id="bdh-sub" style="margin-top:10px"></p></div>
+    <svg viewBox="0 0 560 230" aria-hidden="true">
+      <path class="he" d="M110 115 C140 115,140 115,170 115"/><path class="he" d="M290 115 C320 115,320 60,350 60"/><path class="he" d="M290 115 C320 115,320 170,350 170"/>
+      <g class="hn"><rect x="10" y="90" width="100" height="50" rx="10" stroke="#7dd3fc"/><text x="28" y="120">用户</text><text class="u" x="76" y="120" fill="#a9b2d9">20K/s</text></g>
+      <g class="hn"><rect x="170" y="90" width="120" height="50" rx="10" stroke="#5ee0a0"/><text x="182" y="112">应用服务</text><text class="u" x="182" y="130" fill="#5ee0a0">×12 · 64%</text></g>
+      <g class="hn"><rect x="350" y="35" width="130" height="50" rx="10" stroke="#ff8fa3"/><text x="362" y="57">Redis 缓存</text><text class="u" x="362" y="75" fill="#5ee0a0">×2 · 13%</text></g>
+      <g class="hn"><rect x="350" y="145" width="130" height="50" rx="10" stroke="#e8452c" style="fill:#3a1320"/><text x="362" y="167">SQL 数据库</text><text class="u" x="362" y="185" fill="#ff6b5a">200% 写不动</text></g>
+      <text x="290" y="222" fill="#f7e463" font-size="13" font-weight="700" text-anchor="middle">×3 时崩了 — SQL 到 200% · 31% 请求失败</text>
+    </svg>
+  </section>
+  <section class="hero">
+    <div class="board">
+      <h1>今日班次</h1>
+      <p class="sub">每道题都要写出选择和理由。面试官认可你的理由才放行，只给结论不算过。</p>
+      <div class="rows" id="today-rows">
+        <div class="row"><span class="k">加载中</span><span class="v">正在读取线路…</span><span class="n"></span></div>
+      </div>
+      <button class="go" id="go-today" disabled>发车 →</button>
+    </div>
+    <div class="boss">
+      <svg class="sprite" id="boss-home" data-mood="idle" viewBox="0 0 120 120" aria-hidden="true"></svg>
+      <div class="say" id="boss-say">今天想先过哪一站？点下面线路图上的任意一站也行。</div>
+    </div>
+  </section>
+  <div class="cards">
+    <div class="card"><span class="k">每日估算</span><h3 id="dl-title">今天的数字</h3><p id="dl-sub">给你几条已知条件，猜一个数，4 次机会。</p><button class="go" data-act="daily">去猜 →</button></div>
+    <div class="card"><span class="k">术语表</span><h3>SLA 怎么读？</h3><p>全称、中文、白话和读法。关卡和题目里带虚线的词点一下也能看。</p><button class="go" data-act="gloss">翻术语 →</button></div>
+    <div class="card"><span class="k">沙盘</span><h3 id="sb-title">把系统压垮，再修好</h3><p id="sb-sub">加压到目标倍数，看哪个组件变红；改完写理由，面试官认可才算过。</p><button class="go" data-act="sand-next" id="sb-go">进沙盘 →</button></div>
+  </div>
+  <div class="set">
+    <label for="set-new">每天新题</label>
+    <select id="set-new"><option value="4">4 道</option><option value="6" selected>6 道</option><option value="10">10 道</option><option value="15">15 道</option></select>
+    <label for="set-line">主攻线路</label>
+    <select id="set-line"></select>
+    <span id="grader-state" class="hint"></span>
+  </div>
+  <div class="sec-h"><h2>线路图</h2><p>空心＝没去过，半满＝过了一部分，实心＝全过，带黄圈＝全部一次过。</p></div>
+  <div class="lines" id="lines"></div>
+  <p class="note">题目是根据你账号里的学习章节改写的练习题，只供自己练习。</p>
+</main>
+
+<main id="v-station" class="hidden"></main>
+<main id="v-play" class="play hidden"></main>
+<main id="v-sand" class="hidden"></main>
+<main id="v-daily" class="hidden"></main>
+<main id="v-build" class="hidden"></main>
+<main id="v-gloss" class="hidden"></main>
+<script src="sandbox.js"></script>
+<script src="builder.js"></script>
+<script src="pipeline.js"></script>
+<script src="glossary.js"></script>
+
+<script>
+{
+/* ---------- sprite ---------- */
+const SPRITE=`<circle cx="60" cy="60" r="58" fill="#1e2a5c"/>
+<path d="M18 120c2-26 20-38 42-38s40 12 42 38z" fill="#2b3a7a"/>
+<path d="M50 84l10 14 10-14z" fill="#eef1ff"/><path d="M57 90h6l2 22h-10z" fill="#e8452c"/>
+<rect x="34" y="22" width="52" height="60" rx="24" fill="#f1c7a0"/>
+<path d="M32 44c0-18 12-26 28-26s28 8 28 26c-6-8-16-12-28-12s-22 4-28 12z" fill="#0b1433"/>
+<g class="blink"><circle cx="49" cy="56" r="3.4" fill="#0b1433"/><circle cx="71" cy="56" r="3.4" fill="#0b1433"/></g>
+<g fill="none" stroke="#0b1433" stroke-width="2.4"><rect x="40" y="49" width="17" height="13" rx="5"/><rect x="63" y="49" width="17" height="13" rx="5"/><path d="M57 55h6"/></g>
+<g stroke="#0b1433" stroke-width="3" stroke-linecap="round" fill="none">
+<path class="b b-idle" d="M42 44h13M65 44h13"/>
+<path class="b b-think" d="M42 45l13-2M65 40l13 3"/>
+<path class="b b-stern" d="M42 42l13 4M65 46l13-4"/>
+<path class="m m-idle" d="M52 71h16"/>
+<path class="m m-think" d="M54 72q6-3 12 0"/>
+<path class="m m-happy" d="M50 69q10 9 20 0"/>
+<path class="m m-stern" d="M51 73q9-6 18 0"/></g>`;
+function sprite(el,mood){el.innerHTML=SPRITE;el.dataset.mood=mood||'idle'}
+
+/* ---------- lines ---------- */
+const LINES=[
+ {id:'case',name:'复盘线',c:'#7dd3fc',match:k=>k.startsWith('case__')},
+ {id:'basic',name:'基础线',c:'#f7e463',match:k=>k.startsWith('sd__in-a-hurry')},
+ {id:'concept',name:'概念线',c:'#4fc1c6',match:k=>k.startsWith('sd__core-concepts')},
+ {id:'pattern',name:'模式线',c:'#ff8fa3',match:k=>k.startsWith('sd__patterns')},
+ {id:'tech',name:'技术线',c:'#8f9bff',match:k=>k.startsWith('sd__deep-dives')},
+ {id:'real',name:'真题线',c:'#e8452c',match:k=>k.startsWith('sd__problem-breakdowns')},
+ {id:'wild',name:'案例线',c:'#fb923c',match:k=>k.startsWith('sd__in-the-wild')},
+ {id:'lld',name:'LLD 线',c:'#5ee0a0',match:k=>k.startsWith('lld__')},
+ {id:'ml',name:'ML 线',c:'#c4a5ff',match:k=>k.startsWith('ml__')}];
+const lineOf=k=>LINES.find(l=>l.match(k))||LINES[0];
+function sceneHtml(t){t=String(t??'');
+  if(t.includes('```'))return t.split('```').map((p,i)=>i%2?`<pre class="code">${esc(p.replace(/^[a-z]*\n/,''))}</pre>`:esc(p)).join('');
+  const L=t.split('\n');const isC=l=>/^(\s{2,}|\t)|[;{}]\s*$|^\s*(def |class |public |private |if |for |while |return |synchronized|void |int |\/\/|# )/.test(l);
+  const idx=L.map((l,i)=>isC(l)?i:-1).filter(i=>i>=0);if(idx.length<3)return esc(t);
+  const a=idx[0],b=idx[idx.length-1];return esc(L.slice(0,a).join('\n'))+`<pre class="code">${esc(L.slice(a,b+1).join('\n'))}</pre>`+esc(L.slice(b+1).join('\n'));}
+const KIND={write:'写出来',pick:'三档选一',flaw:'找茬',why:'为什么不',quiz:'快问',calc:'算一算'};
+const STAGE={req:'需求',entity:'实体',api:'API',hld:'高层设计',deep:'深挖',level:'级别期望',concept:'概念'};
+const IV=[0,1,3,7,16,35,80];
+
+/* ---------- utils ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const addDays=(s,n)=>{const [y,m,d]=s.split('-').map(Number);const t=new Date(y,m-1,d+n);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
+const slug=k=>k.replace(/__/g,'--');const unslug=s=>s.replace(/--/g,'__');
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const timeout=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
+
+/* ---------- state ---------- */
+let IDX=[];const CH={};let P={};let META={xp:0,streak:0,last:'',days:{},newPer:6,focus:'case'};
+let db=null,uid=null,sample=null,dict=null;
+let run=null; // {queue:[{key,id}], i, results:[], label}
+
+/* ---------- storage ---------- */
+const LS='bbx1:';
+function lsGet(k){try{return JSON.parse(localStorage.getItem(LS+k)||'null')}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(LS+k,JSON.stringify(v))}catch(e){}}
+async function loadAll(){
+  const m=lsGet('meta');if(m)META={...META,...m};
+  for(const c of IDX){const v=lsGet('p:'+c.key);if(v)P[c.key]=v}
+  {const v=lsGet('p:play');if(v)P.play=v}
+  await remoteLoad();
+  if(!db||!uid)return;
+  try{
+    const snap=await timeout(db.collection('data/users/'+uid).get(),10000);
+    if(snap.metadata&&snap.metadata.fromCache&&!snap.docs.length)return;
+    for(const d of snap.docs){const v=d.data();if(d.id==='meta')META={...META,...v};else P[d.id]=JSON.parse(JSON.stringify(v.c||{}))}
+  }catch(e){console.warn('db load',e)}
+}
+/* 部署到网站时（不在 artifact 里）：进度按「每个 key 最后写的赢」同步到服务端 api/，换设备也在 */
+let remote=false;
+async function remoteLoad(){
+  if(window.claude?.use)return;
+  try{
+    const r=await timeout(fetch('api/state',{cache:'no-store'}),6000);if(!r.ok)return;
+    const docs=(await r.json()).docs||{};remote=true;
+    const push=[];
+    for(const k of new Set([...Object.keys(docs),...IDX.map(c=>c.key),'meta','play'])){
+      const lt=+(lsGet('ts:'+k)||0),d=docs[k];
+      if(d&&d.ts>lt){if(k==='meta')META={...META,...d.v};else P[k]=d.v;lsSet(k==='meta'?'meta':'p:'+k,d.v);lsSet('ts:'+k,d.ts)}
+      else if(lt&&(!d||lt>d.ts))push.push(k);
+    }
+    for(const k of push)remotePut(k);
+  }catch(e){console.warn('remote load',e)}
+}
+function remotePut(k){
+  if(!remote)return;
+  const v=k==='meta'?META:P[k];if(v==null)return;
+  fetch('api/put',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:k,v,ts:+(lsGet('ts:'+k)||Date.now())})}).catch(()=>{});
+}
+const pending={};
+function save(key){
+  if(key==='meta')lsSet('meta',META);else lsSet('p:'+key,P[key]);
+  lsSet('ts:'+key,Date.now());remotePut(key);
+  if(!db||!uid)return;
+  if(pending[key])return void(pending[key].again=true);
+  pending[key]={again:false};
+  const go=async()=>{try{await db.doc('data/users/'+uid+'/'+key).set(key==='meta'?META:{c:P[key]})}catch(e){console.warn('db save',e)}
+    if(pending[key].again){pending[key].again=false;return go()}delete pending[key]};
+  go();
+}
+
+/* ---------- data ---------- */
+async function getCh(key){
+  if(CH[key])return CH[key];
+  const r=await fetch('data/'+key+'.json');if(!r.ok)throw new Error('load '+key);
+  return CH[key]=await r.json();
+}
+const st=(key,id)=>(P[key]||{})[id];
+function chStat(c){
+  const p=P[c.key]||{};let done=0,gold=0;
+  for(const id of c.ids){const s=p[id];if(s&&s.ok){done++;if(s.first)gold++}}
+  return {done,gold,n:c.ids.length};
+}
+
+/* ---------- daily plan ---------- */
+function plan(){
+  const t=today(),due=[],fresh=[];
+  for(const c of IDX)for(const id of c.ids){const s=st(c.key,id);if(s&&s.due&&s.due<=t)due.push({key:c.key,id,due:s.due})}
+  due.sort((a,b)=>a.due<b.due?-1:1);
+  const line=LINES.find(l=>l.id===META.focus)||LINES[0];
+  const order=[...IDX.filter(c=>line.match(c.key)),...IDX.filter(c=>!line.match(c.key))];
+  let station=null;
+  for(const c of order){for(const id of c.ids){if(!st(c.key,id)){if(!station)station=c;if(fresh.length<META.newPer&&(c===station||fresh.length))fresh.push({key:c.key,id})}}if(fresh.length>=META.newPer)break}
+  return {due:due.slice(0,12),dueAll:due.length,fresh,station};
+}
+
+/* ---------- home ---------- */
+function renderStats(){
+  let done=0;for(const k in P)if(k!=='play')for(const id in P[k])if(P[k][id].ok)done++;
+  $('s-streak').textContent=META.last===today()||META.last===addDays(today(),-1)?META.streak:0;
+  $('s-xp').textContent=META.xp;$('s-done').textContent=done;
+}
+function renderHome(){
+  show('v-home');renderStats();
+  {const n=playStore().systems.length,b=Object.values(META.build||{}).filter(x=>x.ok).length;$('bdh-sub').textContent=`${n?`你搭过 ${n} 套系统 · `:''}闯关 + 数据场景已过 ${b}/25 · 数据管道场景 15 个：10 TB 回填、OOM、小文件，CRM 项目 5 关（实时特征、30 天回填、×10、推理 p95、训练集穿越）…`}
+  const p=plan();
+  const rows=[
+    ['复习',p.dueAll?`到期 ${p.dueAll} 道，今天先过 ${p.due.length} 道`:'今天没有到期的复习',p.due.length],
+    ['新题',p.station?`${p.station.title_zh} · ${p.station.title}`:'所有站都去过了',p.fresh.length],
+    ['终点',META.last===today()?'今天已经打过卡，可以加练':'过完就算今天打卡','']];
+  $('today-rows').innerHTML=rows.map(r=>`<div class="row"><span class="k">${esc(r[0])}</span><span class="v">${esc(r[1])}</span><span class="n">${esc(r[2])}</span></div>`).join('');
+  const total=p.due.length+p.fresh.length;
+  $('go-today').disabled=!total;
+  $('go-today').textContent=total?`发车 · ${total} 道 →`:'今天没有题了';
+  $('lines').innerHTML=LINES.map(l=>{
+    const cs=IDX.filter(c=>l.match(c.key));if(!cs.length)return'';
+    let d=0,n=0;cs.forEach(c=>{const s=chStat(c);d+=s.done;n+=s.n});
+    return `<section class="ln" style="--c:${l.c}"><div class="ln-h"><span class="pill" style="background:${l.c}">${l.name}</span><span class="meta">${cs.length} 站 · ${d}/${n} 道</span><span class="bar"><i style="width:${n?d/n*100:0}%;background:${l.c}"></i></span></div>
+    <div class="stops">${cs.map(c=>{const s=chStat(c);const cls=!s.n?'none':s.done===s.n?(s.gold===s.n?'gold':'done'):s.done?'part':'';
+      return `<button class="stop ${cls}" data-k="${esc(c.key)}" ${s.n?'':'disabled'}><i class="dot"></i><span>${esc(c.title_zh||c.title)}</span><small>${s.n?s.done+'/'+s.n:'制作中'}</small></button>`}).join('')}</div></section>`}).join('');
+  const due=p.dueAll;
+  const say=due>8?`你有 ${due} 道到期了，先把旧的捡回来。`:p.station?`下一站「${p.station.title_zh}」。记住：只给结论我不会放你过。`:'全部站点都去过了，现在就是复习。';
+  $('boss-say').textContent=say;
+  const ns=nextSand();$('sb-title').textContent=ns?ns.s.title:'所有沙盘都过了';$('sb-sub').textContent=ns?`${ns.c.title_zh} · ${ns.s.kind==='batch'?'批处理':'流量'}沙盘`:'可以回头重玩任意一个';$('sb-go').disabled=!ns;
+  const D=(META.daily||{})[today()];$('dl-sub').textContent=D&&(D.g.some(x=>x.r==='hit')||D.g.length>=4)?'今天已经猜过了，明天换一道。':'给你几条已知条件，猜一个数，4 次机会。';
+}
+function fillSettings(){
+  $('set-line').innerHTML=LINES.map(l=>`<option value="${l.id}">${l.name}</option>`).join('');
+  $('set-line').value=META.focus;$('set-new').value=String(META.newPer);
+}
+
+/* ---------- station ---------- */
+async function renderStation(key){
+  const v=$('v-station');show('v-station');
+  const c=IDX.find(x=>x.key===key);if(!c){location.hash='';return}
+  const l=lineOf(key);
+  v.innerHTML=`<div class="st" style="--c:${l.c}"><button class="back" data-act="home">← 线路图</button><p class="hint"><span class="spin"></span> 正在读取…</p></div>`;
+  let ch;try{ch=await getCh(key)}catch(e){v.querySelector('.hint').textContent='这一站的题还没做好。';return}
+  const s=chStat(c);
+  v.innerHTML=`<div class="st" style="--c:${l.c}">
+   <button class="back" data-act="home">← 线路图</button>
+   <p><span class="pill" style="background:${l.c}">${l.name}</span></p>
+   <h1>${esc(ch.title_zh)}</h1><div class="en">${esc(ch.title)}${ch.level?' · '+esc(ch.level):''}</div>
+   <div class="brief">${esc(ch.brief)}</div>
+   <div class="acts" style="margin-bottom:16px"><button class="go" data-act="station-run">${s.done?'继续没过的题':'开始这一站'} →</button>
+   <button class="ghost" data-act="station-all">全部重来</button></div>
+   ${(ch.sandboxes||[]).length?`<h3 style="margin:6px 0 10px">沙盘</h3><div class="sbl">${ch.sandboxes.map(b=>{const x=sandStat(key,b.id);return `<button data-sb="${esc(b.id)}"><span class="tag">${b.kind==='batch'?'批处理':'流量'}</span><span><b>${esc(b.title)}</b><br><span class="hint">${esc(b.brief).slice(0,80)}…</span></span>${x&&x.ok?`<span class="st-ok">过 · ${esc(x.letter)}</span>`:x?'<span class="st-no">没过</span>':'<span class="st-new">未玩</span>'}</button>`}).join('')}</div><h3 style="margin:6px 0 10px">题目</h3>`:''}
+   <ol class="qlist">${ch.challenges.map(q=>{const x=st(key,q.id);
+     const stt=x?x.ok?`<span class="st-ok">已过${x.first?' · 一次过':''}</span>`:`<span class="st-no">没过</span>`:'<span class="st-new">未答</span>';
+     return `<li><span class="tag">${KIND[q.kind]||q.kind}</span><span>${esc(STAGE[q.stage]||'')}${STAGE[q.stage]?' · ':''}${esc(q.ask)}</span>${stt}</li>`}).join('')}</ol></div>`;
+}
+
+/* ---------- play ---------- */
+function startRun(queue,label){
+  if(!queue.length)return;
+  run={queue,i:0,results:[],label};
+  snap();renderQ();
+}
+async function renderQ(){
+  const v=$('v-play');show('v-play');window.scrollTo(0,0);
+  if(run.i>=run.queue.length)return renderSum();
+  const it=run.queue[run.i];
+  v.innerHTML=`<p class="hint"><span class="spin"></span> 正在读取题目…</p>`;
+  let ch;try{ch=await getCh(it.key)}catch(e){run.i++;return renderQ()}
+  const q=ch.challenges.find(x=>x.id===it.id);if(!q){run.i++;return renderQ()}
+  const l=lineOf(it.key);
+  it.tries=it.tries||0;
+  const opts=q.options?shuffle(q.options):null;it.order=it.order||(opts&&opts.map(o=>o.id));
+  const ord=it.order?it.order.map(id=>q.options.find(o=>o.id===id)):null;
+  v.innerHTML=`<div class="prog"><button class="back" data-act="quit">✕ 结束</button><div class="track"><i style="width:${run.i/run.queue.length*100}%"></i></div><span class="hint">${run.i+1}/${run.queue.length}</span></div>
+  <div class="scene"><svg class="sprite" id="boss-play" viewBox="0 0 120 120" aria-hidden="true"></svg>
+   <div class="bubble"><span class="where" style="color:${l.c}">${l.name} · ${esc(ch.title_zh)} · ${KIND[q.kind]||''}${q.diff>1?' · '+(q.diff>2?'Staff':'Senior'):''}</span>${sceneHtml(q.scene)}</div></div>
+  <div class="ask">${Gloss.link(esc(q.ask))}</div>
+  ${ord?`<div class="opts" role="group">${ord.map((o,i)=>`<button class="opt" data-opt="${esc(o.id)}" aria-pressed="${it.pick===o.id}"><b>${'ABCD'[i]}</b><span>${esc(o.text)}<span class="tier"></span></span></button>`).join('')}</div>`:''}
+  <label class="hint" for="ans">${ord?'选完以后写理由：为什么它比另外几个好？':'写下你的回答和理由（中英文都行）'}</label>
+  <textarea id="ans" placeholder="${q.kind==='quiz'?'一句话理由就够':q.kind==='calc'?'先复述题目问了哪几件事，再逐条写估算过程：已知 → 假设 → 算出来的数 → 它决定了什么':'像在面试里说出来那样写：选什么、为什么、代价是什么'}">${esc(it.draft||'')}</textarea>
+  <div class="acts"><button class="go" id="submit">交给面试官</button>
+   <button class="ghost mic hidden" id="mic" type="button">● 说出来</button>
+   <button class="ghost" data-act="reveal">看答案（算没过）</button></div>
+  <div id="out"></div>`;
+  sprite($('boss-play'),'think');
+  if(dict)$('mic').classList.remove('hidden');
+  $('ans').addEventListener('input',e=>{it.draft=e.target.value;snap()});
+  if(it.last)showVerdict(q,it,it.last);
+}
+function choose(id){const it=run.queue[run.i];it.pick=id;document.querySelectorAll('.opt').forEach(b=>b.setAttribute('aria-pressed',b.dataset.opt===id));snap()}
+
+async function submit(){
+  const it=run.queue[run.i];const ch=CH[it.key];const q=ch.challenges.find(x=>x.id===it.id);
+  const ans=($('ans').value||'').trim();
+  if(q.options&&!it.pick){flash('先选一个选项。');return}
+  if(ans.length<(q.kind==='quiz'?4:12)){flash('理由写得太短了，面试官要听你为什么。');return}
+  it.tries++;it.draft=ans;
+  const btn=$('submit');btn.disabled=true;btn.innerHTML='<span class="spin"></span> 面试官在看…';
+  let res;
+  if(q.options&&it.pick!==q.correct){
+    const o=q.options.find(x=>x.id===it.pick);
+    res={verdict:'fail',hit:[],missed:[],wrong:[],feedback:(o&&o.why?'这个方案的问题：'+o.why:'这个选项不是最好的方案。')+' 再想想还有哪个选项能从根上解决问题。',nudge:''};
+  }else if(sample){
+    try{res=await grade(q,ch,it,ans)}catch(e){res=null;if(e&&e.code==='not_granted')sample=null;flash('面试官暂时没回应（'+(e&&e.code||'出错')+'），改成自己对照要点打勾。')}
+  }
+  if(!res&&!(q.options&&it.pick!==q.correct)){btn.disabled=false;btn.textContent='交给面试官';return selfCheck(q,it)}
+  it.last=res;snap();
+  btn.disabled=false;btn.textContent=res.verdict==='pass'?'已通过':'补充后再交';
+  showVerdict(q,it,res);
+  if(res.verdict==='pass')record(it,q,true);
+}
+function gradePrompt(q,ch,it,ans){
+  const pick=q.options?q.options.find(o=>o.id===it.pick):null;
+  return `你是一位严格但公正的系统设计面试官，正在给候选人的一道练习题判分。规则：候选人必须说出站得住的理由才能通过，只给结论、只堆名词、理由错误都不能通过。
+
+【章节】${ch.title}（${ch.title_zh}）
+【场景】${q.scene}
+【要求】${q.ask}
+${pick?`【候选人选的方案】${pick.text}（这是正确方案）\n`:''}【参考答案】${q.answer}
+【过关必须说到的理由】${q.must.map((m,i)=>`\n${i+1}. ${m}`).join('')}
+【加分点】${(q.bonus||[]).join('；')||'无'}
+【常见错误（说了就要指出）】${(q.traps||[]).join('；')||'无'}
+${it.tries>1?`【说明】这是第 ${it.tries} 次作答，候选人在上一次基础上补充了。\n`:''}
+【候选人的回答】
+"""${ans.slice(0,3000)}"""
+
+判分标准：
+- pass：每一条「必须说到的理由」都在实质上说到了（换说法、中英文都算，不要求用词一致），并且没有把常见错误当成正确理由。
+- partial：方向对，但至少漏了一条必须的理由，或者理由不完整。
+- fail：方向错、核心误解、答非所问，或者几乎没有理由。
+不要因为字数少就扣分，也不要因为写得长就放水。
+${q.kind==='calc'?'这是一道带数字的估算题：候选人必须写出估算过程和结果。数量级合理（与参考答案差 3 倍以内、单位正确）就算对，不要求精确；没有数字、单位错、数量级错（差 10 倍以上）都不能 pass，要在 wrong 里指出。如果题目一次问了几个子问题，漏答任何一个都不能 pass。\n':''}
+
+只输出一个 JSON 对象，不要别的文字：
+{"verdict":"pass|partial|fail","hit":["说到了的必须理由，用很短的中文概括"],"missed":["漏掉的必须理由，短"],"wrong":["说错或踩坑的地方，短，没有就空数组"],"feedback":"用面试官口吻的中文点评，2-3 句，具体指出好在哪、差在哪","nudge":"如果不是 pass：一句追问，引导他补上漏掉的理由，但不能直接说出答案；pass 时为空字符串"}`;
+}
+async function grade(q,ch,it,ans){
+  const out=await sample.json(gradePrompt(q,ch,it,ans),{modelTier:q.kind==='quiz'?'quick':'default'});
+  const v=out&&typeof out==='object'?out:{};
+  const ok=['pass','partial','fail'].includes(v.verdict)?v.verdict:'partial';
+  const arr=x=>Array.isArray(x)?x.map(String).slice(0,8):[];
+  return {verdict:ok,hit:arr(v.hit),missed:arr(v.missed),wrong:arr(v.wrong),feedback:String(v.feedback||''),nudge:String(v.nudge||'')};
+}
+function showVerdict(q,it,res){
+  const T={pass:'过了',partial:'差一点',fail:'没过'};
+  sprite($('boss-play'),res.verdict==='pass'?'happy':res.verdict==='partial'?'think':'stern');
+  if(q.options&&it.pick){document.querySelectorAll('.opt').forEach(b=>{const o=q.options.find(x=>x.id===b.dataset.opt);
+    if(b.dataset.opt===it.pick){b.classList.add(it.pick===q.correct?'right':'wrong');if(it.pick!==q.correct)b.querySelector('.tier').textContent=o.why||''}})}
+  const pass=res.verdict==='pass';const reveal=pass||it.revealed;
+  $('out').innerHTML=`<div class="verdict ${res.verdict}"><h3>${T[res.verdict]}</h3>
+   <p>${esc(res.feedback)}</p>
+   <ul class="pts">${res.hit.map(x=>`<li class="h">${esc(x)}</li>`).join('')}${res.missed.map(x=>`<li class="m">${esc(x)}</li>`).join('')}${res.wrong.map(x=>`<li class="w">${esc(x)}</li>`).join('')}</ul>
+   ${!pass&&res.nudge?`<div class="nudge"><b>面试官追问：</b>${esc(res.nudge)}</div>`:''}
+   ${!pass?`<p class="hint">在上面的框里补充你的理由，再交一次。${it.tries>=2?'卡住了可以点「看答案」。':''}</p>`:''}
+   ${reveal?refBlock(q):''}
+   ${pass&&q.pushback?`<div class="nudge"><b>加一问（可跳过）：</b>${esc(q.pushback)}${sample&&!it.pb?`<textarea id="pb" style="min-height:90px;margin-top:8px" placeholder="答好了 +10 经验"></textarea><div class="acts"><button class="ghost" id="pb-go">回答追问</button></div>`:''}<div id="pb-out">${it.pb?esc(it.pb):''}</div></div>`:''}
+   ${pass?`<div class="acts"><button class="go" data-act="next">下一题 →</button></div>`:''}</div>`;
+  if(pass){$('submit').disabled=true;$('ans').readOnly=true}
+}
+async function answerPushback(btn){
+  const it=run.queue[run.i];const ch=CH[it.key];const q=ch.challenges.find(x=>x.id===it.id);
+  const ans=($('pb').value||'').trim();if(ans.length<8)return;
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> 面试官在看…';
+  try{
+    const out=await sample.json('你是系统设计面试官。候选人刚答对了一道题，你追问了一句，请判断他的追问回答是否站得住。\n【题目场景】'+q.scene+'\n【参考答案】'+q.answer+'\n【你的追问】'+q.pushback+'\n【候选人回答】\n'+ans.slice(0,2000)+'\n标准：给出了合理的判断和理由、没有明显技术错误就算 pass；只给结论或有错误是 partial。\n只输出 JSON：{"verdict":"pass|partial","feedback":"中文 2 句，说清好在哪或缺什么，partial 时点出更好的答法"}',{modelTier:'default'});
+    const ok=out&&out.verdict==='pass';
+    it.pb=(ok?'✓ 追问也站住了（+10）：':'○ 还差一点：')+String(out&&out.feedback||'');
+    if(ok){META.xp+=10;save('meta');renderStats()}
+    snap();$('pb-out').textContent=it.pb;$('pb').remove();btn.remove();
+  }catch(e){btn.disabled=false;btn.textContent='回答追问';$('pb-out').textContent='面试官暂时没回应，稍后再试。'}
+}
+function refBlock(q){
+  const opt=q.options&&q.kind==='pick'?`<p><b>各选项：</b></p><ul class="pts">${q.options.map(o=>`<li class="${o.id===q.correct?'h':'w'}">${esc(o.text)}${o.why?' —— '+esc(o.why):''}</li>`).join('')}</ul>`:'';
+  return `<details class="ref" ${q.kind==='quiz'?'':'open'}><summary>参考答案</summary><p>${Gloss.link(esc(q.answer))}</p>${opt}<p class="hint">必须说到：${q.must.map(esc).join('；')}</p>${q.bonus&&q.bonus.length?`<p class="hint">加分：${q.bonus.map(esc).join('；')}</p>`:''}</details>`;
+}
+function selfCheck(q,it){
+  sprite($('boss-play'),'think');
+  $('out').innerHTML=`<div class="verdict partial selfck"><h3>自己对照打勾</h3><p class="hint">这里连不上 Claude，改成自评：照实勾选你的回答里真的说到的理由，全部勾上才算过。</p>
+   ${q.must.map((m,i)=>`<label><input type="checkbox" class="ck" id="ck${i}"> <span>${esc(m)}</span></label>`).join('')}
+   ${refBlock(q)}<div class="acts"><button class="go" data-act="selfdone">确认</button></div></div>`;
+}
+function selfDone(){
+  const it=run.queue[run.i];const q=CH[it.key].challenges.find(x=>x.id===it.id);
+  const all=[...document.querySelectorAll('.ck')].every(c=>c.checked);
+  const res={verdict:all?'pass':'partial',hit:all?q.must:[],missed:all?[]:q.must.filter((m,i)=>!$('ck'+i).checked),wrong:[],feedback:all?'自评通过。':'还有没说到的理由，补上再交。',nudge:''};
+  it.last=res;showVerdict(q,it,res);if(all)record(it,q,true);
+}
+function reveal(){
+  const it=run.queue[run.i];const q=CH[it.key].challenges.find(x=>x.id===it.id);
+  it.revealed=true;record(it,q,false);
+  sprite($('boss-play'),'idle');
+  $('out').innerHTML=`<div class="verdict fail"><h3>这题记为没过</h3><p>明天会再出现。先把参考答案的理由读懂，下次用自己的话说出来。</p>${refBlock(q)}<div class="acts"><button class="go" data-act="next">下一题 →</button></div></div>`;
+  $('submit').disabled=true;
+}
+function record(it,q,ok){
+  if(it.recorded)return;it.recorded=true;
+  const t=today();const P0=P[it.key]=P[it.key]||{};const old=P0[it.id]||{b:0,n:0};
+  const first=ok&&it.tries===1;
+  const b=ok?(first?Math.min((old.b||0)+1,IV.length-1):Math.max(1,old.b||0)):0;
+  P0[it.id]={b,due:addDays(t,ok?IV[b]:1),n:(old.n||0)+1,ok:ok||!!old.ok,first:first||(!!old.first&&ok),t,a:(it.draft||'').slice(0,600)};
+  if(!ok)P0[it.id].ok=false;
+  const gain=ok?(first?20:10)*(q.diff||1):0;
+  META.xp+=gain;
+  if(META.last!==t){META.streak=META.last===addDays(t,-1)?META.streak+1:1;META.last=t}
+  META.days[t]=(META.days[t]||0)+1;
+  run.results.push({ok,first,gain});
+  save(it.key);save('meta');renderStats();
+}
+function next(){run.i++;snap();renderQ()}
+function renderSum(){
+  const r=run.results;const ok=r.filter(x=>x.ok).length,first=r.filter(x=>x.first).length,xp=r.reduce((a,x)=>a+x.gain,0);
+  $('v-play').innerHTML=`<div class="sum"><svg class="sprite" id="boss-sum" viewBox="0 0 120 120" aria-hidden="true"></svg>
+   <h1>${ok===r.length&&r.length?'全线通过':'到站了'}</h1><p class="hint">${esc(run.label)}</p>
+   <div class="big"><div><b>${ok}/${r.length}</b><span>通过</span></div><div><b>${first}</b><span>一次过</span></div><div><b>+${xp}</b><span>经验</span></div><div><b>${META.streak}</b><span>天连续</span></div></div>
+   <p>${r.length-ok?`没过的 ${r.length-ok} 道明天会再来。`:'今天的理由都站住了。'}</p>
+   <div class="acts" style="justify-content:center"><button class="go" data-act="home">回线路图</button></div></div>`;
+  sprite($('boss-sum'),ok>=r.length/2?'happy':'stern');
+  run=null;snap();
+}
+function flash(msg){const o=$('out');if(!o)return;const p=document.createElement('p');p.className='hint';p.style.color='var(--warn)';p.textContent=msg;o.prepend(p);setTimeout(()=>p.remove(),4000)}
+
+/* ---------- sandbox ---------- */
+let sand=null; // {key,id,S,draft}
+async function openSand(key,id){
+  const ch=await getCh(key);const sb=(ch.sandboxes||[]).find(x=>x.id===id);if(!sb)return;
+  sand=sand&&sand.key===key&&sand.id===id?sand:{key,id};
+  show('v-sand');window.scrollTo(0,0);
+  const v=$('v-sand');const l=lineOf(key);
+  v.innerHTML=`<div class="wrap"><button class="back" data-act="sand-back">← ${esc(ch.title_zh)}</button> <span class="pill" style="background:${l.c}">沙盘</span></div><div id="sb-host"></div>`;
+  Sandbox.render($('sb-host'),sb,{saved:sand.S,draft:sand.draft,
+    grade:p=>sample?sample.json(p,{modelTier:'default'}):Promise.resolve(null),
+    persist:(S,d)=>{sand.S=JSON.parse(JSON.stringify(S));sand.draft=d;snap()},
+    done:r=>{
+      const P0=P[key]=P[key]||{};const k='sb:'+id;const old=P0[k]||{};
+      const first=r.pass&&!old.ok;
+      P0[k]={ok:!!old.ok||r.pass,letter:r.pass?r.letter:(old.letter||''),best:Math.max(old.best||0,r.pass?r.score:0),n:(old.n||0)+1,t:today(),a:(r.why||'').slice(0,800)};
+      if(first)META.xp+=60;
+      if(META.last!==today()){META.streak=META.last===addDays(today(),-1)?META.streak+1:1;META.last=today()}
+      save(key);save('meta');renderStats();
+    }});
+}
+function sandStat(key,id){return (P[key]||{})['sb:'+id]}
+function nextSand(){
+  const line=LINES.find(l=>l.id===META.focus)||LINES[0];
+  const order=[...IDX.filter(c=>line.match(c.key)),...IDX.filter(c=>!line.match(c.key))];
+  for(const c of order)for(const s of c.sb||[])if(!(sandStat(c.key,s.id)||{}).ok)return {c,s};
+  return null;
+}
+/* ---------- build mode ---------- */
+let build=null;let BUILDS=null;let PIPES=null; // {id,S,draft}
+async function getBuilds(){if(!BUILDS)BUILDS=await (await fetch('data/builds.json')).json();return BUILDS}
+async function getPipes(){if(!PIPES)PIPES=await (await fetch('data/pipes.json')).json();return PIPES}
+/* 自由搭建：模板 + 你的系统 */
+const C0={id:'client',type:'client',x:40,y:250};
+const TPL=[
+ {k:'blank',name:'从零开始',desc:'画布上只有「用户」，每个组件都由你来放。',traffic:{reads:2000,writes:200},nodes:[C0],edges:[]},
+ {k:'mono',name:'单体起步',desc:'用户 → 一台服务 → 一个库。先看看它在哪一步崩。',traffic:{reads:2000,writes:200},nodes:[C0,{id:'api1',type:'api',x:300,y:250},{id:'db1',type:'db',x:560,y:250}],edges:[['client','api1'],['api1','db1']]},
+ {k:'tier',name:'经典三层',desc:'负载均衡 + 应用 + 缓存 + 主备库，成长期流量。',traffic:{reads:20000,writes:2000},nodes:[C0,{id:'lb1',type:'lb',x:270,y:250},{id:'api1',type:'api',x:500,y:250,n:12},{id:'cache1',type:'cache',x:760,y:140,n:2},{id:'db1',type:'db',x:760,y:360,ha:true}],edges:[['client','lb1'],['lb1','api1'],['api1','cache1'],['api1','db1']]},
+ {k:'media',name:'图片社区',desc:'一半的读是图片，还全穿过应用服务。',traffic:{reads:20000,writes:500,media:0.5},nodes:[C0,{id:'lb1',type:'lb',x:270,y:250},{id:'api1',type:'api',x:500,y:250,n:8},{id:'cache1',type:'cache',x:760,y:110,n:2},{id:'db1',type:'db',x:760,y:250,ha:true},{id:'blob1',type:'blob',x:760,y:390}],edges:[['client','lb1'],['lb1','api1'],['api1','cache1'],['api1','db1'],['api1','blob1']]},
+ {k:'burst',name:'写入洪峰',desc:'后台任务一阵一阵地来，写比读还多。',traffic:{reads:5000,writes:5000,jobs:true},nodes:[C0,{id:'lb1',type:'lb',x:270,y:250},{id:'api1',type:'api',x:500,y:250,n:6},{id:'db1',type:'db',x:780,y:250,ha:true}],edges:[['client','lb1'],['lb1','api1'],['api1','db1']]},
+];
+function playStore(){if(!P.play||!Array.isArray(P.play.systems))P.play={systems:[]};return P.play}
+function newPlay(k){const t=TPL.find(x=>x.k===k)||TPL[0];const st=playStore();const id='s'+Date.now().toString(36);
+  const n=st.systems.filter(x=>x.tpl===t.k).length;
+  st.systems.unshift({id,tpl:t.k,name:t.k==='blank'?`我的系统 ${st.systems.length+1}`:`${t.name}${n?' '+(n+1):''}`,S:null,draft:'',t:today()});save('play');openPlay(id)}
+function openPlay(id){
+  const st=playStore();const sys=st.systems.find(x=>x.id===id);if(!sys)return renderBuilds();
+  const t=TPL.find(x=>x.k===sys.tpl)||TPL[0];
+  build={id:'play:'+id};snap();show('v-build');window.scrollTo(0,0);
+  $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="build-list">← 搭建</button> <span class="pill" style="background:#7dd3fc;color:#0b1433">自由搭建</span></div><div id="bd-host"></div>`;
+  const lvl={id:'play',free:true,title:sys.name,start:{nodes:t.nodes,edges:t.edges},traffic:t.traffic};
+  let tm=0;
+  Builder.render($('bd-host'),lvl,{saved:sys.S,draft:sys.draft,
+    grade:p=>sample?sample.json(p,{modelTier:'default'}):Promise.resolve(null),
+    persist:(S,d)=>{sys.S=JSON.parse(JSON.stringify(S));sys.draft=d;sys.t=today();clearTimeout(tm);tm=setTimeout(()=>save('play'),800)},
+    rename:n=>{sys.name=n;save('play')},
+    done:()=>{}});
+}
+async function renderBuilds(){
+  const L=await getBuilds();const PL=await getPipes();build={id:null};snap();show('v-build');window.scrollTo(0,0);
+  const B=META.build||{};const nextI=L.findIndex(l=>!(B[l.id]||{}).ok);
+  const mine=playStore().systems;
+  $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button>
+   <h1 style="margin:10px 0 4px">自由搭建</h1><p class="hint">从一个模板开始，或者从零开始：画布上只有「用户」，调好流量，自己拖组件、连线，压测到崩，再看评级和修法。</p>
+   <div class="tpl">${TPL.map(t=>`<button data-tpl="${t.k}"><b>${esc(t.name)}</b><span>${esc(t.desc)}<br>读 ${t.traffic.reads>=1000?t.traffic.reads/1000+'K':t.traffic.reads}/s · 写 ${t.traffic.writes>=1000?t.traffic.writes/1000+'K':t.traffic.writes}/s</span></button>`).join('')}</div>
+   ${mine.length?`<h2 style="margin:6px 0 0">你的系统</h2><div class="mysys">${mine.map(x=>`<div class="it"><button class="op" data-play="${x.id}"><b>${esc(x.name)}</b> <span class="hint">· ${esc((TPL.find(t=>t.k===x.tpl)||TPL[0]).name)} · ${x.S?x.S.nodes.length+' 个组件':'还没动'} · ${esc(x.t||'')}</span></button><button class="del" data-playdel="${x.id}" aria-label="删除 ${esc(x.name)}">删除</button></div>`).join('')}</div>`:''}
+   <h1 style="margin:18px 0 4px">场景关卡 · 数据管道</h1><p class="hint">真实数据量的面试场景：10 TB 回填、join 倾斜、同步线上库、Kafka 落湖、重建索引。搭管道、调配置，按真实吞吐算用时、成本、内存和挂一次要多久；每关都有一步步算的标准答案。</p>
+   <div class="sbl">${PL.map((l,i)=>{const r=B[l.id]||{};return `<button data-pipe="${l.id}" style="--c:${r.ok?'var(--ok)':'var(--line)'}"><b style="font:800 22px var(--hd)">${i+1}</b><span><b>${esc(l.title)}</b><br><span class="hint">${esc(l.mode==='serve'?`推理 p95 ≤ ${l.p95Ms} ms · ${l.serveQPS.toLocaleString('en-US')} QPS · 预算 $${l.budget.toLocaleString('en-US')}/月`:l.mode==='feat'?`新鲜度 ≤ ${l.freshSec} 秒 · p95 ≤ ${l.p95Ms} ms · 预算 $${l.budget.toLocaleString('en-US')}/月 · 平均 ${Object.values(l.ds)[0].eps.toLocaleString('en-US')} 条/秒`:l.mode==='stream'?`新鲜度 ≤ ${l.freshMin} 分钟 · 预算 $${l.budget.toLocaleString('en-US')}/月 · ${Object.values(l.ds).map(d=>Math.round(d.eps/1e4)+' 万条/秒').join(' + ')}`:`SLA ${l.sla} 小时 · 预算 $${l.budget} · ${l.ds.hist?'20 TB 历史，只补 30 天':l.ds.flog?'样本 0.3 TB + 特征变更日志 1.8 TB':Object.values(l.ds).map(d=>d.tb+' TB').join(' + ')}`)}</span></span><span>${r.ok?`<b style="color:var(--ok)">${esc(r.letter||'过')}</b>`:''}</span></button>`}).join('')}</div>
+   <h1 style="margin:18px 0 4px">闯关</h1><p class="hint">每关给你流量、已知条件和组件栏。自己把架构搭出来、跑到目标倍数，再写下为什么这么搭。模拟 B 以上 + 面试官认可理由才算过。</p>
+   <div class="sbl">${L.map((l,i)=>{const r=B[l.id]||{};return `<button data-build="${l.id}" style="--c:${r.ok?'var(--ok)':i===nextI?'#f7e463':'var(--line)'}"><b style="font:800 22px var(--hd)">${i+1}</b><span><b>${esc(l.title)}</b><br><span class="hint">${esc(l.classes.map(c=>c.label+' '+(c.rate>=1000?(c.rate/1000)+'K':c.rate)+'/s').join(' · '))} · 目标 ×${l.target}</span></span><span>${r.ok?`<b style="color:var(--ok)">${esc(r.letter||'过')}</b>`:i===nextI?'下一关':''}</span></button>`}).join('')}</div></div>`;
+}
+async function openBuild(id){
+  const L=await getBuilds();const lvl=L.find(x=>x.id===id);if(!lvl)return renderBuilds();
+  build=build&&build.id===id?build:{id};snap();show('v-build');window.scrollTo(0,0);
+  const i=L.indexOf(lvl);
+  $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="build-list">← 全部关卡</button> <span class="pill" style="background:#f7e463;color:#0b1433">搭建 ${i+1}/${L.length}</span></div><div id="bd-host"></div>`;
+  Builder.render($('bd-host'),lvl,{saved:build.S,draft:build.draft,
+    grade:p=>sample?sample.json(p,{modelTier:'default'}):Promise.resolve(null),
+    persist:(S,d)=>{build.S=JSON.parse(JSON.stringify(S));build.draft=d;snap()},
+    done:r=>{META.build=META.build||{};const old=META.build[id]||{};const first=r.pass&&!old.ok;
+      META.build[id]={ok:!!old.ok||r.pass,letter:r.pass?r.letter:(old.letter||''),best:Math.max(old.best||0,r.pass?r.score:0),n:(old.n||0)+1,t:today()};
+      if(first)META.xp+=80;
+      if(META.last!==today()){META.streak=META.last===addDays(today(),-1)?META.streak+1:1;META.last=today()}
+      save('meta');renderStats();}});
+}
+async function openPipe(id){
+  const L=await getPipes();await Gloss.load();const lvl=L.find(x=>x.id===id);if(!lvl)return renderBuilds();
+  build=build&&build.id==='pipe:'+id?build:{id:'pipe:'+id};snap();show('v-build');window.scrollTo(0,0);
+  const i=L.indexOf(lvl);
+  $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="build-list">← 全部关卡</button> <span class="pill" style="background:#4fc1c6;color:#0b1433">数据场景 ${i+1}/${L.length}</span></div><div id="bd-host"></div>`;
+  Pipe.render($('bd-host'),lvl,{saved:build.S,draft:build.draft,
+    grade:p=>sample?sample.json(p,{modelTier:'default'}):Promise.resolve(null),
+    persist:(S,d)=>{build.S=JSON.parse(JSON.stringify(S));build.draft=d;snap()},
+    done:r=>{META.build=META.build||{};const old=META.build[id]||{};const first=r.pass&&!old.ok;
+      META.build[id]={ok:!!old.ok||r.pass,letter:r.pass?r.letter:(old.letter||''),best:Math.max(old.best||0,r.pass?r.score:0),n:(old.n||0)+1,t:today()};
+      if(first)META.xp+=100;
+      if(META.last!==today()){META.streak=META.last===addDays(today(),-1)?META.streak+1:1;META.last=today()}
+      save('meta');renderStats();}});
+}
+/* ---------- daily estimate ---------- */
+function dailyPick(){
+  const all=[];for(const c of IDX)for(const id of c.nums||[])all.push({key:c.key,id});
+  if(!all.length)return null;
+  let h=0;for(const ch of today())h=(h*31+ch.charCodeAt(0))>>>0;
+  return all[h%all.length];
+}
+async function renderDaily(){
+  const v=$('v-daily');show('v-daily');window.scrollTo(0,0);
+  const pick=dailyPick();if(!pick){v.innerHTML='<div class="dl"><p>还没有估算题。</p></div>';return}
+  const ch=await getCh(pick.key);const q=ch.challenges.find(x=>x.id===pick.id);const N=q.num;
+  META.daily=META.daily||{};const D=META.daily[today()]=META.daily[today()]||{key:pick.key,id:pick.id,g:[]};
+  const done=D.g.some(x=>x.r==='hit')||D.g.length>=4;
+  const row=(x,i)=>{if(!x)return `<div class="g"><b>${i+1}</b><span class="hint">第 ${i+1} 次</span><span></span></div>`;
+    const ratio=x.v/N.value;const far=Math.abs(Math.log10(ratio));const w=Math.max(6,100-far*60);
+    const txt=x.r==='hit'?'命中':x.r==='hi'?`高了 ${ratio>=1.95?ratio.toFixed(1)+' 倍':Math.round((ratio-1)*100)+'%'}`:`低了 ${ratio<=0.52?(1/ratio).toFixed(1)+' 倍':Math.round((1-ratio)*100)+'%'}`;
+    return `<div class="g ${x.r}"><b>${esc(fmtNum(x.v))}</b><div class="bar"><i style="width:${w}%;background:${x.r==='hit'?'var(--ok)':far<0.3?'var(--warn)':'var(--red)'}"></i></div><span>${txt}</span></div>`};
+  v.innerHTML=`<div class="dl"><button class="back" data-act="home">← 线路图</button>
+   <p class="hint">每日估算 · ${today()} · ${esc(ch.title_zh)}</p><h1>今天的数字</h1>
+   <div class="bubble">${sceneHtml(q.scene)}</div>
+   <div class="facts">${(N.facts||[]).map(f=>`<span>${esc(f)}</span>`).join('')}</div>
+   <p class="hint">${esc(q.ask)}</p>
+   <p>这次只猜第一个数：<b>${esc(N.unit||'')}</b>（误差 ±${Math.round((N.tol||0.3)*100)}% 以内算命中，4 次机会，每次告诉你高了还是低了）</p>
+   <div class="gs">${[0,1,2,3].map(i=>row(D.g[i],i)).join('')}</div>
+   ${done?`<div class="verdict ${D.g.some(x=>x.r==='hit')?'pass':'fail'}"><h3>${D.g.some(x=>x.r==='hit')?'命中':'今天没猜中'} · 答案 ${esc(fmtNum(N.value))} ${esc(N.unit||'')}</h3><p>${esc(q.answer)}</p>
+     <div class="acts"><button class="go" data-act="daily-full">把完整题做一遍（要写估算过程）</button></div></div>`:
+   `<div class="gin"><input id="dg" inputmode="decimal" placeholder="你的估算" aria-label="你的估算"><span class="hint">${esc(N.unit||'')}</span><button class="go" id="dg-go">猜</button></div>`}
+  </div>`;
+  const inp=$('dg');if(inp)inp.addEventListener('keydown',e=>{if(e.key==='Enter')guess()});
+}
+function fmtNum(n){return Math.abs(n)>=1e4?Number(n).toLocaleString('en-US'):String(+Number(n).toPrecision(4))}
+function parseNum(s){s=String(s).trim().replace(/,/g,'').toLowerCase();const m=s.match(/^([\d.]+)\s*(k|m|b|千|万|亿)?/);if(!m)return NaN;const mul={k:1e3,m:1e6,b:1e9,'千':1e3,'万':1e4,'亿':1e8}[m[2]]||1;return parseFloat(m[1])*mul}
+async function guess(){
+  const pick=dailyPick();const ch=await getCh(pick.key);const q=ch.challenges.find(x=>x.id===pick.id);const N=q.num;
+  const v=parseNum($('dg').value);if(!isFinite(v)||v<=0)return;
+  const D=META.daily[today()];const tol=N.tol||0.3;
+  const r=Math.abs(v/N.value-1)<=tol?'hit':v>N.value?'hi':'lo';
+  D.g.push({v,r});
+  if(r==='hit'||D.g.length>=4){if(r==='hit')META.xp+=[40,30,20,10][D.g.length-1];if(META.last!==today()){META.streak=META.last===addDays(today(),-1)?META.streak+1:1;META.last=today()}}
+  save('meta');renderStats();renderDaily();
+}
+
+/* ---------- dictation ---------- */
+let listening=false;
+function toggleMic(){
+  const b=$('mic');if(!dict||!b)return;
+  if(listening){dict.stop().catch(()=>{});return}
+  const base=$('ans').value;let fin='';
+  dict.onPartial(({text})=>{const a=$('ans');if(a)a.value=base+fin+text});
+  dict.onFinal(({text})=>{fin+=text;const a=$('ans');if(a){a.value=base+fin;a.dispatchEvent(new Event('input',{bubbles:true}))}});
+  dict.onState(({state})=>{listening=state==='listening';const m=$('mic');if(m){m.classList.toggle('on',listening);m.textContent=listening?'■ 停止':'● 说出来'}});
+  dict.start().catch(e=>{if(e&&e.code==='not_granted'){dict=null;b.classList.add('hidden')}});
+}
+
+/* ---------- views & events ---------- */
+async function renderGloss(){show('v-gloss');window.scrollTo(0,0);const v=$('v-gloss');
+  v.innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button><h2 style="margin:10px 0 2px">术语表</h2><p class="hint">每个词：全称 · 中文 · 怎么读 · 一句话白话。</p><div id="gl-host"></div></div>`;
+  await Gloss.load();Gloss.page($('gl-host'))}
+function show(id){for(const v of['v-home','v-station','v-play','v-sand','v-daily','v-build','v-gloss'])$(v).classList.toggle('hidden',v!==id)}
+function route(){
+  if(run)return renderQ();
+  if(sand)return openSand(sand.key,sand.id);
+  if(build)return build.id?(String(build.id).startsWith('play:')?openPlay(build.id.slice(5)):String(build.id).startsWith('pipe:')?openPipe(build.id.slice(5)):openBuild(build.id)):renderBuilds();
+  const h=location.hash.slice(1);
+  if(h.startsWith('st--'))renderStation(unslug(h.slice(4)));else renderHome();
+}
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('button,a');if(!t)return;
+  if(t.id==='home-link'){e.preventDefault();if(run&&!confirmQuit())return;run=null;sand=null;build=null;snap();location.hash='';renderHome();return}
+  if(t.classList.contains('stop')&&t.dataset.k){location.hash='st--'+slug(t.dataset.k);return}
+  if(t.dataset.opt){choose(t.dataset.opt);return}
+  if(t.dataset.build){openBuild(t.dataset.build);return}
+  if(t.dataset.pipe){openPipe(t.dataset.pipe);return}
+  if(t.dataset.tpl){newPlay(t.dataset.tpl);return}
+  if(t.dataset.play){openPlay(t.dataset.play);return}
+  if(t.dataset.playdel){const st=playStore();const x=st.systems.find(s=>s.id===t.dataset.playdel);if(x){if(t.dataset.sure){st.systems=st.systems.filter(s=>s!==x);save('play');renderBuilds()}else{t.dataset.sure='1';t.textContent='再点一次删除';t.style.color='var(--red)';t.style.borderColor='var(--red)'}}return}
+  if(t.dataset.sb&&$('v-station').contains(t)){openSand(unslug(location.hash.slice(5)),t.dataset.sb);return}
+  if(t.id==='dg-go'){guess();return}
+  if(t.id==='submit'){submit();return}
+  if(t.id==='mic'){toggleMic();return}
+  if(t.id==='pb-go'){answerPushback(t);return}
+  if(t.id==='go-today'){const p=plan();startRun([...p.due,...p.fresh].map(x=>({key:x.key,id:x.id})),'今日班次');return}
+  const a=t.dataset.act;if(!a)return;
+  if(a==='home'){run=null;sand=null;build=null;snap();location.hash='';renderHome()}
+  else if(a==='build-list'){renderBuilds()}
+  else if(a==='gloss'){renderGloss()}
+  else if(a==='play-new'){newPlay('blank')}
+  else if(a==='daily'){renderDaily()}
+  else if(a==='daily-full'){const p=dailyPick();startRun([{key:p.key,id:p.id}],'每日估算 · 完整题')}
+  else if(a==='sand-next'){const ns=nextSand();if(ns)openSand(ns.c.key,ns.s.id)}
+  else if(a==='sand-back'){const k=sand&&sand.key;sand=null;snap();if(k){location.hash='st--'+slug(k);renderStation(k)}else renderHome()}
+  else if(a==='quit'){if(run.results.length)renderSum();else{run=null;snap();route()}}
+  else if(a==='next')next();
+  else if(a==='reveal')reveal();
+  else if(a==='selfdone')selfDone();
+  else if(a==='station-run'||a==='station-all'){
+    const key=unslug(location.hash.slice(5));const ch=await getCh(key);
+    const qs=ch.challenges.filter(q=>a==='station-all'||!(st(key,q.id)||{}).ok);
+    startRun((qs.length?qs:ch.challenges).map(q=>({key,id:q.id})),ch.title_zh+' · '+ch.title)}
+});
+function confirmQuit(){return true}
+$('set-new').addEventListener('change',e=>{META.newPer=+e.target.value;save('meta');renderHome()});
+$('set-line').addEventListener('change',e=>{META.focus=e.target.value;save('meta');renderHome()});
+addEventListener('hashchange',()=>{if(!run)route()});
+
+/* ---------- hot reload state ---------- */
+function snap(){}
+const hot=window.claude?.hot;
+if(hot)hot.snapshot(()=>({sand,build,run:run&&{...run,queue:run.queue.map(x=>({key:x.key,id:x.id,draft:x.draft,pick:x.pick,tries:x.tries,order:x.order,last:x.last,recorded:x.recorded,revealed:x.revealed,pb:x.pb}))}}));
+
+/* ---------- boot ---------- */
+async function boot(saved){
+  Gloss.load();
+  sprite($('boss-home'),'idle');
+  try{IDX=await (await fetch('data/index.json')).json()}catch(e){$('today-rows').innerHTML='<div class="row"><span class="k">出错</span><span class="v">线路数据读不到</span><span class="n"></span></div>';return}
+  await loadAll();fillSettings();
+  if(saved&&saved.run)run=saved.run;
+  if(saved&&saved.sand)sand=saved.sand;
+  if(saved&&saved.build)build=saved.build;
+  route();
+  (async()=>{
+    if(!window.claude?.use){$('grader-state').textContent='网站版：自己对照要点打勾（Claude 判分在 artifact 版）';return}
+    const [d,u,s,dc]=await Promise.all([claude.use('db'),claude.use('user'),claude.use('sample'),claude.use('dictation')].map(p=>p.catch(()=>null)));
+    sample=s;dict=dc;$('grader-state').textContent=s?'面试官：Claude 在线判分':'面试官离线：改为自己对照要点打勾';
+    if(d&&u){try{uid=await u.id();db=d;await loadAll();if(!run)route();else renderStats()}catch(e){console.warn(e)}}
+    if(dict&&$('mic'))$('mic').classList.remove('hidden');
+  })();
+}
+$('grader-state').textContent='面试官连接中…';
+hot&&hot.ready?hot.ready(boot):boot(hot?.data??{});
+}
+</script>
+</body>
+</html>

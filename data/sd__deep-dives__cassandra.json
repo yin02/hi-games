@@ -1,0 +1,595 @@
+{
+ "key": "sd__deep-dives__cassandra",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "Cassandra",
+ "title_zh": "Cassandra",
+ "level": "medium",
+ "brief": "Cassandra 的价值在写多、访问模式清楚、能接受最终一致的场景：LSM 追加写 + 一致性哈希让写入随节点线性扩。真正的功夫在建模：先列查询再定 partition key，算清最大分区会长到多大，用冗余表代替 JOIN；要强一致、要事务、要 ad-hoc 查询时就别选它。",
+ "challenges": [
+  {
+   "id": "cass-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：做一个 Discord 那样的群聊，消息存 Cassandra。最常见的查询是「打开某个频道，倒序拿最近 50 条，往上翻再拿 50 条」。有些频道非常活跃，而且会存在好几年。",
+   "ask": "选一个 messages 表的主键设计，并说明它为什么比其它几个好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "PRIMARY KEY ((channel_id), created_at)，按 created_at 倒序",
+     "tier": "bad",
+     "why": "同一毫秒的两条消息主键相同会互相覆盖；而且单频道分区无限长大"
+    },
+    {
+     "id": "b",
+     "text": "PRIMARY KEY ((channel_id, bucket), message_id)，bucket 是按固定 10 天窗口算出的编号，message_id 用 Snowflake ID 倒序",
+     "tier": "great",
+     "why": "一次查询仍落在一个分区，分区大小有上限，新时间窗自动开新分区"
+    },
+    {
+     "id": "c",
+     "text": "PRIMARY KEY (message_id)，查询时用二级索引按 channel_id 过滤",
+     "tier": "bad",
+     "why": "一个频道的消息散在全集群，每次翻页都是 scatter-gather"
+    },
+    {
+     "id": "d",
+     "text": "PRIMARY KEY ((channel_id), message_id)，message_id 用 Snowflake ID 倒序",
+     "tier": "good",
+     "why": "单分区读、主键唯一，但活跃频道的分区会随时间无限长大"
+    }
+   ],
+   "correct": "b",
+   "answer": "按查询建模：最常见的是「某频道最近的消息」，所以 channel_id 必须在 partition key 里，message_id 做倒序 clustering key，一次查询只打一个分区。只用 channel_id 的问题是活跃频道的分区会一直长，大分区读慢、compaction 和 GC 都受影响；加一个固定 10 天的 bucket 进 partition key，每个分区大小有上界，时间往前走就自然开新分区。最近消息通常都在当前 bucket 里，只有跨 bucket 边界或冷门频道才需要多查一两个分区。用 Snowflake ID 而不是时间戳，是因为它既能按时间排序又不会撞主键。",
+   "must": [
+    "partition key 要包含 channel_id，让一次翻页只读一个分区，避免 scatter-gather",
+    "只按 channel_id 分区会让活跃频道的分区无限长大，要用时间 bucket 给分区大小加上界",
+    "clustering key 用可排序且唯一的 ID（Snowflake），不用时间戳，避免主键冲突覆盖"
+   ],
+   "bonus": [
+    "指出跨 bucket 边界时要多查一个分区，但这是少数情况",
+    "bucket 大小要按最活跃频道的写入速率来定"
+   ],
+   "traps": [
+    "用 created_at 做 clustering key，不知道同毫秒会冲突、冲突就是 last write wins 覆盖",
+    "按 message_id 分区再靠二级索引查频道"
+   ],
+   "pushback": "如果某个频道比别的活跃 100 倍，10 天一个 bucket 还够吗？你怎么调？",
+   "diff": 2
+  },
+  {
+   "id": "cass-02",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：最活跃的频道平均每天 2 万条消息，一行（content + author + 元数据 + 列时间戳开销）大约 500 B。我们一般希望单个分区控制在 100 MB 以内。",
+   "ask": "先写估算过程：①如果只用 channel_id 当 partition key，3 年后这个分区多大？②改成 10 天一个 bucket，每个分区多大？③这些数字怎么改变你的设计？",
+   "answer": "①2 万条 × 500 B = 10 MB/天，3 年约 1,100 天 → 约 11 GB，一个分区只落在 RF 个副本上，这么大的分区读要合并很多 SSTable、compaction 一次要搬几个 GB，还会一直长下去。②10 天 × 10 MB = 100 MB，刚好在上限附近，而且是有界的：第 11 天就开新分区。③所以 bucket 要进 partition key，bucket 大小按最活跃频道算；如果有频道比这个再活跃 10 倍，就把那类频道的 bucket 缩到 1 天，或者按频道活跃度动态选窗口。量级比精确值重要：关键是从「无界、GB 级」变成「有界、百 MB 级」。",
+   "must": [
+    "算出每天约 10 MB、3 年约 11 GB（十 GB 量级）",
+    "算出 10 天 bucket 约 100 MB，并指出分区大小从无界变成有界",
+    "由数字推出：bucket 必须进 partition key，大小按最活跃频道的写入速率定"
+   ],
+   "bonus": [
+    "提到更活跃的频道可以用更小的 bucket 或动态窗口",
+    "bucket 编号用固定 epoch 算，读写两边都能算出同一个值"
+   ],
+   "traps": [
+    "以为 Cassandra 能自动把一个大分区拆到多台机器上",
+    "数量级算错成 TB 或者 KB"
+   ],
+   "pushback": "用户想往前翻到半年前的消息，你的查询要依次扫多少个 bucket？冷门频道怎么办？",
+   "diff": 2,
+   "num": {
+    "value": 11,
+    "unit": "GB（3 年后单个频道分区大小）",
+    "tol": 0.3,
+    "facts": [
+     "最活跃频道每天 2 万条消息",
+     "一行约 500 B",
+     "只按 channel_id 分区、不分桶，存 3 年"
+    ]
+   }
+  },
+  {
+   "id": "cass-03",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：keyspace 用 NetworkTopologyStrategy，dc1 放 3 个副本，dc2 放 2 个副本。读写都用 QUORUM。",
+   "ask": "先算：①一次 QUORUM 写要几个副本确认？②如果 dc1 整个机房断网，QUORUM 写还能成功吗？③这对你选一致性级别意味着什么？",
+   "answer": "①副本总数 5，QUORUM = 5/2 + 1 = 3（整数除法）。②dc1 挂了只剩 dc2 的 2 个副本，凑不齐 3 个，QUORUM 读写全部失败。③读写都用 QUORUM 能保证读写集合至少有一个副本重叠、读得到刚写的数据，但代价是跨机房凑多数派，延迟高，单机房故障还会不可用。聊天这类场景通常用本机房多数派（dc1 内 3/2+1 = 2）或者干脆 ONE，接受最终一致换可用性；真需要读到最新的那一小部分请求才用更强的级别。",
+   "must": [
+    "算出 QUORUM 需要 3 个副本（5/2+1）",
+    "指出 dc1 断网后只剩 2 个副本，QUORUM 失败",
+    "说出取舍：QUORUM+QUORUM 保证读写重叠但牺牲可用性和延迟，按场景选级别"
+   ],
+   "bonus": [
+    "提到 LOCAL_QUORUM：只在本机房凑多数，跨机房异步复制",
+    "说明一致性级别是每次请求可以选的，不是整张表固定"
+   ],
+   "traps": [
+    "把 QUORUM 算成每个机房各自过半就行",
+    "以为 QUORUM 等于强一致事务"
+   ],
+   "pushback": "写用 ONE、读用 ALL，能不能也保证读到最新？代价在哪？",
+   "diff": 2,
+   "num": {
+    "value": 3,
+    "unit": "个副本（一次 QUORUM 写要几个确认）",
+    "tol": 0.2,
+    "facts": [
+     "dc1 3 个副本，dc2 2 个副本",
+     "QUORUM = 副本总数/2 + 1"
+    ]
+   }
+  },
+  {
+   "id": "cass-04",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：消息写入平均 1 万条/s，晚高峰 6 万条/s，每条约 500 B，RF=3。一个 Cassandra 节点大约能扛 1.8 万次副本写/s，配 4 TB 盘，为了给 compaction 留空间只用一半。",
+   "ask": "先写估算：①只看高峰吞吐，至少要几个节点？②一天新增多少磁盘？一年要多少节点才放得下？③这两个数谁说了算，怎么改变你的设计？",
+   "answer": "①每条写 3 个副本：6 万 × 3 = 18 万次副本写/s ÷ 1.8 万 ≈ 10 个节点，留 30% 余量约 13–14 个。②平均 1 万条/s × 500 B × 86,400 秒 ≈ 430 GB/天，× 3 副本 ≈ 1.3 TB/天；每节点可用 2 TB，一天的数据就要 0.65 个节点，一年约 470 TB 原始 × 3 ≈ 1.4 PB，要两百多个节点。③存储才是瓶颈，吞吐只要十几台。所以要设计数据生命周期：老 bucket 设 TTL 或者搬到冷存储（对象存储），分时间 bucket 的建模刚好让「整块删老分区」很便宜。只按吞吐估节点数，会在几个月后被磁盘打爆。",
+   "must": [
+    "吞吐：6 万 × 3 副本 ÷ 1.8 万 ≈ 10 个节点（十台量级），说出要乘 RF",
+    "存储：约 1.3 TB/天（含副本），一年要两百台量级",
+    "结论：存储比吞吐更早成为瓶颈，需要 TTL / 冷热分层"
+   ],
+   "bonus": [
+    "指出按时间 bucket 分区让过期数据能整块删除，减少 tombstone",
+    "提到 compaction 要额外磁盘空间所以只能用一半"
+   ],
+   "traps": [
+    "忘了乘副本数",
+    "只按吞吐算出 10 台就结束"
+   ],
+   "pushback": "如果产品要求消息永久保存不能删，你的存储怎么分层？",
+   "diff": 3,
+   "num": {
+    "value": 10,
+    "unit": "个节点（只看高峰吞吐）",
+    "tol": 0.3,
+    "facts": [
+     "高峰 6 万条/s 写入",
+     "RF=3，每条写 3 个副本",
+     "单节点约 1.8 万次副本写/s"
+    ]
+   }
+  },
+  {
+   "id": "cass-05",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：Ticketmaster 的选座页。用户先看场馆图，每个区（section）显示「还剩多少张、最低价」；点进某个区才看具体座位。一场演出 5 万个座位、不到 100 个区。这个浏览页不要求强一致，真买票时另有一个强一致的库来核对。",
+   "ask": "选一个 Cassandra 建模方案，并说明它为什么比其它几个好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "tickets 表 PRIMARY KEY (event_id, seat_id)，场馆图需要的余票数和最低价每次查询时现场聚合",
+     "tier": "good",
+     "why": "一次查一个分区能用，但一场 5 万行，热门场次每次打开都在重复聚合"
+    },
+    {
+     "id": "b",
+     "text": "tickets 表 PRIMARY KEY ((event_id, section_id), seat_id)，再建一张 event_sections 表 PRIMARY KEY (event_id, section_id) 存每区余票数和最低价",
+     "tier": "great",
+     "why": "两张表各对应一个页面的查询，分区小、无需现场聚合，区统计允许最终一致"
+    },
+    {
+     "id": "c",
+     "text": "tickets 表 PRIMARY KEY (seat_id)，给 event_id 和 section_id 各建一个二级索引",
+     "tier": "bad",
+     "why": "一场演出的座位散在全集群，每次浏览都是跨节点查询"
+    }
+   ],
+   "correct": "b",
+   "answer": "Cassandra 按查询建模、用冗余换效率。界面有两个查询：场馆总览（每区汇总）和区内座位。把 section_id 放进 tickets 的 partition key，每个分区只有几百个座位，一场演出也分散到多个节点；再冗余一张 event_sections，按 event_id 分区，不到 100 行，一次读出整张场馆图。区统计不需要精确（页面上显示 100+ 这种就够），最终一致可以接受。代价是写座位状态时要同时维护两张表，统计有短暂滞后。",
+   "must": [
+    "从界面的两个查询出发，每个查询对应一张表、一次单分区读",
+    "把 section_id 放进 partition key，分区变小并分散到多个节点",
+    "用冗余的汇总表代替现场聚合，并说明区统计可以最终一致"
+   ],
+   "bonus": [
+    "说出代价：两张表要一起维护，汇总会有滞后",
+    "提到低频查询可以用 SAI 而不是再建一张冗余表"
+   ],
+   "traps": [
+    "按关系型思路规范化，指望 JOIN 或 GROUP BY",
+    "把浏览页也要求成强一致"
+   ],
+   "pushback": "超火的场次几十万人同时看同一个 event_sections 分区，会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "cass-06",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你要把聊天消息放 Cassandra。可我们其它数据都在 Postgres，为什么不直接放 Postgres？峰值写入大约 6 万条/s。",
+   "ask": "为 Cassandra 辩护，用数字说明，并说出什么情况下你会改回 Postgres。",
+   "answer": "6 万写/s 远超单个 Postgres 主库约 5 千写/s 的量级，Postgres 要靠手工分片，路由、扩容、跨片查询都得自己做。Cassandra 的写是追加式的：commit log 顺序写 + 内存 memtable，再批量刷成不可变的 SSTable，写入很便宜；一致性哈希 + vnode 让加节点就线性扩容，没有主节点单点。消息的访问模式又非常固定（按频道取最近消息），不需要 JOIN 和事务，最终一致可以接受。如果量只有几千写/s、或者需要跨实体事务和灵活查询，就留在 Postgres。",
+   "must": [
+    "用数字说明单个 Postgres 主库写不动（约 5 千写/s vs 6 万写/s）",
+    "说出 Cassandra 写快的原因：LSM 追加写，不需要原地更新 B-tree",
+    "说明访问模式固定、无需 JOIN/事务、可接受最终一致，所以适合"
+   ],
+   "bonus": [
+    "提到无主架构 + gossip，没有单点",
+    "说出改回 Postgres 的条件"
+   ],
+   "traps": [
+    "只说「NoSQL 扩展性更好」而不讲数字和访问模式",
+    "说 Cassandra 支持事务所以一样安全"
+   ],
+   "pushback": "Cassandra 的读路径要查 memtable 和多个 SSTable，读会不会很慢？它靠什么补救？",
+   "diff": 1
+  },
+  {
+   "id": "cass-07",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人用 Cassandra 做任务队列：\n1. 表 tasks，PRIMARY KEY ((queue_id), created_at)\n2. 生产者 INSERT 新任务\n3. worker 每次 SELECT 该 queue_id 下最早的一条，处理完就 DELETE\n每秒几千个任务，跑了一周后读越来越慢，最后开始超时。",
+   "ask": "指出问题、为什么会越来越慢、怎么修。",
+   "answer": "Cassandra 的删除不是真删，而是写一条 tombstone，等 compaction 才清掉。队列模式是「不停地删最旧的、再读最旧的」，每次读最早一条都得先扫过前面成千上万条 tombstone，读延迟线性变差直到超时；所有任务又压在一个 queue_id 分区上，还是个热分区。修法：队列别用 Cassandra，换 Kafka/SQS 这类专门的队列；如果非要用，按时间 bucket 分区、整块过期（TTL）而不是逐条删，并让读从已知位置开始而不是从头扫。",
+   "must": [
+    "删除会写 tombstone，读最早的数据要扫过大量 tombstone，所以越来越慢",
+    "单个 queue_id 分区同时是热分区和无限增长的分区",
+    "修法：换专门的队列，或按时间分桶 + TTL 整块过期"
+   ],
+   "bonus": [
+    "解释 compaction 才会真正清理 tombstone，频繁删除和它赛跑"
+   ],
+   "traps": [
+    "说加节点就能解决",
+    "认为 DELETE 会立即释放空间"
+   ],
+   "pushback": "消息表里用户也会删消息，为什么那里 tombstone 不是大问题？",
+   "diff": 2
+  },
+  {
+   "id": "cass-08",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人把用户注册也放进 Cassandra：\n1. users_by_name 表，PRIMARY KEY (username)\n2. 注册时先 SELECT 这个 username 是否存在（一致性 ONE）\n3. 不存在就 INSERT\n他说：「Cassandra 每个分区的写入是原子的，所以不会重名。」",
+   "ask": "指出问题、后果、怎么修。",
+   "answer": "行级原子只保证一次写入不被撕裂，不保证「先读后写」这个组合是原子的。两个人同时注册同一个名字，都读到不存在、都 INSERT，结果按 last write wins 静默覆盖：后写的那个赢，先注册的人账号被顶掉，而且没有任何报错。ONE 级别还可能读到落后副本，更容易发生。Cassandra 不提供跨操作的 ACID 事务。修法：唯一性这类强一致需求放到 Postgres（唯一约束）这种强一致的库里；或者用 Cassandra 的轻量事务 IF NOT EXISTS（基于 Paxos，慢很多，只能少量使用）。",
+   "must": [
+    "先读后写不是原子操作，并发下两个请求都会通过检查",
+    "冲突按 last write wins 静默覆盖，不会报错",
+    "修法：唯一性放到强一致的数据库（唯一约束），或用条件写"
+   ],
+   "bonus": [
+    "提到 IF NOT EXISTS 轻量事务的存在和它的性能代价",
+    "指出 ONE 可能读到旧副本，让问题更频繁"
+   ],
+   "traps": [
+    "说把一致性改成 QUORUM 就彻底解决了"
+   ],
+   "pushback": "读写都改 QUORUM 以后，两个并发注册还会撞吗？为什么？",
+   "diff": 2
+  },
+  {
+   "id": "cass-09",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你说消息读写用 QUORUM。既然 ALL 能保证每个副本都写到，为什么不干脆全用 ALL？",
+   "ask": "解释为什么不用 ALL，并说出 QUORUM 为什么已经够用。",
+   "answer": "ALL 要求所有副本都响应：RF=3 时只要有一个副本宕机、在重启或者慢了，这个分区的读写就全部失败，可用性比单机还差；尾延迟也取三个副本里最慢的那个。QUORUM 读写各要 2 个，2 + 2 > 3，读写集合必然有一个副本重叠，所以已经能读到刚写的数据，同时还能容忍一个副本挂掉。挂掉的那个副本靠 hinted handoff 和读修复补回来。Cassandra 本来就是偏可用的系统，用 ALL 等于放弃它的长处。",
+   "must": [
+    "ALL 让任意一个副本故障都导致读写失败，延迟取最慢副本",
+    "QUORUM 读 + QUORUM 写因为集合重叠（2+2>3）已经能读到最新写入",
+    "QUORUM 还能容忍一个副本挂掉"
+   ],
+   "bonus": [
+    "提到 hinted handoff / 读修复让落后的副本追上"
+   ],
+   "traps": [
+    "以为 ALL 才能读到最新数据"
+   ],
+   "pushback": "聊天消息真的需要 QUORUM 吗？用 ONE 会出现什么用户能感知到的现象？",
+   "diff": 1
+  },
+  {
+   "id": "cass-10",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：同一个聊天 app 还有两个需求：①在个人主页列出「我发过的所有消息」，按时间倒序；②每个用户在每个频道的未读数。消息主表已经按 ((channel_id, bucket), message_id) 建好了。",
+   "ask": "为这两个查询分别写出表结构（partition key / clustering key），并说明每个选择的理由和代价。",
+   "answer": "①messages_by_user：PRIMARY KEY ((author_id, bucket), message_id) 倒序，消息写入时同时写这张表——Cassandra 没有 JOIN，按查询冗余是常态；同样要 bucket，否则高产用户分区无限增长。②unread：PRIMARY KEY ((user_id), channel_id)，一个用户的所有频道未读数在一个分区里一次读出；未读数允许略有偏差。代价：每条消息要写多张表，应用层负责双写（或用 materialized view 让数据库帮你写，但要接受它的局限），表之间短暂不一致。低频查询可以考虑 SAI 而不是再建一张表。",
+   "must": [
+    "每个查询一张表，partition key 选该查询的过滤条件（author_id / user_id）",
+    "按用户的消息表同样需要时间 bucket 控制分区大小",
+    "说明代价：多表冗余写、表之间短暂不一致，由应用或 materialized view 维护"
+   ],
+   "bonus": [
+    "提到低频查询可以用 SAI 代替冗余表",
+    "未读数可接受最终一致"
+   ],
+   "traps": [
+    "在主表上加二级索引 author_id 就完事，不考虑跨分区查询代价",
+    "说用 JOIN 查"
+   ],
+   "pushback": "双写时第二张表写失败了怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "cass-11",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：RF=3 的集群里，有个节点因为网络抖动失联了 10 分钟，然后又回来了。这期间有大量写入本该落到它身上。",
+   "ask": "选出 Cassandra 应该怎么处理，并说明为什么另外几个不好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "协调节点替它暂存这些写入（hint），等它重新心跳后把 hint 回放过去；在此期间它留在 ring 里不动",
+     "tier": "great",
+     "why": "写入不中断，短暂故障不引起数据迁移，节点回来后自动补齐"
+    },
+    {
+     "id": "b",
+     "text": "检测到失联就立刻把它从 ring 移除，把它负责的数据重新分配给其它节点",
+     "tier": "bad",
+     "why": "网络抖动或重启就触发大规模数据搬迁，回来后又要搬回去"
+    },
+    {
+     "id": "c",
+     "text": "凡是要落到这个节点的写入都返回失败，直到它恢复",
+     "tier": "bad",
+     "why": "一个节点抖动就让部分写入不可用，违背 Cassandra 偏可用的设计"
+    }
+   ],
+   "correct": "a",
+   "answer": "Cassandra 用 Phi Accrual 故障检测，每个节点各自判断对方是否可用，判定失联后不再往它路由，但不改拓扑——要管理员明确操作才移出 ring，避免抖动和重启引发数据重平衡。失联期间协调节点把写入存成 hint，节点恢复后回放。hint 只是短期手段，寿命有限；长时间宕机的节点要重建或靠读修复补齐。",
+   "must": [
+    "hinted handoff：协调节点暂存写入，节点恢复后回放",
+    "短暂故障不改 ring、不迁移数据，避免抖动导致重平衡",
+    "hint 只适合短期，长期宕机靠重建或读修复"
+   ],
+   "bonus": [
+    "提到故障检测是每个节点独立判断（gossip + Phi Accrual）"
+   ],
+   "traps": [
+    "以为 hint 能无限期保存"
+   ],
+   "pushback": "这个节点失联期间，QUORUM 写还能成功吗？",
+   "diff": 2
+  },
+  {
+   "id": "cass-12",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "Cassandra 写入吞吐高的主要原因是什么？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "每次写入都原地更新 B-tree 索引，所以查找快"
+    },
+    {
+     "id": "b",
+     "text": "写入先顺序追加到 commit log，再写进内存 memtable，之后批量刷成不可变的 SSTable"
+    },
+    {
+     "id": "c",
+     "text": "写入只写一个副本，不做复制"
+    },
+    {
+     "id": "d",
+     "text": "它在写入时就完成了所有 compaction"
+    }
+   ],
+   "correct": "b",
+   "answer": "LSM 树：写是顺序追加 + 内存操作，不需要随机读改写磁盘页；更新和删除也都是追加新记录（删除是 tombstone），后台 compaction 再合并。代价是读要查 memtable 和多个 SSTable（靠 bloom filter 和索引减少开销）。",
+   "must": [
+    "写入是顺序追加和内存操作，不原地更新磁盘页"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "cass-sb1",
+   "kind": "flow",
+   "title": "聊天消息涨 20 倍",
+   "brief": "面试官：我们的群聊 app 现在每秒 3,000 条新消息、1,000 次打开频道读最近消息，全放在一个 Postgres 主库里。接入几个大社区后，一年内流量要涨到 ×20。把存储层改到能扛住 ×20，月预算 $20K，不能有单点。改完写清楚你选了什么 partition key、要几个节点、为什么。",
+   "facts": [
+    "平时：发消息 3,000/s，读最近消息 1,000/s",
+    "一年后 ×20（约 6 万写/s + 2 万读/s）",
+    "Postgres 单主约 5,000 次/s，顶配约 8,000",
+    "Cassandra 单节点约 1.8 万次副本读写/s，RF=3",
+    "最活跃频道每天约 2 万条，一行约 500 B",
+    "月预算 $20K"
+   ],
+   "target": 20,
+   "budget": 20000,
+   "classes": [
+    {
+     "id": "send",
+     "label": "发消息",
+     "rate": 3000,
+     "path": [
+      "users",
+      "gw",
+      "svc",
+      "pg",
+      "pgs",
+      "cass"
+     ]
+    },
+    {
+     "id": "read",
+     "label": "读最近 50 条",
+     "rate": 1000,
+     "path": [
+      "users",
+      "gw",
+      "svc",
+      "pg",
+      "pgs",
+      "cass"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 40000,
+     "max": 10,
+     "cost": 250,
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "svc",
+     "type": "service",
+     "label": "消息服务",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 4000,
+     "max": 40,
+     "cost": 180,
+     "note": "无状态，可以水平扩"
+    },
+    {
+     "id": "pg",
+     "type": "db",
+     "label": "Postgres 单主",
+     "x": 4,
+     "y": 0,
+     "n": 1,
+     "cap": 5000,
+     "max": 1,
+     "cost": 4000,
+     "capNote": "所有消息读写都打到一个主库，约 5,000 次/s 封顶；加读副本对写没用"
+    },
+    {
+     "id": "pgs",
+     "type": "db",
+     "label": "Postgres 手工分片",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "n": 4,
+     "cap": 5000,
+     "max": 16,
+     "cost": 4000,
+     "capNote": "每片约 5,000 次/s",
+     "note": "每片含一个同步备库的价格；按 channel_id 哈希路由，分片和扩容逻辑都在应用层"
+    },
+    {
+     "id": "cass",
+     "type": "db",
+     "label": "Cassandra 集群",
+     "x": 6,
+     "y": 1,
+     "off": true,
+     "n": 3,
+     "cap": 6000,
+     "max": 30,
+     "cost": 900,
+     "capNote": "单节点约 1.8 万次副本读写/s；每条消息写 3 个副本，折合约 6,000 次客户端请求/s",
+     "note": "无主节点，任何节点都能当 coordinator；加节点吞吐线性增长"
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "pgbig",
+     "label": "Postgres 换顶配机型",
+     "desc": "更多核、更快的 NVMe，单主到约 8,000 次/s",
+     "set": {
+      "pg": {
+       "cap": 8000,
+       "capNote": "顶配约 8,000 次/s，再往上没有更大的机器"
+      }
+     },
+     "cost": 4000
+    },
+    {
+     "id": "pgshard",
+     "label": "Postgres 按 channel_id 手工分片",
+     "desc": "消息按频道哈希到多个 Postgres 主库",
+     "on": [
+      "pgs"
+     ],
+     "off": [
+      "pg"
+     ],
+     "risk": "分片路由、扩容搬数据、跨片查询全靠应用层自己做",
+     "excl": [
+      "cass_ch",
+      "cass_bk"
+     ]
+    },
+    {
+     "id": "cass_ch",
+     "label": "迁到 Cassandra，PRIMARY KEY (channel_id, message_id)",
+     "desc": "一个频道一个分区，按 message_id 倒序",
+     "on": [
+      "cass"
+     ],
+     "off": [
+      "pg"
+     ],
+     "set": {
+      "cass": {
+       "cap": 2500,
+       "capNote": "活跃频道的分区随时间无限长大到几个 GB：读要合并大量 SSTable，compaction 和 GC 卡顿，单节点有效吞吐掉到约 2,500/s"
+      }
+     },
+     "risk": "活跃频道分区无限增长，越存越慢，迟早撑爆单个分区",
+     "excl": [
+      "pgshard",
+      "cass_bk"
+     ]
+    },
+    {
+     "id": "cass_bk",
+     "label": "迁到 Cassandra，PRIMARY KEY ((channel_id, bucket), message_id)，10 天一个 bucket",
+     "desc": "partition key 里加上固定 10 天的时间桶",
+     "on": [
+      "cass"
+     ],
+     "off": [
+      "pg"
+     ],
+     "excl": [
+      "pgshard",
+      "cass_ch"
+     ]
+    },
+    {
+     "id": "cl_all",
+     "label": "读写一致性都用 ALL",
+     "desc": "每次都等 3 个副本全部确认，保证读到最新消息",
+     "risk": "任意一个副本宕机或变慢，这个分区的读写就失败；尾延迟取 3 个副本里最慢的"
+    }
+   ],
+   "rubric": {
+    "answer": "先算 ×20：6 万写 + 2 万读 = 8 万次/s。Postgres 单主 5,000、顶配 8,000，差一个数量级；手工分片要 16 片 × $4K = $64K，远超预算，还要自己写路由和扩容。消息是典型的写多、访问模式固定（按频道取最近消息）、可接受最终一致的数据，适合 Cassandra 的 LSM 追加写。partition key 不能只用 channel_id：最活跃频道每天 2 万 × 500 B = 10 MB，一年 3.6 GB 且无限增长，大分区让单节点有效吞吐掉到 2,500/s，30 个节点也只到 7.5 万/s；加 10 天 bucket 后每个分区上限约 100 MB。节点数：每节点约 1.8 万次副本操作/s，按每条请求 3 个副本折合约 6,000 次/s，8 万 ÷ 6,000 ≈ 14 个节点（$12.6K）；消息服务 8 万 ÷ 4,000 = 20 台（$3.6K），网关 2 台够。合计约 $16.7K，Cassandra 无主节点、没有单点。一致性用 QUORUM 或 ONE，不用 ALL（一个副本挂了就不可用）。代价：没有 JOIN 和事务，跨 bucket 边界要多查一个分区。",
+    "must": [
+     "算出 ×20 时约 8 万次/s，单个 Postgres（含顶配 8,000）差一个数量级，手工分片要约 16 片、成本超预算",
+     "选 (channel_id, bucket) 做 partition key，并用数字说明只按 channel_id 分区会无限增长（每天约 10 MB，10 天 bucket 约 100 MB）",
+     "按 RF=3 折算出单节点约 6,000 次/s，算出约 14 个 Cassandra 节点和约 20 台消息服务",
+     "说出代价或一致性选择：不用 ALL、接受最终一致、没有 JOIN/事务"
+    ],
+    "traps": [
+     "只用 channel_id 当 partition key，然后靠堆节点硬扛",
+     "开 ALL 一致性以为更安全，不知道它让任一副本故障都变成不可用"
+    ]
+   }
+  }
+ ]
+}

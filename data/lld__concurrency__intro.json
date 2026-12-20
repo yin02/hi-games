@@ -1,0 +1,353 @@
+{
+ "key": "lld__concurrency__intro",
+ "section": "lld",
+ "group": "concurrency",
+ "title": "Concurrency: Introduction",
+ "title_zh": "并发入门：三类问题",
+ "level": "easy",
+ "brief": "面对并发题，先别想代码，先判断是『数据被改坏、线程要交接、还是资源不够分』三类中的哪一类，再挑对应的原语。大多数并发 bug 的本质是复合操作被打断，而不是『忘了加 synchronized』。",
+ "challenges": [
+  {
+   "id": "conc-intro-01",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：我给你三个现象。①停车场系统里两辆车被分到了同一个车位；②8 个 worker 线程在空队列上空转，8 核 CPU 被吃满，真正的任务来了反而没 CPU 跑；③服务有 100 个并发请求，但数据库连接只有 10 个，一部分请求要等。",
+   "ask": "分别说出每个现象属于 Correctness / Coordination / Scarcity 哪一类，各自该先想到哪个原语，并说明你是怎么从现象判断类别的。",
+   "answer": "①是 Correctness：共享状态被并发改坏，典型 check-then-act（两个线程都看到车位空，都分配），用锁把检查和分配放进同一个临界区。②是 Coordination：线程需要交接工作和高效等待，用 BlockingQueue（底层是条件变量），消费者空队列时睡眠而不是空转。③是 Scarcity：资源有限，需求超过供给，用 Semaphore 限并发，或者要发放具体连接对象时用阻塞队列做资源池。判断办法是问：坏的是数据（正确性）、是等待和交接（协调）、还是不够分（稀缺）。",
+   "must": [
+    "①归为 Correctness，并点出是 check-then-act、用锁让检查和修改原子",
+    "②归为 Coordination，指出空转浪费 CPU，应该用阻塞队列/条件变量让线程睡眠",
+    "③归为 Scarcity，用 semaphore 或连接池限制并发，多出来的请求排队等",
+    "说出判断依据：数据被改坏 / 线程要等或交接 / 资源不够分"
+   ],
+   "bonus": [
+    "指出真实系统常常同时含两类，要分开一类一类分析"
+   ],
+   "traps": [
+    "三个全都回答『加锁』",
+    "把连接池不够当成 Correctness 问题"
+   ],
+   "pushback": "如果这三个现象出现在同一个系统里，你先修哪一个？为什么？",
+   "diff": 1
+  },
+  {
+   "id": "conc-intro-02",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：做一个页面访问计数器，几十个请求线程同时调用 hit()，只需要最后读到准确的总数，没有别的业务规则。",
+   "ask": "选一个实现，并说明为什么它比其它几个更合适。",
+   "options": [
+    {
+     "id": "a",
+     "text": "private volatile long hits; void hit(){ hits++; }",
+     "tier": "bad",
+     "why": "volatile 只保证可见性，hits++ 仍然是读、加、写三步，两个线程会读到同一个值并覆盖彼此，丢计数。"
+    },
+    {
+     "id": "b",
+     "text": "private final AtomicLong hits = new AtomicLong(); void hit(){ hits.incrementAndGet(); }",
+     "tier": "great",
+     "why": "单个变量的 read-modify-write，用 CAS 一步完成，既正确又没有锁开销，也不会忘记释放。"
+    },
+    {
+     "id": "c",
+     "text": "用一把全局 ReentrantLock，hit() 里 lock/unlock 包住 hits++",
+     "tier": "good",
+     "why": "正确，但对单个计数器来说锁比原子变量重，竞争时线程会被挂起；能过关但不是最简。"
+    },
+    {
+     "id": "d",
+     "text": "每个线程各自维护一个 int，最后不汇总，读的时候随便取一个线程的值",
+     "tier": "bad",
+     "why": "线程独占数据确实没有竞争，但这里需要全局总数，不汇总读出来的数是错的。"
+    }
+   ],
+   "correct": "b",
+   "answer": "只有一个变量、操作是自增，这是典型的单变量 read-modify-write，AtomicLong 用 CPU 的 CAS 指令一步完成，不会丢更新。volatile 只解决可见性，不解决原子性，所以 hits++ 照样丢计数。锁也对，但这里没有多变量一致性要求，用锁是杀鸡用牛刀。代价是原子变量只能管一个变量：一旦要同时更新两个字段，就得回到锁。",
+   "must": [
+    "说出 hits++ 是读、加、写三步，可以被打断",
+    "说出 volatile 不保证原子性",
+    "说出只有单个变量所以用原子变量最合适，多变量才需要锁"
+   ],
+   "bonus": [
+    "提到高竞争下可用 LongAdder 分散热点"
+   ],
+   "traps": [
+    "说 volatile 就够了",
+    "说 synchronized 整个类才是唯一正确答案，不提原子变量"
+   ],
+   "pushback": "如果除了计数，还要同时记录『最近一次访问时间』，并且两者要一致，你还用 AtomicLong 吗？",
+   "diff": 1
+  },
+  {
+   "id": "conc-intro-03",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "面试官：同事写了这段统计代码并说『加了 volatile 就线程安全了』。\n\nclass Stats {\n  private volatile int requests = 0;\n  void onRequest() { requests++; }\n  int get() { return requests; }\n}\n\n压测 100 个线程各调用 1000 次，结果经常是 9 万多而不是 10 万。",
+   "ask": "说出哪两个线程按什么顺序交错会丢计数，怎么修，以及为什么你的修法比另一种修法好。",
+   "answer": "requests++ 其实是 read、add、write 三步。线程 A 读到 5，线程 B 也读到 5，A 写回 6，B 也写回 6，两次请求只加了 1。volatile 保证了写完别人能看到，但没把三步变成一步。修法一：改成 AtomicInteger.incrementAndGet()，单变量自增用 CAS 一步完成。修法二：用 synchronized 包住自增。这里应选原子变量：只有一个变量，没有跨变量不变量，原子变量更轻，竞争下也不会让线程被挂起。如果以后要和别的字段保持一致，才换锁。",
+   "must": [
+    "给出具体交错：A 读 5、B 读 5、A 写 6、B 写 6，丢了一次",
+    "指出 volatile 管可见性不管原子性，所以不能修这个 bug",
+    "修法：AtomicInteger 或加锁，并说明单变量用原子变量更轻、多变量才需要锁"
+   ],
+   "bonus": [
+    "提到 get() 因为 volatile 能读到最新值，问题只在写路径"
+   ],
+   "traps": [
+    "说是 JIT/缓存可见性问题，加 volatile 的位置不对",
+    "说把 requests++ 写成 requests = requests + 1 就好了"
+   ],
+   "pushback": "如果每秒有几百万次自增，AtomicInteger 的 CAS 重试会变成瓶颈，你怎么办？",
+   "diff": 1
+  },
+  {
+   "id": "conc-intro-04",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你用 Python 写这个，Python 有 GIL，同一时刻只有一个线程在跑字节码，那 counter += 1 是不是不用加锁？",
+   "ask": "回答要不要加锁，并解释 GIL 到底保证了什么、没保证什么。",
+   "answer": "要加锁。GIL 保证的是单条字节码层面解释器不被破坏，但 counter += 1 会编译成多条字节码（加载、相加、存回），线程切换可以发生在这些字节码之间，所以两个线程仍可以读到同一个旧值而丢更新。GIL 不是业务意义上的原子性，更不能保证 check-then-act。另外 GIL 对 I/O 密集的代码仍然允许线程交错，所以并发 bug 照样出现。结论：只要有共享可变状态，就假设会并发，用 threading.Lock 把读改写包起来。",
+   "must": [
+    "说出 counter += 1 不是单条字节码，线程切换可发生在中间",
+    "说出 GIL 只保护解释器内部，不保证复合操作的原子性",
+    "结论仍然是用 Lock 保护共享状态"
+   ],
+   "bonus": [
+    "提到 CPU 密集用 multiprocessing，I/O 密集用线程，但两种场景下都要处理 check-then-act"
+   ],
+   "traps": [
+    "说 GIL 让 Python 天然线程安全",
+    "说 Python 不能多线程所以不用考虑并发"
+   ],
+   "pushback": "那 dict 的 d[k] = v 单次赋值在 CPython 里算原子吗，你敢依赖它吗？",
+   "diff": 1
+  },
+  {
+   "id": "conc-intro-05",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：后台有 8 个 worker 线程，机器 8 核。队列大多数时间是空的，偶尔来一批任务。要求空闲时不占 CPU，任务一到马上处理。",
+   "ask": "选一种让 worker 等任务的方式，并说明为什么优于其它。",
+   "options": [
+    {
+     "id": "a",
+     "text": "while(true){ if(!queue.isEmpty()) run(queue.poll()); }",
+     "tier": "bad",
+     "why": "忙等，8 个线程把 8 核吃满，真任务来了没有 CPU 可用。"
+    },
+    {
+     "id": "b",
+     "text": "while(true){ if(!queue.isEmpty()) run(queue.poll()); else Thread.sleep(100); }",
+     "tier": "bad",
+     "why": "CPU 省了，但新任务平均要多等几十毫秒，睡短了又回到忙等；而且 isEmpty 和 poll 之间还有 check-then-act。"
+    },
+    {
+     "id": "c",
+     "text": "使用有界 BlockingQueue，worker 调用 take() 等任务，生产者 put()/offer()",
+     "tier": "great",
+     "why": "队列为空时线程在条件变量上睡眠，不占 CPU；有任务时立刻被唤醒；队列有界还自带背压。"
+    },
+    {
+     "id": "d",
+     "text": "每个 worker 自己写 synchronized + wait()，生产者 notify() 一下",
+     "tier": "good",
+     "why": "机制是对的，但 wait/notify 手写容易出错（if 代替 while、notify 唤醒错对象），已有现成的阻塞队列就不该重写。"
+    }
+   ],
+   "correct": "c",
+   "answer": "用有界 BlockingQueue。take() 在队列空时让线程睡眠，put() 之后立刻唤醒一个消费者，没有 CPU 浪费，也没有轮询延迟。有界还提供背压，防止生产者太快把内存撑爆。手写 wait/notify 底层就是这个，但没必要自己造；sleep 轮询是在 CPU 和延迟之间二选一，两头都不好。",
+   "must": [
+    "指出忙等占满 CPU，sleep 轮询引入延迟",
+    "说出阻塞队列让线程睡眠并在有任务时被唤醒，没有这两个代价",
+    "提到队列要有界，作为背压"
+   ],
+   "bonus": [
+    "说出底层是 lock + condition variable"
+   ],
+   "traps": [
+    "说 sleep 时间设小一点就行",
+    "说用 synchronized 包住 while 循环轮询"
+   ],
+   "pushback": "队列满了，生产者在请求线程里，你让它 put() 阻塞吗？",
+   "diff": 1
+  },
+  {
+   "id": "conc-intro-06",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：服务器 8 核。一个后台任务每次先用 CPU 计算 20 ms，再等外部 HTTP 返回 180 ms（线程在等待时不占 CPU）。你要给这类任务配一个线程池。",
+   "ask": "按『线程数 = 核数 × (1 + 等待时间 / 计算时间)』算线程池该多大，并说明如果用 8 个线程会浪费什么，如果开 500 个又会出什么问题。",
+   "answer": "1 + 180/20 = 10，8 × 10 = 80 个线程。这样每个核上平均有 10 个线程，一个在算，其余 9 个在等 I/O，CPU 能被喂满。只开 8 个线程，每个线程大部分时间在等外部返回，CPU 利用率只有约 10%，吞吐是 80 线程的十分之一。开 500 个则远超需要，上下文切换和线程栈内存（每个约 1MB，约 500MB）开销变大，对下游的并发请求也暴增，可能把外部服务打挂。所以 80 是起点，再用压测微调，并配合限流。",
+   "must": [
+    "算出 1+180/20=10，线程数约 80",
+    "说出 8 个线程时 CPU 大部分时间闲着等 I/O，利用率约 10%",
+    "说出 500 个线程的代价：上下文切换、栈内存、对下游并发压力"
+   ],
+   "bonus": [
+    "提到纯计算任务线程数应约等于核数"
+   ],
+   "traps": [
+    "直接说线程数等于核数 8",
+    "说线程越多越快"
+   ],
+   "pushback": "如果下游 HTTP 服务最多只允许 20 个并发，这个池还能开 80 吗？",
+   "diff": 2,
+   "num": {
+    "value": 80,
+    "unit": "个线程",
+    "tol": 0.25,
+    "facts": [
+     "8 核",
+     "每个任务计算 20 ms",
+     "每个任务等待 I/O 180 ms"
+    ]
+   }
+  },
+  {
+   "id": "conc-intro-07",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：你调用的外部支付 API 最多允许 10 个并发请求，超过会被拒绝。每次调用平均耗时 200 ms。业务高峰是每秒 120 次调用。",
+   "ask": "先说你用什么原语限制并发、许可数设多少；再算这个限制下最多能支撑多少 QPS，高峰时每秒会积压多少请求，要怎么处理。",
+   "answer": "用 Semaphore(10)，调用前 acquire，finally 里 release。每个许可被占 0.2 秒，一个许可每秒能服务 5 次，10 个许可上限是 10 / 0.2 = 50 QPS。高峰 120 QPS，每秒净积压 70 个请求，积压会无限增长，所以不能只靠排队：要给 acquire 加超时（tryAcquire）失败返回 429/503，或者放进有界队列做异步处理，或者和对方协商更高的并发额度，或批量化调用。",
+   "must": [
+    "用 semaphore，许可数等于对方允许的并发数 10",
+    "算出上限 10 ÷ 0.2 = 50 QPS，高峰每秒多出 70",
+    "指出积压无限增长，需要超时拒绝/有界队列/限流，而不是无限等"
+   ],
+   "bonus": [
+    "提到 release 必须放在 finally"
+   ],
+   "traps": [
+    "说把许可数设成 120 以应付高峰",
+    "只算出 50 却不说多出的 70 怎么办"
+   ],
+   "pushback": "如果每次调用耗时从 200 ms 涨到 1 s，同样的 10 个许可，上限变成多少？",
+   "diff": 2,
+   "num": {
+    "value": 50,
+    "unit": "QPS（并发上限下的最大吞吐）",
+    "tol": 0.2,
+    "facts": [
+     "外部 API 最多 10 个并发",
+     "单次调用平均 200 ms",
+     "业务高峰 120 次/秒"
+    ]
+   }
+  },
+  {
+   "id": "conc-intro-08",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "面试官：看这个座位预订。\n\nclass Booking {\n  private final Object readLock = new Object();\n  private final Object writeLock = new Object();\n  private final Map<String,String> owners = new HashMap<>();\n\n  boolean isFree(String seat) {\n    synchronized (readLock) { return !owners.containsKey(seat); }\n  }\n  boolean book(String seat, String user) {\n    if (!isFree(seat)) return false;\n    synchronized (writeLock) { owners.put(seat, user); return true; }\n  }\n}\n\n作者说『读写都加了 synchronized，所以是线程安全的』。",
+   "ask": "指出哪两个线程按什么顺序会出错，怎么修，以及为什么你的修法比『把两把锁都留着，但调整顺序』更好。",
+   "answer": "Alice 线程调用 book(7A)，isFree 返回 true 后释放 readLock；Bob 线程同时 book(7A)，isFree 也返回 true；两人各自拿 writeLock 依次 put，后一个覆盖前一个，Alice 以为订到了。此外 HashMap 被两把不同的锁保护，读写之间也没有互斥，HashMap 本身不是线程安全的。修法：用同一把锁把检查和写入放进一个 synchronized 块里（或者 owners.putIfAbsent 配 ConcurrentHashMap）。比调整两把锁的顺序好：问题的本质是『检查 + 写入』必须在同一个临界区，维持同一个不变量的所有操作必须用同一把锁，两把锁怎么排都不能让两步原子。",
+   "must": [
+    "说出 A、B 都通过 isFree 后再各自写入，后写覆盖先写",
+    "指出两把不同的锁不互斥，检查和写入是分开的",
+    "修法：同一把锁包住检查和写入（或 putIfAbsent），并说明同一不变量必须同一把锁"
+   ],
+   "bonus": [
+    "指出 HashMap 在两把锁下读写还有数据结构本身的并发风险"
+   ],
+   "traps": [
+    "说两个方法都加了 synchronized 就足够",
+    "说给 isFree 也加 writeLock 的顺序就好，但仍然分成两步"
+   ],
+   "pushback": "你把它改成 putIfAbsent 之后，如果要一次订相邻两个座位，还够用吗？",
+   "diff": 2
+  },
+  {
+   "id": "conc-intro-09",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "面试官：同事说『我用了 ConcurrentHashMap，所以是线程安全的』。\n\nclass Cache {\n  private final ConcurrentHashMap<String,Value> map = new ConcurrentHashMap<>();\n  Value get(String key) {\n    if (!map.containsKey(key)) {\n      map.put(key, loadFromDb(key));   // 很贵，约 300 ms\n    }\n    return map.get(key);\n  }\n}",
+   "ask": "指出哪两个线程按什么顺序交错会出问题，怎么修，为什么你的修法比『给 get 整个方法加 synchronized』好。",
+   "answer": "线程 A 和 B 同时请求同一个 key，都执行 containsKey 得到 false，于是各自调用 loadFromDb 并 put，数据库被查两次，后者覆盖前者；如果 loadFromDb 有副作用或结果不同，两个调用者拿到的对象还可能不一致。ConcurrentHashMap 保证每个单独方法是原子的，不保证两个方法组合起来是原子的，这是 check-then-act。修法：用 map.computeIfAbsent(key, this::loadFromDb)，由 map 内部对该 key 加锁，让检查和加载原子。比整个方法 synchronized 好：后者会让所有 key 的读都串行，300 ms 的加载会堵死所有线程；computeIfAbsent 只阻塞同一个 key 的其它线程。",
+   "must": [
+    "给出交错：A、B 都 containsKey 为 false，都去加载",
+    "指出线程安全容器的单个方法原子不等于复合操作原子",
+    "修法 computeIfAbsent，并说明比全方法 synchronized 只阻塞同 key、吞吐更高"
+   ],
+   "bonus": [
+    "提到 computeIfAbsent 里不要做太久的操作或递归修改同一个 map"
+   ],
+   "traps": [
+    "说 ConcurrentHashMap 已经线程安全，没有问题",
+    "说多查一次数据库无所谓，不算 bug"
+   ],
+   "pushback": "如果 loadFromDb 耗时 300 ms 而且失败率不低，computeIfAbsent 里抛异常会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "conc-intro-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你说一个 10,000 人抢票的订票系统，用一把大锁包住所有预订操作就行。为什么不直接上每个座位一把锁，吞吐不是更高吗？",
+   "ask": "为你的选择辩护，并说出在什么条件下你会改成细粒度锁。",
+   "answer": "默认选粗粒度锁，因为它简单、正确、容易推理。预订是人触发的操作，临界区只是几次 map 读写，微秒到毫秒级；即使 10,000 人同时抢，真正在同一微秒撞上锁的也只有几十个，一把锁完全处理得过来。细粒度锁带来更多复杂度：要管理锁的生命周期（锁 map 会增长）、容易引入死锁（换座要同时锁两个座位，必须按固定顺序）、还容易在错误的锁下访问数据。只有当流量是机器产生、规模很大（比如连接池每秒几千次、缓存每秒几万次），并且压测显示锁真的是瓶颈时，才改成分段锁或细粒度锁。",
+   "must": [
+    "说出临界区很短 + 人触发的流量，一把锁不是瓶颈",
+    "说出细粒度锁的代价：死锁风险、锁管理复杂度、容易错锁",
+    "给出升级条件：机器流量高并发且量到锁竞争成为瓶颈"
+   ],
+   "bonus": [
+    "提到先压测再优化，或分片/线程封闭作为下一步"
+   ],
+   "traps": [
+    "说细粒度一定更快所以直接用",
+    "说粗粒度锁在任何规模都够用"
+   ],
+   "pushback": "换座（同时涉及两个座位）要怎么避免你引入的死锁？",
+   "diff": 2
+  },
+  {
+   "id": "conc-intro-11",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "快问：下面哪个场景最典型地属于 Scarcity（资源稀缺）问题？",
+   "ask": "选一个，并用一句话说明为什么另外几个不是。",
+   "options": [
+    {
+     "id": "a",
+     "text": "两个线程同时给同一个银行账户余额加钱，最后少了一笔",
+     "tier": "bad",
+     "why": "这是 Correctness 的 read-modify-write，丢更新。"
+    },
+    {
+     "id": "b",
+     "text": "订单线程往后台队列放任务，工作线程要在没任务时睡眠、有任务时马上醒",
+     "tier": "bad",
+     "why": "这是 Coordination：线程之间交接工作和等待。"
+    },
+    {
+     "id": "c",
+     "text": "GPU 只有 4 张卡，来了 50 个推理请求，多出来的要排队等卡空出来",
+     "tier": "great",
+     "why": "资源有限、需求超过供给，是 Scarcity，用阻塞队列资源池或 semaphore。"
+    },
+    {
+     "id": "d",
+     "text": "两个线程同时检查车位为空并都把车停上去",
+     "tier": "bad",
+     "why": "这是 Correctness 的 check-then-act。"
+    }
+   ],
+   "correct": "c",
+   "answer": "C。4 张 GPU 对 50 个请求，是资源不够分，需要限制并发并让多出的请求等待；因为 GPU 是带状态的具体对象，所以用装着 GPU 引用的阻塞队列做资源池。A 是丢更新，B 是协调，D 是 check-then-act，都是数据被改坏或线程要交接，而不是资源不够。",
+   "must": [
+    "指出 C 的本质是资源有限、需求更多",
+    "能说出 A/D 属于数据被改坏（Correctness），B 属于交接等待（Coordination）"
+   ],
+   "bonus": [
+    "说出 GPU 是具体对象，所以用阻塞队列池而不是单纯 semaphore"
+   ],
+   "traps": [
+    "因为都涉及多线程就都归为一类"
+   ],
+   "pushback": "如果 GPU 变成 4 张卡但请求只需要『限制同时 4 个』而不关心用哪张卡，用什么原语？",
+   "diff": 1
+  }
+ ]
+}

@@ -1,0 +1,399 @@
+{
+ "key": "lld__problem-breakdowns__elevator",
+ "section": "lld",
+ "group": "problem-breakdowns",
+ "title": "Elevator",
+ "title_zh": "电梯系统",
+ "level": "medium",
+ "brief": "电梯题的难点不在类多，而在三个判断：请求要不要带方向（Request 加类型才能做方向感知的停靠）、怎么调度（最近 → 同向 → 同向且已承诺）、怎么移动（SCAN 赢在方向变化少，不是行程短），以及 step() 里停靠、反向、IDLE 这些边界的顺序。",
+ "challenges": [
+  {
+   "id": "elv-01",
+   "kind": "write",
+   "stage": "req",
+   "scene": "面试官：设计一个电梯控制系统，要管多部电梯、响应楼层呼叫、把电梯调度得高效。就这些，开始吧。",
+   "ask": "写出你的澄清问题（规模、呼叫方式、内部按键、非法请求、范围、时间模型），并重点说明「模拟还是真实控制软件」这个问题为什么重要。",
+   "answer": "规模：3 部电梯、10 层（0–9），固定，不用做可配置。呼叫方式：经典的上/下 hall call，不做目的楼层派梯，所以 hall call 带方向、轿厢内的目的地按钮不带方向，这就是两类不同的停靠请求。轿厢内可以按多个楼层。非法请求：不存在的楼层返回 false；请求当前楼层视为 no-op。范围：不做载重、开关门、急停。时间模型：问「是自己控制时间的模拟（step/tick），还是真实的硬件控制软件」——真实系统是异步的、靠传感器回调（onFloorReached），而面试要的是确定性、可测试的模拟，所以 controller 要有 step()，这个问题能让你避免花 15 分钟去设计门的状态机或硬件接口。",
+   "must": [
+    "问到规模（3 部、10 层、固定）并说明它限制了调度的复杂度",
+    "区分 hall call（带方向）和 destination（不带方向）两类停靠，并说出它会影响请求建模",
+    "问到时间模型：模拟 step/tick vs 硬件回调，并说出选模拟的理由（确定、可测试）",
+    "列出 out of scope（载重、开关门、急停、动态配置）"
+   ],
+   "bonus": [
+    "说出请求当前楼层和非法楼层的处理（no-op / 返回 false）"
+   ],
+   "traps": [
+    "一上来就设计门、载重、传感器",
+    "不问时间模型，写出一个不知道怎么推进时间的设计"
+   ],
+   "pushback": "如果面试官说「不，我要的是真实的控制软件」，你的设计哪几处要变？",
+   "diff": 1
+  },
+  {
+   "id": "elv-02",
+   "kind": "write",
+   "stage": "entity",
+   "scene": "面试官：列一下核心实体。我特别想知道：Floor 要不要建类？Request（一次按键）要不要建类？",
+   "ask": "写出你的实体，并分别回答 Floor 和 Request 为什么建/不建类。如果你暂时拿不准，说出你要怎么在类设计阶段决定。",
+   "answer": "实体：ElevatorController（orchestrator：持有所有电梯，接 hall call、选哪部电梯、推进时间 step）、Elevator（一部电梯：当前楼层、方向、待停靠集合，知道怎么一步步移动）。Floor 不建类：楼层没有状态也没有规则，只是标识位置的整数。Request 一开始拿不准：如果只存楼层号，它就是个整数；但是 hall call 有方向、destination 没有，停靠逻辑要用到「为什么停」，这个先放到类设计阶段看 Elevator 的移动逻辑需要什么再定——结论会是需要 Request(floor, type)。把犹豫告诉面试官，等有了信息再决定，是可接受的做法。",
+   "must": [
+    "ElevatorController 与 Elevator 的职责划分，controller 持有 elevator 列表并拥有 step()",
+    "Floor 不建类：没有状态与行为，只是整数",
+    "对 Request 给出判断依据：是否需要携带「类型/方向」信息，并说明会在类设计时确认"
+   ],
+   "bonus": [
+    "指出 tick 模拟必须有一个拥有 step() 的 controller"
+   ],
+   "traps": [
+    "建一个 Floor 类，里面只有一个 int",
+    "把 controller 和 elevator 合成一个大类"
+   ],
+   "pushback": "Elevator 要不要知道其他电梯的存在？为什么？",
+   "diff": 1
+  },
+  {
+   "id": "elv-03",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：Elevator 里「待停靠的楼层」怎么存？场景：电梯在 5 楼向上，已有停靠 [7, 8]，这时 7 楼有人按了「下」。",
+   "ask": "选一个方案，并说明它在这个场景里会发生什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "Set<Integer>，只存要去的楼层号",
+     "tier": "good",
+     "why": "去重没问题，但 7 楼的下行呼叫和已有的 7 楼停靠合并了；电梯向上到 7 楼会停，要下行的人上车后被带到 8 楼再回来"
+    },
+    {
+     "id": "b",
+     "text": "Queue<Integer>，按到达顺序存楼层号并按顺序服务",
+     "tier": "bad",
+     "why": "按到达顺序服务会导致来回折返（FIFO），而且重复按键会产生重复项，没有方向信息"
+    },
+    {
+     "id": "c",
+     "text": "Set<Request>，其中 Request(floor, type)，type 为 PICKUP_UP / PICKUP_DOWN / DESTINATION",
+     "tier": "great",
+     "why": "停靠由楼层加类型共同决定：向上经过 7 楼时只响应 PICKUP_UP 或 DESTINATION，PICKUP_DOWN 留给返程；Set 同时去重并限制大小"
+    },
+    {
+     "id": "d",
+     "text": "两个集合 upStops 和 downStops，分别存向上、向下要停的楼层",
+     "tier": "good",
+     "why": "能表达方向，但 DESTINATION（轿厢内按键）没有方向，要么被迫猜方向，要么需要第三个集合；类型信息被拆到容器里"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 c。电梯停靠不只由楼层决定，还由「为什么停」决定：向上的电梯经过 7 楼时，PICKUP_DOWN 的人不该上车，否则会被带到更高的楼层再返回。所以请求要携带类型，Request(floor,type) 的 equals/hashCode 基于楼层 + 类型，Set 同时去重。在这个场景：电梯向上经过 7 不停，到 8 反向，返程到 7 时遇到 PICKUP_DOWN 才停。代价：多一个小类和 equals/hashCode；换来方向感知的停靠，乘客看到的方向灯才可信。",
+   "must": [
+    "指出只存楼层号会把不同方向的呼叫合并，导致电梯在错误方向停靠",
+    "说明 Request 需要 floor + type，并用该场景走一遍：向上不停 7，反向后在 7 停",
+    "说出 Set 的去重作用以及代价（多一个类、要实现 equals/hashCode）"
+   ],
+   "bonus": [
+    "指出用 Set 而不是 List，同一请求反复按键不会无限增长"
+   ],
+   "traps": [
+    "说 Request 类是过度设计，整数就够了",
+    "忘了 equals/hashCode，导致 Set 去重失效"
+   ],
+   "pushback": "Request(7,PICKUP_UP) 和 Request(7,DESTINATION) 同时存在，向上到 7 楼时怎么处理？",
+   "diff": 2
+  },
+  {
+   "id": "elv-04",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：3 部电梯，一个人在 5 楼按了「上」。controller.selectBestElevator 怎么选？现场情形：A 在 6 楼向下去 1 楼；B 在 3 楼向上，只有一个停靠在 4 楼；C 在 2 楼向上，有目的地 9 楼。",
+   "ask": "选一个策略，并说明在这个场景里它会选谁、为什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "选离 5 楼最近的电梯，不管方向",
+     "tier": "bad",
+     "why": "会选 A（距离 1），但 A 在往下走，会路过 5 楼去 1 楼再折返，等待很长"
+    },
+    {
+     "id": "b",
+     "text": "优先选「方向相同且位置在请求楼层之前」的电梯，其次选最近的空闲，最后选最近的",
+     "tier": "good",
+     "why": "比最近优先好，会选 B 或 C；但 B 到 4 楼后没有更多停靠会反向，根本不会到 5 楼以上"
+    },
+    {
+     "id": "c",
+     "text": "优先选「方向相同、位置在请求楼层之前，且已有停靠覆盖或越过该楼层」的电梯；其次选最近空闲；最后选最近",
+     "tier": "great",
+     "why": "在 b 的基础上检查电梯的待停靠集合是否真的会带它到/过 5 楼，排除 B，选 C"
+    }
+   ],
+   "correct": "c",
+   "answer": "选 c，会派 C。a 选 A，因为最近但方向反了；b 的「方向相同」只看当前方向不看承诺，B 在 3 楼向上看起来合适，但它的唯一停靠是 4 楼，到了就会反向，不会去 5 楼；c 额外用 hasRequestsAtOrBeyond(floor, dir) 检查待停靠集合，只选「已经承诺要走到或超过该楼层」的电梯，C 有 9 楼的目的地，会经过 5 楼并且方向一致，所以最优。顺序：先已承诺同向，再最近空闲，最后兜底最近。代价：dispatch 要访问每部电梯的请求集合，更复杂；面试里可以先实现 b，主动指出这个限制再补 hasRequestsAtOrBeyond。",
+   "must": [
+    "在给定场景下说出 a/b/c 各自会选谁，并指出 c 选 C",
+    "说出 b 的盲点：只看当前方向，不看电梯已经承诺去哪里",
+    "说出优先级顺序（已承诺同向 → 最近空闲 → 最近）以及 c 的代价"
+   ],
+   "bonus": [
+    "提到这类调度可以抽成 Strategy（不同楼宇优先等待时间/节能），因为这里的规则确实会变"
+   ],
+   "traps": [
+    "说最近的电梯一定最快",
+    "说 B 也行，因为它方向对"
+   ],
+   "pushback": "三部电梯都在向下，没有一部空闲，这个人要往上，你的兜底会选谁？这样的等待你怎么向产品解释？",
+   "diff": 2
+  },
+  {
+   "id": "elv-05",
+   "kind": "pick",
+   "stage": "deep",
+   "scene": "面试官：Elevator.step() 是电梯的核心。电梯在 5 楼向上，有目的地 3、7、8。每个 tick 要决定怎么走。你选哪个移动策略？",
+   "ask": "选一个策略，并说明为什么在多请求并发的场景里它比另外两个更好。",
+   "options": [
+    {
+     "id": "a",
+     "text": "总是去离当前楼层最近的那个停靠点",
+     "tier": "good",
+     "why": "比 FIFO 好，但不保持方向：在 5 楼会先去 3，再回头去 7、8，乘客看着电梯背离自己"
+    },
+    {
+     "id": "b",
+     "text": "继续沿当前方向服务沿途停靠，前方没有请求时才反向（SCAN）",
+     "tier": "great",
+     "why": "沿一个方向一次扫完，反向次数最少，行为可预测、与乘客的直觉一致，也避免在附近楼层来回抖动"
+    },
+    {
+     "id": "c",
+     "text": "按请求到达的先后顺序一个个服务（FIFO）",
+     "tier": "bad",
+     "why": "会 5→8→3→7 反复折返，总行程更长，乘客感觉被忽略"
+    }
+   ],
+   "correct": "b",
+   "answer": "选 b，SCAN。同一场景：向上经过 7、8（各停一次），前方没有请求后反向，下到 3。FIFO 的总行程 12 层，最近优先 7 层，SCAN 8 层——SCAN 并不是行程最短，赢在方向变化最少、行为可预测：7 楼的乘客看到电梯朝自己过来并且真的会停，最近优先会让他看着电梯先往下走。在持续有新请求的繁忙楼里，SCAN 一次扫过一批请求，防止来回抖动。（磁盘调度的电梯算法同理。）代价：实现比 FIFO 复杂，要处理 IDLE、停靠不移动、反向等边界。",
+   "must": [
+    "说出 SCAN：沿当前方向服务，前方无请求才反向",
+    "用该场景对比：FIFO 来回折返、最近优先背离乘客、SCAN 一次扫完",
+    "承认 SCAN 行程不一定最短，价值在于方向变化少和可预测"
+   ],
+   "bonus": [
+    "提到磁盘调度的同名算法，并说明不会出现边界硬编码"
+   ],
+   "traps": [
+    "说 SCAN 总行程最短",
+    "说最近优先已经足够好"
+   ],
+   "pushback": "SCAN 在持续有新请求从头部楼层进来时，底层楼层的请求会不会饿死？",
+   "diff": 2
+  },
+  {
+   "id": "elv-06",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 Elevator.step()：\nstep()\n    if requests.isEmpty()\n        direction = IDLE\n        return\n    if direction == IDLE\n        direction = directionTowardNearestRequest()\n    pickup = Request(currentFloor, direction == UP ? PICKUP_UP : PICKUP_DOWN)\n    dest = Request(currentFloor, DESTINATION)\n    if requests.contains(pickup) || requests.contains(dest)\n        requests.remove(pickup)\n        requests.remove(dest)\n        if requests.isEmpty()\n            direction = IDLE\n    if currentFloor == 9\n        direction = DOWN\n    if currentFloor == 0\n        direction = UP\n    if direction == UP currentFloor++\n    else if direction == DOWN currentFloor--\n测试：电梯在 5 楼向上，只有一个目的地 3 楼，它一路冲到了 9 楼才回头；另一个测试里，到站停靠的那个 tick，楼层数还是变了。",
+   "ask": "列出所有 bug，说出每个对应的现象，并给出修改后的 step 结构。",
+   "answer": "三处：①缺少「前方没有请求就反向」：它只在 0 和 9 层才反转，5 楼向上只有 3 楼的请求时一路冲到 9 才回头，应该用 hasRequestsAhead(direction)，没有则反向。②到站停靠后没有 return：停靠 tick 应该不动，但这里停完继续走到后面的移动代码，所以停靠的同一 tick 楼层也变了；应在移除请求后 return，让下个 tick 再判断反向。③硬编码边界 9/0：强制反向会覆盖正常逻辑，比如到 9 楼若 9 楼本身有停靠或者 IDLE，反向会错；而 hasRequestsAhead 本身就会在 9 楼向上无请求时返回 false 触发反向，不需要边界特判。修改后结构：空→IDLE；IDLE 定方向；到站移除并 return；无前方请求则反向并 return；否则移动一格。",
+   "must": [
+    "指出缺少 hasRequestsAhead 反向逻辑，所以一路冲到边界",
+    "指出停靠后缺 return，同一个 tick 既停又走",
+    "指出边界硬编码多余且有害，边界应由「前方是否有请求」自然处理",
+    "给出五个 case 的顺序（空/定向/停靠/反向/移动）"
+   ],
+   "bonus": [
+    "指出 IDLE 选方向要用确定性规则（最近、同距取低楼层），不能用 HashSet 迭代顺序"
+   ],
+   "traps": [
+    "只加 if currentFloor==9 的特判修补",
+    "认为一个 tick 又停又走无所谓"
+   ],
+   "pushback": "为什么反向的那个 tick 也要 return 不移动，而不是反向后立即走一步？",
+   "diff": 2
+  },
+  {
+   "id": "elv-07",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "候选人写的 findCommittedToFloor（挑选同向并且已承诺的电梯）：\nfindCommittedToFloor(request)\n    floor = request.getFloor()\n    direction = (request.getType() == PICKUP_UP) ? UP : DOWN\n    for e in elevators\n        if e.getDirection() != direction continue\n        if e.getCurrentFloor() > floor continue     // 位置检查\n        if !e.hasRequestsAtOrBeyond(floor, direction) continue\n        // 取最近者\n    return nearest\n测试：6 楼有人按「下」，一部在 9 楼向下、已有 2 楼目的地的电梯被跳过，却派了一部在 3 楼向下的电梯。",
+   "ask": "指出 bug 的根源，说出现象，并给出修正。",
+   "answer": "位置检查是为向上请求写的：电梯当前楼层大于请求楼层就跳过，意思是「已经过了这个楼层」。对向下请求完全相反：向下的电梯应该在请求楼层的上方（currentFloor >= floor）才会经过它，位置在下方才是已经过了。copy-paste 之后方向没有翻转，所以向下请求时它跳过了本该选的上方电梯（9 楼向下），而选中了已在 6 楼下方的 3 楼电梯，这部电梯会错过 6 楼。修正：按方向分支：UP 时 currentFloor > floor 则跳过；DOWN 时 currentFloor < floor 则跳过（与原文一致）。更稳妥的是抽成 isApproaching(e, floor, direction) 写一次，并为 UP/DOWN 各写一条单测。",
+   "must": [
+    "指出位置检查的比较符号没有随方向翻转（copy-paste 错误）",
+    "说出现象：向下请求时选了已经过了该楼层的电梯，跳过了正确的电梯",
+    "给出按方向分支的修正，或抽出一个 helper 并为两个方向都写测试"
+   ],
+   "bonus": [
+    "提到用 direction 向量（+1/-1）把两个方向写成一个表达式，减少分叉"
+   ],
+   "traps": [
+    "只改这一处的数字让当前用例通过，不解释方向对称性",
+    "说让 3 楼的电梯也行，它迟早会回来"
+   ],
+   "pushback": "用一个 sign=+1/-1 把 UP/DOWN 的比较统一起来，你的 hasRequestsAtOrBeyond 要怎么改？",
+   "diff": 2
+  },
+  {
+   "id": "elv-08",
+   "kind": "flaw",
+   "stage": "deep",
+   "scene": "面试官：真实系统里各楼层按钮是多个线程同时调用的。候选人写的：\nrequestElevator(floor, type)\n    request = Request(floor, type)\n    best = selectBestElevator(request)\n    return best.addRequest(request)\n\nstep()                    // 定时线程每秒调用\n    for e in elevators\n        e.step()           // 内部遍历 requests 并在到站时 remove\n线上偶尔抛出 ConcurrentModificationException，还有两个人同时按键，两个请求都被派给了同一部本来空闲的电梯，另一部一直空着。",
+   "ask": "指出两类并发问题，各自的交错，并给出两种修法和取舍。",
+   "answer": "问题一：select 与 add 不是原子的。线程 A、B 同时调用 selectBestElevator，都看到电梯 1 是空闲，于是都派给它，电梯 2 空着，是 check-then-act。问题二：step 在遍历/删除 requests 的同时，addRequest 在往同一个 HashSet 里加，导致 ConcurrentModificationException 或丢请求。修法①：给 requestElevator 和 step 用同一把锁，简单正确，代价是两者互相阻塞——按钮等 step 跑完。修法②：addRequest 只往线程安全队列（BlockingQueue）里入队，step 开头把队列 drain 进工作集，工作集只有 step 线程碰，无锁、没有争用；代价是请求最迟要到下一个 tick 才生效，且「选哪部电梯」仍要读电梯状态，需要接受稍旧的快照或另行保护。",
+   "must": [
+    "指出 select + add 不是原子的（check-then-act），举出具体交错",
+    "指出 step 遍历删除与 addRequest 同时修改同一集合",
+    "给出两种修法（同一把锁 / 线程安全队列 + 每 tick drain）并比较阻塞与延迟的取舍"
+   ],
+   "bonus": [
+    "提到模拟模型下 step 单线程时，用队列方案读取选择状态仍有短暂过时"
+   ],
+   "traps": [
+    "说把 HashSet 换成 ConcurrentHashSet 就解决（只解决第二个问题，第一个仍在）",
+    "说加 synchronized 到 addRequest 就够了"
+   ],
+   "pushback": "用队列方案时，选电梯依据的是上一个 tick 的快照，这个误差你能接受吗？为什么？",
+   "diff": 3
+  },
+  {
+   "id": "elv-09",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：我们用 SCAN 跑一个具体场景，规则是一个 tick 只做一件事：移动一层、或者停靠（不动）、或者反向（不动）。电梯在 5 楼，方向向上，三个目的地请求 3、7、8（都是 DESTINATION）。",
+   "ask": "先逐 tick 估算电梯跑完全部请求共需要多少个 tick，再分别说 7 楼乘客在 SCAN 与 FIFO（顺序 8→3→7）下各等多少 tick，说明这些数字对策略的取舍。",
+   "num": {
+    "value": 12,
+    "unit": "tick",
+    "tol": 0.1,
+    "facts": [
+     "起点 5 楼，向上",
+     "目的地 3、7、8",
+     "一个 tick：移动一层 / 停靠 / 反向（三选一）"
+    ]
+   },
+   "answer": "SCAN：t1 5→6，t2 6→7，t3 在 7 停靠，t4 7→8，t5 在 8 停靠，t6 前方没有请求，反向（不动），t7–t11 下行 8→3 共 5 层，t12 在 3 停靠，总计 12 tick。7 楼乘客在 t3 就被服务，等待 3 tick。FIFO 顺序 8→3→7：5→8 要 3 tick，8→3 要 5 tick，3→7 要 4 tick，共 12 tick，7 楼乘客要到 t12 才被服务，等待 12 tick，是 SCAN 的 4 倍。关键洞察：两种策略总完成时间相近（12 对 12），但 SCAN 把平均等待压低，因为它沿途顺带服务；不能只看总行程。",
+   "must": [
+    "逐 tick 推导 SCAN 的完整时间线，得到约 12 tick（含 3 次停靠 + 1 次反向）",
+    "算出 7 楼乘客的等待：SCAN 约 3 tick，FIFO 约 12 tick",
+    "得出结论：总时间相近，但 SCAN 的平均等待低，策略评价看等待而不只是行程"
+   ],
+   "bonus": [
+    "注意反向占一个 tick，说明为什么这在模拟里不能漏掉"
+   ],
+   "traps": [
+    "只数楼层数 8 而忘了停靠和反向各占 tick",
+    "认为 SCAN 总耗时一定比 FIFO 短"
+   ],
+   "pushback": "如果在 t4 时 9 楼突然有一个新的目的地请求，SCAN 的时间线怎么变？",
+   "diff": 2
+  },
+  {
+   "id": "elv-10",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：10 层楼（0–9）、3 部电梯，一个 tick 走一层、反向耗 1 个 tick。先忽略停靠。每部电梯在没有请求时空载来回扫 0↔9（极端情况，用来估上界）。三部电梯的相位均匀错开。",
+   "ask": "估一部电梯往返一圈要多少 tick，再估一个乘客「刚好错过」电梯时的最坏等待（3 部电梯均匀错开），说明这个数字会怎么影响你对「加第 4 部电梯」的判断。",
+   "num": {
+    "value": 7,
+    "unit": "tick",
+    "tol": 0.3,
+    "facts": [
+     "10 层，往返 9 层上 + 9 层下",
+     "反向 1 tick，共 2 次",
+     "3 部均匀错开"
+    ]
+   },
+   "answer": "一圈：上 9 层 + 反向 1 + 下 9 层 + 反向 1 = 20 tick。单部电梯最坏刚好错过要等一整圈 ≈ 20 tick；3 部均匀错开，最坏等待缩到约 20 ÷ 3 ≈ 7 tick。加第 4 部：20 ÷ 4 = 5 tick，边际收益 2 tick，比从 1 部到 2 部（20→10）小很多。这是空载上界，真实停靠会把圈拉长（每停一次 +1 tick，满停时一圈约 38 tick），所以高峰时等待会翻倍以上；因此决定加梯之前要用真实停靠次数估圈长，而不是只看空载。",
+   "must": [
+    "估出单部往返一圈约 20 tick（含两次反向）",
+    "估出 3 部均匀错开时最坏等待约 7 tick（20/3）",
+    "说出边际收益递减（1→2 部节省 10 tick，3→4 部只节省 2 tick），且高峰期停靠会拉长圈"
+   ],
+   "bonus": [
+    "给出满停时的圈长上界（约 38 tick）并说明高峰期应按此估算"
+   ],
+   "traps": [
+    "把圈长算成 10（忘了往返）",
+    "以为 3 部电梯会自动均匀错开，不提相位要靠调度保证"
+   ],
+   "pushback": "三部电梯如果聚成一堆（bunching），最坏等待变成多少？调度上能怎么避免？",
+   "diff": 2
+  },
+  {
+   "id": "elv-11",
+   "kind": "calc",
+   "stage": "deep",
+   "scene": "面试官：你说用 Set<Request> 而不是 List。我来算一下：10 层楼，每部电梯的待停靠集合，最多会有多少个不同的 Request？再看一次 hall call 的 dispatch：3 部电梯，每部都要调用 hasRequestsAtOrBeyond 遍历自己的集合。",
+   "ask": "先估出单部电梯请求集合的元素上界，再估一次 dispatch 的最坏检查次数；然后说明如果用 List，同样的场景会怎么增长。",
+   "num": {
+    "value": 30,
+    "unit": "个",
+    "tol": 0.15,
+    "facts": [
+     "10 层楼",
+     "3 种 RequestType",
+     "Set 按 (floor,type) 去重"
+    ]
+   },
+   "answer": "不同的 Request 由 (floor, type) 决定：10 层 × 3 种类型 = 30，所以单部电梯集合上界 30（实际更少，如 0 楼没有 PICKUP_DOWN 的有意义场景、9 楼没有 PICKUP_UP）。一次 dispatch 最坏扫 3 部 × 30 = 90 次比较，常数级。如果用 List：同一个按钮被反复按，每次都 add，长度无上限，遍历成本随按键次数增长，还要自己去重；而 Set 把状态限定为 30，这也符合物理现实：楼层按钮亮起来之后重复按没有意义。设计含义：集合大小有上界，所以 dispatch 的 hasRequestsAtOrBeyond 线性扫描完全够用，不需要给请求建索引。",
+   "must": [
+    "估出单部电梯不同请求上界 = 楼层数 × 类型数 = 30",
+    "估出一次 dispatch 最坏约 90 次比较，并判断成本可忽略",
+    "说明 List 会因重复按键无限增长，Set 去重把状态限制为常数上界"
+   ],
+   "bonus": [
+    "指出实际有效组合比 30 更少（边界楼层某些方向无意义）"
+   ],
+   "traps": [
+    "把上界算成 10（忘了类型维度）",
+    "认为 90 次比较需要优化或建索引"
+   ],
+   "pushback": "如果扩展到 100 层、20 部电梯，同样的估算是多少？你还会用线性扫描吗？",
+   "diff": 2
+  },
+  {
+   "id": "elv-12",
+   "kind": "why",
+   "stage": "deep",
+   "scene": "面试官：ElevatorController.requestElevator(floor,type) 和 Elevator.addRequest(request) 都是在「加请求」，抽一个 IRequestHandler 接口让两者都实现，不是更统一吗？",
+   "ask": "说明你为什么不抽这个接口，并说出调度这种「真的会变」的地方你会用什么抽象。",
+   "answer": "两者名字像，但做的是完全不同的事：requestElevator 是协调——校验楼层、挑选哪部电梯、再转交；addRequest 只是对单部电梯状态的一次简单修改。它们的调用方、参数（楼层+hall call 类型 vs 完整 Request）和语义都不同，抽出共同接口没有任何调用方会多态地使用它，只是名字相似的巧合（false abstraction）。另外 requestElevator 用 RequestType 而不是 Direction，避免 IDLE 之类非法输入。真正会变的是「怎么选电梯」：不同楼宇有的看等待时间、有的看能耗，所以把 selectBestElevator 抽成 Strategy 接口（SchedulingStrategy），是有实际替换需求的抽象。判断标准：有没有一个调用方需要同时面对多个实现。",
+   "must": [
+    "说出两个方法语义不同（协调 vs 状态修改），名字相似不是抽接口的理由",
+    "指出没有任何调用方需要多态地使用它们（没有替换需求）",
+    "指出真正会变化的是调度策略，并给出 Strategy 的接口形态"
+   ],
+   "bonus": [
+    "提到 requestElevator 使用 RequestType 而不是 Direction，从类型上排除 IDLE"
+   ],
+   "traps": [
+    "说接口越多越灵活",
+    "说抽接口无害，以后可能用到（YAGNI）"
+   ],
+   "pushback": "如果要加一部只停 0、5、9 的快速电梯，是改 Request、改 Elevator，还是改 controller 的调度？",
+   "diff": 2
+  },
+  {
+   "id": "elv-13",
+   "kind": "write",
+   "stage": "level",
+   "scene": "面试官：你是 Senior。电梯这题，哪些点我期望你不用我提醒就主动讲出来？",
+   "ask": "列出你会主动讲的 5–6 点，以及留到被追问时再展开的点。",
+   "answer": "主动讲：①澄清阶段就问「模拟还是真实控制软件」，并据此设计 step()；②区分 hall call（带方向）和 destination（无方向），把 Request 建成 (floor,type)，并用「向上经过 7 楼不接 PICKUP_DOWN」的例子讲清楚；③Floor 不建类；controller 无状态、立即派梯；④移动用 SCAN，并说出它赢在方向变化少而不是行程短；⑤step 的五个 case 都讲到：空、IDLE 选方向用确定性规则、停靠 tick 不移动、无前方请求才反向、不硬编码边界；⑥调度分层（最近 → 同向 → 同向且已承诺），并说出每层的盲点。留到追问：express 电梯、取消请求、并发（锁 vs 队列）、Strategy 抽象。",
+   "must": [
+    "主动问并解释模拟 vs 真实控制软件",
+    "主动讲 Request(floor,type) 的必要性及方向感知停靠",
+    "主动讲 SCAN 的五个 case 与不硬编码边界",
+    "主动指出调度分层的盲点，并把并发/express/取消留到扩展"
+   ],
+   "bonus": [
+    "用具体数字（tick 数、等待）证明 SCAN 的好处，而不只是形容词"
+   ],
+   "traps": [
+    "开场就建 Floor、Door、Button 等一堆类",
+    "只讲算法，不走一遍到站/反向/IDLE 的用例"
+   ],
+   "pushback": "时间只剩 5 分钟，面试官要你选一个最容易出 bug 的地方做走查，你选哪里？",
+   "diff": 2
+  }
+ ]
+}

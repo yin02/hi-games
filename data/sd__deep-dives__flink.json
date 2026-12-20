@@ -1,0 +1,571 @@
+{
+ "key": "sd__deep-dives__flink",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "Flink",
+ "title_zh": "Flink 流处理",
+ "level": "medium",
+ "brief": "先问「真的需要实时吗」：无状态转换用普通 consumer，日报用批处理，只有带窗口、带状态、要容错的实时计算才值得上 Flink。用了就要能用数字讲清楚三件事：状态有多大（选 heap 还是 RocksDB、选哪种窗口）、并行度要多少（受 Kafka 分区和热 key 限制）、挂了怎么恢复（checkpoint、回放、外部写幂等）。",
+ "challenges": [
+  {
+   "id": "flk-01",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：广告平台有两个需求。一是广告主后台的日报：每个广告昨天的点击数和花费，第二天早上 9 点前出来就行。二是预算控制：某个广告当天预算花完，要在 1 分钟内停止投放。另外还有一条管道只是把 Kafka 里的点击改个格式写进数仓。三个你都用 Flink 吗？",
+   "ask": "逐个说用不用流处理、用什么，并给出判断依据和代价。",
+   "answer": "先问每个需求是不是真的需要实时。日报晚几个小时没关系，用批处理（Spark/数仓定时作业）最简单，还能随时重算。改格式那条没有状态、每条消息独立处理，一个普通的 Kafka consumer 服务就够了。只有预算控制同时满足「分钟级延迟」和「要跨消息累计花费（有状态）」，并且挂了不能丢计数，这才是 Flink 的场景。代价是 Flink 集群的运维：部署、监控、扩缩容、checkpoint 和状态增长都要有人管。",
+   "must": [
+    "先判断是否真的需要实时延迟：日报用批处理即可",
+    "区分无状态和有状态：无状态转换用普通 consumer 就够，有状态 + 低延迟 + 要容错才值得上 Flink",
+    "说出 Flink 的代价是运维复杂度（集群、checkpoint、状态管理）"
+   ],
+   "bonus": [
+    "提到流式结果可以再用批处理对账（true-up），两者并存"
+   ],
+   "traps": [
+    "凡是和数据流沾边的需求都上 Flink",
+    "认为批处理已经过时、什么都要实时"
+   ],
+   "pushback": "流算出来的当天花费和第二天批处理算出来的对不上，你信哪个？为什么？",
+   "diff": 1
+  },
+  {
+   "id": "flk-02",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人的方案：点击从 Kafka 读进来，Counter 服务的每个实例按 userId 分到几个 partition，在内存里用 HashMap 记每个用户最近 5 分钟的点击数，按收到消息的时间滚动清零。流量涨了就加实例。",
+   "ask": "指出至少三个坑、各自的后果，以及 Flink 分别是怎么解决的。",
+   "answer": "①实例崩溃，内存里的计数全没了，前 5 分钟的数据要么丢、要么从 Kafka 重读（慢，而且得知道从哪个 offset 开始）。②加实例要重新分 partition，对应用户的计数也得跟着搬过去，状态迁移有大量失败场景。③按收到时间开窗，网络延迟、分区快慢不一导致的乱序和迟到事件会被算进错的窗口。Flink 的对应解法：keyed state 由框架管理并定期 checkpoint，崩溃后恢复状态并让 source 回到对应 offset；扩缩容时状态按 key 重新分布；用 event time + watermark 决定窗口什么时候关。",
+   "must": [
+    "崩溃后内存状态丢失，需要 checkpoint + source 回退 offset 来恢复",
+    "扩容需要连同状态一起重新分配，Flink 按 key 重分布 keyed state",
+    "按到达时间开窗会被乱序/迟到事件算错，应使用 event time + watermark"
+   ],
+   "bonus": [
+    "指出 Kafka 保留期要足够长才能回放"
+   ],
+   "traps": [
+    "说把计数挪到 Redis 就全解决了（每条事件一次远程写，而且乱序问题还在）"
+   ],
+   "pushback": "如果不用 Flink，只允许你改这个 Counter 服务，你最先补哪一个坑？",
+   "diff": 1
+  },
+  {
+   "id": "flk-03",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：广告点击计费，按 event time 做 1 分钟滚动窗口。手机端弱网时点击会晚几秒到几十秒上报，极少数离线用户会晚几个小时才补报。watermark 怎么配？",
+   "ask": "选一个方案，并说明它比其它选项好在哪、代价是什么。",
+   "options": [
+    {
+     "id": "a",
+     "text": "bounded out-of-orderness 设 3 小时，保证几乎所有迟到点击都进对应窗口",
+     "tier": "bad",
+     "why": "每个窗口要等 3 小时才出结果，还要把 3 小时的窗口状态都留着，已经不是实时了"
+    },
+    {
+     "id": "b",
+     "text": "bounded out-of-orderness 设 10 秒，晚于 watermark 的点击直接丢掉",
+     "tier": "good",
+     "why": "实时性好，但晚到的点击永远丢失，计费会少算"
+    },
+    {
+     "id": "c",
+     "text": "不用 watermark，按 processing time 开窗口，消息到了就算进当前分钟",
+     "tier": "bad",
+     "why": "迟到的点击被算进到达时的那一分钟，窗口归属错误，结果不可复现"
+    },
+    {
+     "id": "d",
+     "text": "bounded out-of-orderness 设十几秒、加一点 allowed lateness，更晚的点击走 side output；每天再用批处理按原始日志对账修正",
+     "tier": "great",
+     "why": "实时结果覆盖绝大多数点击，极晚的数据由离线 true-up 补齐，延迟和准确都顾到了"
+    }
+   ],
+   "correct": "d",
+   "answer": "watermark 的等待时间就是延迟和准确的取舍：等得越久越准，但结果越晚、状态越大。按分布选一个能覆盖绝大多数迟到事件的值（十几秒），加小的 allowed lateness；更晚的不丢，放到 side output，再由每天的批处理按原始日志重算、修正账单。只等 10 秒然后丢弃会少算钱，等 3 小时则失去实时意义，processing time 则根本不按事件发生时间归窗。",
+   "must": [
+    "说出 watermark 等待时长是延迟与准确的取舍（等越久结果越晚、状态越大）",
+    "迟到太久的事件不能直接丢：side output + 离线批处理对账",
+    "指出 processing time 窗口会把迟到事件算进错误的窗口"
+   ],
+   "bonus": [
+    "按迟到分布（例如 P99 延迟）来定 watermark 的值"
+   ],
+   "traps": [
+    "认为 watermark 能保证不再有迟到数据",
+    "为了准确把等待时间设到小时级"
+   ],
+   "pushback": "某个 Kafka 分区突然没数据了，watermark 会怎样？",
+   "diff": 2
+  },
+  {
+   "id": "flk-04",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：风控规则是「同一账户 30 分钟内出现 3 笔以上超过 $1000 的交易就告警」。产品说告警晚 5 分钟以内可以接受。用什么窗口？",
+   "ask": "选一个窗口，说明为什么它是满足要求的最便宜的那个。",
+   "options": [
+    {
+     "id": "a",
+     "text": "30 分钟的 tumbling window",
+     "tier": "bad",
+     "why": "三笔交易如果跨过窗口边界（比如 9:28、9:31、9:33）就会被拆进两个窗口而漏报"
+    },
+    {
+     "id": "b",
+     "text": "30 分钟的 sliding window，每 1 秒滑一次",
+     "tier": "bad",
+     "why": "每条事件要进 1800 个窗口，状态和计算放大上千倍，而产品只要 5 分钟时效"
+    },
+    {
+     "id": "c",
+     "text": "间隔 30 分钟的 session window",
+     "tier": "bad",
+     "why": "语义不对：活跃账户的会话可以无限拉长，不是「最近 30 分钟」"
+    },
+    {
+     "id": "d",
+     "text": "30 分钟的 sliding window，每 5 分钟滑一次",
+     "tier": "great",
+     "why": "每条事件只进 6 个窗口，最多晚 5 分钟发现，正好卡在需求上"
+    }
+   ],
+   "correct": "d",
+   "answer": "从需求倒推最便宜的窗口：要看「任意 30 分钟」所以 tumbling 不行，会漏掉跨边界的组合；能接受 5 分钟延迟，所以滑动步长取 5 分钟，每条事件只属于 30/5 = 6 个窗口。步长 1 秒要 1800 个窗口，成本高三个数量级却没换来需求要的东西。session window 是按活跃间隔切的，语义不符。",
+   "must": [
+    "tumbling 会漏掉跨窗口边界的组合",
+    "按可接受延迟选滑动步长；每条事件进入的窗口数 = 窗口长度 / 步长，决定状态和计算成本",
+    "说清楚步长过小的代价（1800 个窗口）"
+   ],
+   "bonus": [
+    "提到也可以用 keyed state + timer 自己维护最近 30 分钟的交易列表，精确且不重复存"
+   ],
+   "traps": [
+    "认为滑动越细越好、没有成本"
+   ],
+   "pushback": "如果产品改口说必须实时告警（秒级），你还用窗口吗？",
+   "diff": 2
+  },
+  {
+   "id": "flk-05",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：按 userId 统计 5 分钟点击数（tumbling）。平台 DAU 1 亿，任意 5 分钟内活跃的用户约 2000 万；任意 1 小时内活跃的约 5000 万。用 heap state backend，每个 key 每个窗口的状态（key、计数、窗口元数据、JVM 对象开销）约 100 字节。集群 10 台 TaskManager，每台 16 GB heap。后来产品要改成「最近 1 小时、每分钟刷新一次」。",
+   "ask": "先复述问题，再算：①现在窗口状态多大；②改成 1 小时窗口、1 分钟滑动后多大；③这两个数怎么改变你的设计。",
+   "answer": "①2000 万 key × 100 B ≈ 2 GB，分到 10 台每台约 200 MB，heap 完全够。②滑动窗口每条事件属于 60/1 = 60 个窗口，活跃 key 也变成 5000 万：5000 万 × 60 × 100 B ≈ 300 GB，每台 30 GB，远超 16 GB heap，会 OOM 或长时间 GC。③要么换 RocksDB（状态放本地盘、增量 checkpoint），要么改窗口模型：只做 1 分钟 tumbling 预聚合，每个用户维护 60 个分钟桶（一个紧凑数组几百字节），或者把分钟计数写出去在查询时把 60 个桶加起来，状态回到几十 GB 甚至更低。数量级比精确值重要：2 GB 和 300 GB 对应完全不同的方案。",
+   "must": [
+    "算出当前约 2 GB、每台 TaskManager 几百 MB，heap 够用",
+    "算出滑动后约几百 GB（活跃 key 变多 × 每条事件进 60 个窗口），超过集群 160 GB heap",
+    "据此给出改法：换 RocksDB 或改成分钟桶预聚合"
+   ],
+   "bonus": [
+    "提到 state TTL 清理不活跃 key",
+    "指出 checkpoint 的大小和耗时也随状态线性增长"
+   ],
+   "traps": [
+    "以为 sliding 和 tumbling 状态一样大",
+    "把 1 亿 DAU 全当成 5 分钟窗口里的 key"
+   ],
+   "pushback": "换成 RocksDB 以后，吞吐会掉多少？你怎么判断能不能接受？",
+   "diff": 2,
+   "num": {
+    "value": 2,
+    "unit": "GB（当前 5 分钟窗口状态）",
+    "tol": 0.3,
+    "facts": [
+     "5 分钟内活跃 key 约 2000 万",
+     "每个 key 每个窗口状态约 100 字节",
+     "tumbling 窗口，每条事件只属于 1 个窗口"
+    ]
+   }
+  },
+  {
+   "id": "flk-06",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：点击流峰值 100 万事件/秒，每条约 500 字节。压测下来一个 slot 跑「反序列化 + keyBy + 1 分钟窗口聚合」约 5 万事件/秒。每台 TaskManager 8 核、配 8 个 slot。Kafka topic 目前 12 个分区。",
+   "ask": "先写估算过程：需要多少 slot、几台 TaskManager？12 个分区够不够？这些数怎么影响你的配置？",
+   "answer": "100 万 ÷ 5 万 = 20 个 slot 刚好跑满，峰值不能顶着跑，留 1.5–2 倍余量取 30–40 个，也就是 4–5 台 8 slot 的 TaskManager。字节量是 100 万 × 500 B = 500 MB/s，Kafka 侧也要有足够的 broker。关键约束是 source 并行度不能超过分区数：12 个分区最多只有 12 个 source subtask 在干活，每个要扛 8 万多条/s，超过单 slot 能力，加多少 TaskManager 都没用。所以分区要扩到 48 或 64，并且一次给够，因为 Kafka 后加分区会改变 key 到分区的映射。",
+   "must": [
+    "算出约 20 个 slot，留余量后 30–40 个、4–5 台 TaskManager",
+    "指出 Kafka 分区数是 source 并行度上限，12 个不够，要扩到不小于并行度",
+    "说明峰值不能按 100% 利用率配，要留余量"
+   ],
+   "bonus": [
+    "分区数一次给够，因为后加分区会打乱 key 映射",
+    "算出 500 MB/s 并据此估 Kafka broker 数"
+   ],
+   "traps": [
+    "以为多加 TaskManager 就能线性提速，不看分区数",
+    "直接配 20 个 slot、不留余量"
+   ],
+   "pushback": "如果 keyBy 之后某个 key 特别热，这个估算还成立吗？",
+   "diff": 2,
+   "num": {
+    "value": 20,
+    "unit": "个 slot（不含余量）",
+    "tol": 0.3,
+    "facts": [
+     "峰值 100 万事件/秒",
+     "单个 slot 处理约 5 万事件/秒"
+    ]
+   }
+  },
+  {
+   "id": "flk-07",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：作业每 60 秒做一次 checkpoint，状态存 S3。平时输入 20 万事件/秒，作业满负荷能处理 40 万事件/秒。有一次一台 TaskManager 挂了，从心跳超时、拉起新机器到从 S3 恢复完状态，整个作业停了 5 分钟；而且它刚好是在上一次 checkpoint 之后 60 秒挂的。",
+   "ask": "先复述，再算：①恢复后要重放多少事件；②多久能追平；③Kafka 保留期至少要设多久，为什么。",
+   "answer": "①要重放的是「上次 checkpoint 之后已处理但要作废的 60 秒」加「停机的 5 分钟」，共 360 秒 × 20 万 ≈ 7200 万条。②追赶时新数据还在以 20 万/s 进来，净追赶速度只有 40 − 20 = 20 万/s，7200 万 ÷ 20 万 = 360 秒，约 6 分钟；也就是从挂掉到追平，看板最多落后十来分钟。③恢复时 source 要回到 checkpoint 时的 offset，所以保留期必须大于「checkpoint 间隔 + 可能的最长停机」，而最长停机要按夜里没人处理、checkpoint 连续失败来算，取天级（常见 3–7 天）。保留 1 小时遇到长故障就回不去，数据直接丢。",
+   "must": [
+    "算出积压约 7000 万条（停机时间 + 回退到上次 checkpoint 的那段）",
+    "用净追赶速度（处理能力 − 输入速率）算出约 6 分钟追平",
+    "保留期要覆盖 checkpoint 间隔 + 最长停机，取天级"
+   ],
+   "bonus": [
+    "指出处理能力只有输入的 2 倍时追赶慢，余量越小追平越久；输入一旦超过处理能力就永远追不上",
+    "提到缩短 checkpoint 间隔能减少回退量，但会增加 checkpoint 开销"
+   ],
+   "traps": [
+    "用 40 万/s 去除积压，忘了新数据还在进来（得出 3 分钟）",
+    "以为只有挂掉那台的任务重启，其它任务照常跑"
+   ],
+   "pushback": "想把追平时间砍半，你是调 checkpoint 间隔还是加处理余量？各有什么代价？",
+   "diff": 2,
+   "num": {
+    "value": 6,
+    "unit": "分钟（追平积压）",
+    "tol": 0.3,
+    "facts": [
+     "要重放的时长 = 停机 5 分钟 + 回退 60 秒",
+     "输入 20 万事件/秒",
+     "满负荷处理 40 万事件/秒"
+    ]
+   }
+  },
+  {
+   "id": "flk-08",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你说 Flink 是 exactly-once。那你的 sink 每出一个窗口结果，就执行一次 UPDATE ad_stats SET clicks = clicks + ? WHERE ad_id = ?，作业挂了重启也不会重复计数吧？",
+   "ask": "回答对不对，说明原因和改法。",
+   "answer": "不对。exactly-once 保证的是 Flink 内部状态：恢复时状态回到 checkpoint、source 回到对应 offset，内部每条消息只算一次。但 checkpoint 之后已经写到外部数据库的结果会在恢复后再写一遍，clicks = clicks + ? 不幂等，就会重复累加。改法：写绝对值、按 (ad_id, window_start) 做 upsert，重写多少次结果都一样；或者用事务性 sink（两阶段提交，checkpoint 完成才提交，比如 Kafka 事务）。事务 sink 的代价是结果要等到 checkpoint 完成才可见，延迟变成 checkpoint 间隔量级。",
+   "must": [
+    "exactly-once 只覆盖 Flink 内部状态，外部副作用在恢复后会重放",
+    "增量 UPDATE 不幂等，重放会重复计数",
+    "改成按 (key, 窗口) 幂等 upsert 写绝对值，或用两阶段提交的事务 sink"
+   ],
+   "bonus": [
+    "说出事务 sink 让结果可见延迟变成 checkpoint 间隔",
+    "反问是否真需要 exactly-once，at-least-once + 幂等往往就够"
+   ],
+   "traps": [
+    "以为开了 checkpoint，外部数据库也自动 exactly-once"
+   ],
+   "pushback": "sink 是调用第三方发短信的 API，没法幂等，怎么办？",
+   "diff": 2
+  },
+  {
+   "id": "flk-09",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：风控要给每个账户保存最近 30 天的交易摘要做特征。账户 2 亿个，每个账户约 10 KB，总状态约 2 TB。状态怎么存？",
+   "ask": "选一个方案，并说明为什么，以及代价。",
+   "options": [
+    {
+     "id": "a",
+     "text": "不用 Flink 的状态：每条交易来了就去 Cassandra/Redis 读出特征、算完再写回",
+     "tier": "good",
+     "why": "能存下大状态，但每条事件多一次远程读写，吞吐受外部库限制，而且外部状态不在 checkpoint 里，恢复重放会重复更新"
+    },
+    {
+     "id": "b",
+     "text": "RocksDB state backend，状态放 TaskManager 本地盘，增量 checkpoint 到 S3，配 30 天 state TTL",
+     "tier": "great",
+     "why": "支持远大于内存的状态，checkpoint 只上传变化部分，状态和处理在同一台机器上，一致性由 Flink 保证"
+    },
+    {
+     "id": "c",
+     "text": "heap memory state backend，内存不够就加机器",
+     "tier": "bad",
+     "why": "2 TB 放 JVM heap 要上百台大内存机器，GC 停顿严重，每次全量 checkpoint 也非常大"
+    }
+   ],
+   "correct": "b",
+   "answer": "2 TB 远超任何合理的 heap 总量。RocksDB 把状态放在本地盘，内存只当缓存，能撑 TB 级；增量 checkpoint 只上传变化的文件，不用每分钟全量传 2 TB；再配 30 天 TTL 防止状态无限增长。代价是每次访问状态要序列化、可能读盘，比 heap 慢。把状态外置到 Cassandra/Redis 看似简单，但每条事件多一次网络往返，而且失去了 checkpoint 带来的一致性：恢复后重放会重复更新外部状态。",
+   "must": [
+    "估出 2 TB 远超 heap 能放的量",
+    "RocksDB 支持大于内存的状态，增量 checkpoint 避免每次全量上传",
+    "外置状态的问题：每事件一次远程调用 + 不在 checkpoint 内，恢复会不一致"
+   ],
+   "bonus": [
+    "用 state TTL 控制状态增长",
+    "说出 RocksDB 比 heap 慢（序列化 + 读盘）"
+   ],
+   "traps": [
+    "认为状态大就只能放外部数据库"
+   ],
+   "pushback": "2 TB 的状态，扩容时重新分布要多久？",
+   "diff": 2
+  },
+  {
+   "id": "flk-10",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人为了省钱这样部署：Kafka topic 只保留 1 小时；checkpoint 写在每台 TaskManager 的本地磁盘上；JobManager 只部署一个实例。他说「反正 Flink 是 exactly-once 的」。",
+   "ask": "逐条指出坑、会出什么事、怎么修。",
+   "answer": "①保留 1 小时：作业停超过 1 小时（夜里没人处理、checkpoint 连续失败），恢复时要回退的 offset 已经被 Kafka 删掉，中间的数据直接丢，exactly-once 无从谈起；保留期要按天配。②checkpoint 在本地盘：TaskManager 挂掉时它的快照跟着没了，恰好在最需要的时候拿不到；要写到 S3/HDFS 这类持久的远端存储。③单个 JobManager：它负责调度、触发 checkpoint 和故障恢复，挂了整个作业没人管；要部署多个 JobManager，用 ZooKeeper 之类做选主（HA）。",
+   "must": [
+    "保留期太短：恢复时回退的 offset 已被删除，数据丢失",
+    "checkpoint 必须写到持久的远端存储，不能放在会一起挂掉的本地盘",
+    "JobManager 是协调单点，需要多实例 + 选主做 HA"
+   ],
+   "bonus": [
+    "指出 exactly-once 依赖 source 可回放，这是它的前提而不是保证"
+   ],
+   "traps": [
+    "说 Flink 自带 exactly-once，所以这些配置无所谓"
+   ],
+   "pushback": "S3 上的 checkpoint 越积越多，你保留几个？",
+   "diff": 1
+  },
+  {
+   "id": "flk-11",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：按 adId keyBy 做 1 分钟点击计数，总流量 50 万事件/秒，并行度 32，单 slot 能处理 5 万事件/秒。超级碗广告上线后，一个 adId 占了 30% 的流量。监控显示 backpressure 一路传到 source，Kafka lag 不停上涨；把并行度加到 64 也没用。",
+   "ask": "先算：平均每个 slot 多少负载、热 key 那个 slot 多少负载？为什么加并行度没用？热 key 至少要拆成几份、怎么拆？",
+   "answer": "平均 50 万 ÷ 32 ≈ 1.6 万/slot，很轻。但同一个 key 只会落到一个 subtask：30% × 50 万 = 15 万/s 全打在一个 slot 上，是它能力的 3 倍，这个 subtask 积压，反压沿着链路传回 source，整个作业都被拖慢。加并行度只是让其它 slot 更闲，热 key 还是一个 slot。拆法：15 万 ÷ 5 万 = 至少 3 份，留余量拆 8 份：key 变成 adId + salt(0..7)，第一阶段按加盐 key 做 1 分钟预聚合，第二阶段按 adId 把 8 个部分和相加。第二阶段每分钟每个盐只收到一条，负载可以忽略。代价是多一次 shuffle、结果晚一点。",
+   "must": [
+    "算出热 key 15 万/s，是单 slot 能力的 3 倍，而平均负载很轻",
+    "说明同一 key 只落一个 subtask，所以加并行度无效",
+    "加盐两阶段聚合，至少拆 3 份并留余量（4–8 份）"
+   ],
+   "bonus": [
+    "提到 keyBy 前做本地预聚合（mini-batch）也能削峰",
+    "说出反压会传导到 source、表现为 Kafka lag 上涨"
+   ],
+   "traps": [
+    "继续加并行度或加 TaskManager",
+    "加盐后忘了第二阶段合并，同一个广告的结果被拆成多行"
+   ],
+   "pushback": "你事先不知道哪个广告会爆，怎么办？给所有 key 都加盐吗？",
+   "diff": 2,
+   "num": {
+    "value": 3,
+    "unit": "份（热 key 最少拆成几份）",
+    "tol": 0.4,
+    "facts": [
+     "总流量 50 万事件/秒",
+     "热 key 占 30%",
+     "单 slot 处理约 5 万事件/秒"
+    ]
+   }
+  },
+  {
+   "id": "flk-12",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "一台 TaskManager 心跳超时、被判定失败之后，Flink 会怎么做？",
+   "ask": "选一个，并写一句理由。",
+   "options": [
+    {
+     "id": "a",
+     "text": "只重启挂掉那台上的任务，其它 TaskManager 上的任务照常运行"
+    },
+    {
+     "id": "b",
+     "text": "整个作业暂停，所有任务从最近一次 checkpoint 恢复状态，source 回到 checkpoint 时的 offset 再继续"
+    },
+    {
+     "id": "c",
+     "text": "从 Kafka 最早的 offset 开始重放全部数据，重建状态"
+    },
+    {
+     "id": "d",
+     "text": "跳过丢失的那段数据，从最新的 offset 继续处理"
+    }
+   ],
+   "correct": "b",
+   "answer": "Flink 把作业当成一个整体保证一致性：全体停下，状态统一回到同一个 checkpoint，source 回到当时的 offset，这样每条消息对状态只生效一次。",
+   "must": [
+    "全局回到同一个 checkpoint + source 回退 offset，才能保证状态一致"
+   ],
+   "bonus": [],
+   "traps": [],
+   "pushback": "",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "flk-sb1",
+   "kind": "flow",
+   "title": "大促点击看板",
+   "brief": "广告实时看板：显示每个广告最近 10 分钟的点击数，每 10 秒刷新。现在用 10 分钟滑动窗口、10 秒一滑，平时勉强能跑；大促峰值是平时的 10 倍，还有一个爆款广告占了 30% 的点击。把作业改到能扛住 ×10、不超预算、没有单点。",
+   "facts": [
+    "平时 5 万点击/s，爆款广告占 30%；大促 ×10",
+    "Kafka 单 broker 约 10 万条/s；topic 现在 8 个分区，source 并行度不能超过分区数",
+    "Source 单 slot 解析约 5 万条/s",
+    "10 分钟窗口 10 秒一滑：每条事件进 60 个窗口，单 slot 只剩约 4 千条/s；10 秒滚动窗口约 4 万条/s",
+    "月预算 $12K"
+   ],
+   "target": 10,
+   "budget": 12000,
+   "classes": [
+    {
+     "id": "normal",
+     "label": "普通广告点击",
+     "rate": 35000,
+     "path": ["app", "kafka", "src", "agg", "sink"]
+    },
+    {
+     "id": "hot",
+     "label": "爆款广告点击",
+     "rate": 15000,
+     "path": ["app", "kafka", "src", "hot", "sink"]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "app",
+     "type": "client",
+     "label": "App 埋点",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "kafka",
+     "type": "queue",
+     "label": "Kafka",
+     "x": 1,
+     "y": 1,
+     "n": 3,
+     "cap": 100000,
+     "max": 20,
+     "cost": 700,
+     "note": "每条约 500 B，单 broker 约 10 万条/s；只做缓冲，消费跟不上就是 lag 无限增长"
+    },
+    {
+     "id": "src",
+     "type": "stream",
+     "label": "Flink Source（8 个分区）",
+     "x": 2,
+     "y": 1,
+     "n": 8,
+     "cap": 50000,
+     "max": 8,
+     "cost": 120,
+     "capNote": "source 并行度受分区数限制，8 个分区最多 8 个 subtask 有活干"
+    },
+    {
+     "id": "agg",
+     "type": "stream",
+     "label": "keyBy(adId) 窗口聚合",
+     "x": 4,
+     "y": 0,
+     "n": 8,
+     "cap": 4000,
+     "max": 64,
+     "cost": 120,
+     "capNote": "10 分钟窗口 10 秒一滑：每条事件要更新 60 个窗口，单 slot 约 4 千条/s"
+    },
+    {
+     "id": "hot",
+     "type": "stream",
+     "label": "爆款广告所在的 subtask",
+     "x": 4,
+     "y": 2,
+     "n": 1,
+     "cap": 4000,
+     "max": 1,
+     "cost": 120,
+     "capNote": "同一个 adId 只会落到一个 subtask，加并行度也分不出去",
+     "note": "热 key 只能靠改 key（加盐两阶段聚合）拆开"
+    },
+    {
+     "id": "sink",
+     "type": "db",
+     "label": "Redis 看板",
+     "x": 6,
+     "y": 1,
+     "n": 2,
+     "cap": 250000,
+     "max": 8,
+     "cost": 800,
+     "capNote": "窗口聚合后写入量远小于事件量，这里按等效事件数算"
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "tumble",
+     "label": "改成 10 秒滚动窗口，查询时把最近 60 个桶相加",
+     "desc": "每条事件只更新 1 个窗口，10 分钟总数由看板端求和",
+     "set": {
+      "agg": {
+       "cap": 40000,
+       "capNote": "10 秒滚动窗口：每条事件只更新 1 个窗口，单 slot 约 4 万条/s"
+      },
+      "hot": {
+       "cap": 40000,
+       "capNote": "10 秒滚动窗口后单 subtask 约 4 万条/s，但热 key 仍只在一个 subtask 上"
+      }
+     }
+    },
+    {
+     "id": "salt",
+     "label": "爆款 key 加盐拆成 8 份，两阶段聚合",
+     "desc": "adId+salt(0..7) 先预聚合，再按 adId 合并",
+     "set": {
+      "hot": {
+       "n": 8,
+       "label": "爆款广告（加盐 8 份）",
+       "capNote": "热 key 被拆到 8 个 subtask，第二阶段合并的负载可以忽略"
+      }
+     }
+    },
+    {
+     "id": "parts",
+     "label": "topic 扩到 16 个分区，source 并行度跟到 16",
+     "desc": "分区数是 source 并行度的上限",
+     "set": {
+      "src": {
+       "n": 16,
+       "label": "Flink Source（16 个分区）"
+      }
+     }
+    },
+    {
+     "id": "nockpt",
+     "label": "关掉 checkpoint 省 CPU",
+     "desc": "窗口算子吞吐提高约 25%",
+     "set": {
+      "agg": {
+       "cap": 5000
+      },
+      "hot": {
+       "cap": 5000
+      }
+     },
+     "risk": "TaskManager 一挂，窗口状态全丢，看板数字错乱且无法恢复",
+     "excl": ["tumble"]
+    }
+   ],
+   "rubric": {
+    "answer": "先按 ×10 看：总点击 50 万/s，其中普通 35 万/s、爆款 15 万/s。窗口算子是第一瓶颈：10 秒一滑的 10 分钟窗口让每条事件更新 60 个窗口，单 slot 只有 4 千/s，35 万/s 要将近 90 个 slot，加机器既不够也太贵；需求其实只要每 10 秒的分桶数，改成 10 秒滚动窗口、看板端把 60 个桶相加，单 slot 提到 4 万/s，普通流量 9 个 slot 就够。第二是热 key：15 万/s 全落在一个 subtask，就算 4 万/s 也差将近 4 倍，必须 adId 加盐拆 8 份、两阶段聚合（8 × 4 万 = 32 万 > 15 万）。第三是 source：8 个分区 × 5 万 = 40 万 < 50 万，要把分区扩到 16。最后 Kafka：50 万条/s ÷ 10 万 = 5 个 broker。总成本约 $9K，在预算内。",
+    "must": [
+     "算出滑动窗口让每条事件更新 60 个窗口、窗口算子差一个数量级，改成 10 秒滚动窗口 + 查询端求和，并给出所需 slot 数（约 9 个）",
+     "算出爆款 key 15 万/s 落在单个 subtask、加并行度无效，用加盐两阶段聚合拆开（至少 4 份）",
+     "指出 source 并行度受分区数限制（8 × 5 万 < 50 万），要扩分区",
+     "按 50 万条/s 算出 Kafka broker 数（约 5 个）"
+    ],
+    "traps": [
+     "把窗口算子并行度拉到几十上百硬扛",
+     "关掉 checkpoint 换吞吐"
+    ]
+   }
+  }
+ ]
+}
