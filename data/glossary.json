@@ -1685,5 +1685,221 @@
   "zh": "七层代理 / 网关",
   "say": "读 \"EN-voy\"（恩-沃伊）",
   "plain": "开源 L7 代理，常拿来做自建 API 网关、服务网格的 sidecar；Kong 是另一个常见的开源网关。"
+ },
+ {
+  "t": "bucket join",
+  "m": [
+   "bucket join",
+   "storage-partitioned join",
+   "分桶 join",
+   "bucketBy"
+  ],
+  "full": "Bucketed join / Storage-partitioned join",
+  "zh": "分桶 join",
+  "say": "读 \"BUCK-it join\"（巴-克特）",
+  "plain": "两张表事先都按 join 的键分成同样多的桶、桶内排好序；join 时第 i 个桶只和第 i 个桶对着读，不用 shuffle。代价挪到写入端。Iceberg 里叫 storage-partitioned join。"
+ },
+ {
+  "t": "sort-merge join",
+  "m": [
+   "sort-merge join",
+   "sort-merge"
+  ],
+  "full": "Sort-merge join",
+  "zh": "排序归并 join",
+  "say": "读 \"sort merge join\"",
+  "plain": "Spark 默认的大表 join：两边都按键 shuffle 到同一批分区，各自排序，再像拉拉链一样归并。大表之间最贵的就是这次 shuffle + 排序。"
+ },
+ {
+  "t": "copy-on-write",
+  "m": [
+   "copy-on-write",
+   "CoW"
+  ],
+  "full": "Copy-on-write (CoW)",
+  "zh": "写时复制",
+  "say": "读 \"copy on write\"，简称 C-O-W 或 \"cow\"（考）",
+  "plain": "改或删一行时，把含这行的整个数据文件读出来、改好、重写成新文件。读最快，写最贵。"
+ },
+ {
+  "t": "merge-on-read",
+  "m": [
+   "merge-on-read",
+   "MoR"
+  ],
+  "full": "Merge-on-read (MoR)",
+  "zh": "读时合并",
+  "say": "读 \"merge on read\"，简称 M-O-R",
+  "plain": "改或删时不重写数据文件，只另写一个小的 delete 文件记下「哪些行作废」；查询时把两者合起来读，定期 compaction 才真正重写。写便宜，读稍慢。"
+ },
+ {
+  "t": "position delete",
+  "m": [
+   "position delete",
+   "delete 文件",
+   "equality delete"
+  ],
+  "full": "Position delete file",
+  "zh": "按位置删除文件",
+  "say": "读 \"po-ZI-shun delete\"",
+  "plain": "Iceberg 的 delete 文件之一：记下（数据文件路径, 第几行）作废。另一种 equality delete 记的是「user_id = 某值的都作废」。"
+ },
+ {
+  "t": "expire_snapshots",
+  "m": [
+   "expire_snapshots",
+   "remove_orphan_files"
+  ],
+  "full": "Iceberg expire_snapshots procedure",
+  "zh": "让旧快照过期",
+  "say": "读 \"ex-PIRE snapshots\"（伊克斯-派尔）",
+  "plain": "Iceberg 每次写都生成一个新快照，旧快照还引用旧文件。expire_snapshots 让超过保留期的快照失效，它们独占的旧文件才会被删掉（再配 remove_orphan_files 清理孤儿文件）。"
+ },
+ {
+  "t": "快照",
+  "m": [
+   "快照",
+   "snapshot"
+  ],
+  "full": "Table snapshot",
+  "zh": "表快照",
+  "say": "英文 snapshot 读 \"SNAP-shot\"",
+  "plain": "湖表（Iceberg / Delta）每次提交后的一个完整版本：记着这个版本由哪些数据文件组成。能回滚、能查历史版本。"
+ },
+ {
+  "t": "time travel",
+  "m": [
+   "time travel",
+   "VERSION AS OF"
+  ],
+  "full": "Time travel query",
+  "zh": "时间旅行查询",
+  "say": "读 \"time travel\"",
+  "plain": "查表的某个历史版本：SELECT … FOR VERSION AS OF / TIMESTAMP AS OF。方便回滚和对账，但也意味着「删了」不等于「旧版本里没有」。"
+ },
+ {
+  "t": "rewrite_data_files",
+  "m": [
+   "rewrite_data_files"
+  ],
+  "full": "Iceberg rewrite_data_files procedure",
+  "zh": "重写数据文件（合并）",
+  "say": "读 \"rewrite data files\"",
+  "plain": "Iceberg 的 compaction 存储过程：把小文件合并成大文件，同时把 delete 文件里作废的行真正去掉。"
+ },
+ {
+  "t": "GDPR",
+  "m": [
+   "GDPR",
+   "被遗忘权"
+  ],
+  "full": "General Data Protection Regulation",
+  "zh": "欧盟《通用数据保护条例》",
+  "say": "读字母 G-D-P-R",
+  "plain": "欧盟的个人数据法规。和数据工程最相关的是「被遗忘权」：用户要求删除后，要在规定时间内（通常一个月）把他的数据真正删掉。"
+ },
+ {
+  "t": "crypto-shredding",
+  "m": [
+   "crypto-shredding",
+   "删密钥"
+  ],
+  "full": "Crypto-shredding",
+  "zh": "加密粉碎（删密钥）",
+  "say": "读 \"CRYP-toe shredding\"（克瑞普-头 施瑞丁）",
+  "plain": "每个用户的敏感列用他自己的密钥加密；他注销时只删掉密钥，所有拷贝（包括备份）都变成解不开的乱码，不用去改数据文件。"
+ },
+ {
+  "t": "HLL",
+  "m": [
+   "HLL",
+   "HyperLogLog",
+   "sketch",
+   "approx_count_distinct"
+  ],
+  "full": "HyperLogLog",
+  "zh": "基数估算 sketch",
+  "say": "读 \"hyper log log\"（嗨珀 log log），简称 H-L-L",
+  "plain": "用几 KB 估算「有多少个不同的值」的数据结构，误差约 1%。关键性质是能合并：两份 sketch 求并集 = 合起来的去重人数，所以可以每天存一份、按需合并。"
+ },
+ {
+  "t": "lg_k",
+  "m": [
+   "lg_k"
+  ],
+  "full": "log2 of the number of HLL buckets",
+  "zh": "HLL 精度参数",
+  "say": "读 \"L-G K\"",
+  "plain": "HLL 用 2^lg_k 个桶：lg_k=14 是 16,384 个桶、约 16 KB，误差约 ±0.8%；每加 1，内存翻倍、误差降到约 0.7 倍。"
+ },
+ {
+  "t": "MAU",
+  "m": [
+   "MAU",
+   "DAU",
+   "月活",
+   "日活"
+  ],
+  "full": "Monthly Active Users",
+  "zh": "月活跃用户数",
+  "say": "读字母 M-A-U",
+  "plain": "最近 30 天至少活跃一次的去重用户数。DAU（Daily Active Users，日活）是一天的去重人数。30 天的 DAU 不能相加成 MAU：同一个人会被算好几次。"
+ },
+ {
+  "t": "collect_set",
+  "m": [
+   "collect_set",
+   "collect_list"
+  ],
+  "full": "Spark collect_set aggregate",
+  "zh": "收集成去重集合",
+  "say": "读 \"collect set\"",
+  "plain": "把一组里的值去重后装进一个数组（一行）。数组一大就碰到 Spark 单行约 2 GB 的上限。数人数应该用 COUNT(DISTINCT) 或 HLL。"
+ },
+ {
+  "t": "COUNT(DISTINCT)",
+  "m": [
+   "COUNT(DISTINCT)",
+   "count distinct"
+  ],
+  "full": "COUNT(DISTINCT …)",
+  "zh": "精确去重计数",
+  "say": "读 \"count distinct\"",
+  "plain": "SQL 的精确去重计数。Spark 会把它拆成两阶段：先按（分组键, 值）去重，再按分组键计数，所以不会把所有值塞进一行；但要重扫全部数据、shuffle 也大。"
+ },
+ {
+  "t": "事件时间",
+  "m": [
+   "事件时间",
+   "处理时间",
+   "event time",
+   "processing time"
+  ],
+  "full": "Event time vs processing time",
+  "zh": "事件时间 / 处理时间",
+  "say": "event time 读 \"ee-VENT time\"；processing time 读 \"PRO-sess-ing time\"",
+  "plain": "事件时间是事情真正发生的时间（订单的 created_at）；处理时间是消息到达处理程序的时间。按事件时间开窗，晚到的数据才能落回它真正发生的那个窗口。"
+ },
+ {
+  "t": "allowed lateness",
+  "m": [
+   "allowed lateness",
+   "允许迟到"
+  ],
+  "full": "Allowed lateness",
+  "zh": "允许迟到",
+  "say": "读 \"a-LOUD LATE-ness\"",
+  "plain": "watermark 过了以后窗口状态再多留一段时间；这段时间里晚到的数据会触发一次更新，把那个窗口的结果改对。下游必须能接受同一个窗口被写好几次（upsert）。"
+ },
+ {
+  "t": "侧输出",
+  "m": [
+   "侧输出",
+   "side output"
+  ],
+  "full": "Side output",
+  "zh": "侧输出",
+  "say": "英文读 \"side OUT-put\"",
+  "plain": "Flink 里把一部分数据分到另一条输出流，比如「比允许迟到还晚的数据」，单独存起来交给批作业处理，不影响主流程。"
  }
 ]

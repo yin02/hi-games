@@ -2383,5 +2383,659 @@
     "t": "样本 3 亿条 / 变更日志 1.8 TB / 最大客户 8%，以及「今天的快照导致标签泄漏」这个原因：推演出来的场景，面试时按你项目里真实的原因讲"
    }
   ]
+ },
+ {
+  "id": "p16",
+  "mode": "batch",
+  "title": "两张大表 join：60 TB 事件 × 5 TB 用户画像",
+  "brief": "每天凌晨 4 点，把最近 30 天的行为事件（60 TB）和用户画像全量快照（5 TB）按 user_id join，算 30 天用户特征，7 点前要写完（SLA 3 小时，挂一次也要赶上）。现在的作业两边都读全部列、做普通的 sort-merge join，跑 10 个小时、每天 $60 多。预算每天 $8。",
+  "facts": [
+   "events 30 天 60 TB（每天 2 TB），只要 user_id、ts、event_type、item_id（约 25%）",
+   "user_profile 5 TB · 5 亿用户，只要 user_id、国家、注册时间、会员等级（约 20%）",
+   "sort-merge join：两边都按 user_id shuffle 到同一批分区，再各自排序；shuffle 数据 ≈ 读的字节 × 1.5，每台 400 MB/s，每核排序 60 MB/s",
+   "分桶表（bucketBy 2048 个桶，桶内按 user_id 排好序）：两边桶数一样时，第 i 个桶只和第 i 个桶 join，不用 shuffle（Iceberg 叫 storage-partitioned join）",
+   "分桶的代价在写入端：上游每天写 2 TB 事件时多一次按 user_id 的 shuffle（约 3 TB，几分钟）",
+   "广播：每台能给广播表约 9.6 GB 内存，表在内存里约 3 倍大",
+   "每核读 Parquet 100 MB/s；机器 8 核 32G $0.39/时"
+  ],
+  "sla": 3,
+  "budget": 8,
+  "ds": {
+   "ev30": {
+    "label": "events · 30 天（Parquet）",
+    "short": "events",
+    "tb": 60,
+    "rowsB": 600,
+    "colFrac": 0.25,
+    "cols": "user_id、ts、event_type、item_id",
+    "bucket": 2048,
+    "bucketNote": "上游写入时就按 user_id 分桶：写入作业每天多 shuffle 约 3 TB",
+    "about": "60 TB · 6,000 亿行 · 30 天（每天 2 TB）· 40 列，这次只要 4 列（约 25%）。"
+   },
+   "profile": {
+    "label": "user_profile · 全量快照",
+    "short": "user_profile",
+    "tb": 5,
+    "rowsB": 0.5,
+    "colFrac": 0.2,
+    "cols": "user_id、国家、注册时间、会员等级",
+    "dim": true,
+    "bucket": 2048,
+    "bucketNote": "每天的快照本来就要重写，写的时候顺便分桶",
+    "about": "5 TB · 5 亿用户 · 80 列，这次只要 4 列（约 20%，1 TB）。"
+   }
+  },
+  "need": [
+   "ev30",
+   "profile"
+  ],
+  "work": {},
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "ev",
+     "type": "pq",
+     "x": 40,
+     "y": 170,
+     "ds": "ev30"
+    },
+    {
+     "id": "pf",
+     "type": "pq",
+     "x": 40,
+     "y": 330,
+     "ds": "profile"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 16
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "ev",
+     "sp"
+    ],
+    [
+     "pf",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "ev",
+     "type": "pq",
+     "x": 40,
+     "y": 170,
+     "ds": "ev30",
+     "col": true,
+     "bucket": true
+    },
+    {
+     "id": "pf",
+     "type": "pq",
+     "x": 40,
+     "y": 330,
+     "ds": "profile",
+     "col": true,
+     "bucket": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 16
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "overwrite"
+    }
+   ],
+   "edges": [
+    [
+     "ev",
+     "sp"
+    ],
+    [
+     "pf",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "两张表都只读要的列（16 TB），并且都按 user_id 分成 2048 个桶、桶内排好序 → bucket join 不用 shuffle：Spark 16 台约 29 分钟、约 $3.1（普通 sort-merge 要 shuffle 24 TB，约 $16）。",
+   "steps": [
+    "读多少：events 60 TB × 25% = 15 TB；画像 5 TB × 20% = 1 TB → 一共 16 TB。",
+    "普通 sort-merge join：两边都按 user_id shuffle，16 TB × 1.5 = 24 TB；排序 24 TB ÷ 60 MB/s/核 = 40 万核秒 ≈ 111 核时，加上读 44 核时 ≈ 156 核时 → 每天约 $16，是预算的两倍。加机器只是更快：核时不变，钱也不变。",
+    "广播不行：1 TB 的画像在内存里约 3 TB，每台只能给广播表约 9.6 GB。",
+    "分桶：两张表都 bucketBy(2048, \"user_id\").sortBy(\"user_id\")。第 i 个桶只和第 i 个桶 join，而且已经排好序，直接归并 → 不 shuffle、不排序，只剩读 16 TB ≈ 44 核时。",
+    "时长：16 台 × 8 核 × 85% ≈ 109 核 → 读约 25 分钟 + 拉集群 5 分钟 ≈ 29 分钟（挂一次约 49 分钟）；16 × $0.39 × 0.49 小时 ≈ $3.1。",
+    "代价在写入端：上游每天写 2 TB 事件时多一次按 user_id 的 shuffle（约 3 TB，几分钟）；两边桶数必须一样（或成倍数）；以后要改桶数得重写整张表。至少大的那张要分桶——只给画像分桶，events 那边还要 shuffle 22.5 TB。",
+    "还能再省：每天其实只新增 2 TB，30 天特征可以增量算（昨天的结果 + 今天进来的 − 30 天前出去的），思路和 MAU 那关一样。"
+   ],
+   "en": [
+    {
+     "q": "How would you speed up a daily join between two very large tables?",
+     "a": "First I'd prune columns, which takes it from 65 TB down to about 16 TB. A plain sort-merge join still has to shuffle and sort about 24 TB every day, and that is the expensive part. Broadcasting is not an option because the smaller side is still a terabyte. So I'd bucket both tables by user_id into the same number of buckets, sorted within each bucket. Then bucket i only joins bucket i, and the join becomes a merge with no shuffle. The cost moves to the writer, which has to bucket the data on ingest, and both sides have to keep the same bucket count."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "列裁剪后 15 TB + 1 TB；sort-merge 要 shuffle 24 TB、排序约 111 核时，每天约 $16 超预算；广播 1 TB 画像放不下；两张表按 user_id 分成同样的 2048 个桶并排序，join 时同号桶直接归并，不 shuffle，只剩读 44 核时 → 16 台约半小时、$3；代价是上游写入要分桶、两边桶数要一致。",
+   "must": [
+    "先列裁剪：60 TB × 25% = 15 TB，5 TB × 20% = 1 TB",
+    "算 shuffle：两边都 shuffle 是 16 TB × 1.5 = 24 TB，光排序就 40 万核秒 ≈ 111 核时，每天约 $15，超预算",
+    "广播不行：1 TB 的画像在内存里约 3 TB，每台只有 9.6 GB",
+    "两张表按 user_id 分成同样多的桶（2048），桶内排好序 → join 不用 shuffle，只剩读 16 TB ≈ 44 核时",
+    "说出分桶的代价：上游写入时多一次 shuffle、两边桶数必须一致、以后改桶数要重写整张表"
+   ],
+   "traps": [
+    "只加机器（核时不变，钱照样超）",
+    "广播 5 TB 的画像表",
+    "只给画像表分桶（大的那张 events 还是要 shuffle 22.5 TB）",
+    "读全部列"
+   ]
+  },
+  "sub": "SLA 3 小时 · 预算 $8/天 · 60 TB 事件 × 5 TB 画像"
+ },
+ {
+  "id": "p17",
+  "mode": "batch",
+  "title": "GDPR 删除：每周从 20 TB 湖表里删 5,000 个人",
+  "brief": "法务要求：用户申请注销后 30 天内，他的所有行为数据必须从湖里物理删除（S3 上真的没有了）。每周日收集到约 5,000 个申请，跑一次删除作业（窗口 6 小时）。events 表 20 TB，按天分区，存了 2 年。现在的作业是 DELETE FROM events WHERE user_id IN (…)，表是默认的 copy-on-write，没人跑过 expire_snapshots。预算每周 $70（算力 + 多出来的存储）。",
+  "facts": [
+   "events 20 TB · 730 天分区 · 约 8 万个 256 MB 的文件 · 2 亿用户",
+   "5,000 个人的数据散在每一天：约 97% 的文件都含至少一个人",
+   "copy-on-write：DELETE 要把含这些人的文件整个读出来、去掉这几行、再整个重写（读写全部列）",
+   "merge-on-read：只扫 user_id 一列找出行号，写 position delete 文件（约 3 GB）；查询时把这些行跳过；compaction 时才真正重写数据文件",
+   "Iceberg 每次写都生成新快照，旧快照还引用旧文件；expire_snapshots 让旧快照过期后，旧文件才会被删。快照至少留 7 天（坏写入要能回滚）",
+   "S3 存储 $0.023/GB·月；每核读 100 MB/s、写 Parquet 50 MB/s；机器 8 核 32G $0.39/时"
+  ],
+  "sla": 6,
+  "budget": 70,
+  "ds": {
+   "ev": {
+    "label": "events · 2 年（Iceberg 表）",
+    "short": "events",
+    "tb": 20,
+    "rowsB": 400,
+    "colFrac": 0.02,
+    "cols": "user_id（加上文件名和行号）",
+    "about": "20 TB · 4,000 亿行 · 730 天分区 · 约 8 万个文件。找人只要 user_id 一列（约 2%）。"
+   }
+  },
+  "need": [
+   "ev"
+  ],
+  "work": {
+   "del": {
+    "touch": 0.97,
+    "files": 80000,
+    "delMB": 3000,
+    "s3GB": 0.023
+   }
+  },
+  "palette": [
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 16
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "dmode": "cow",
+     "expire": 0
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 4
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "dmode": "mor",
+     "compactD": 14,
+     "expire": 7
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "merge-on-read：只读 user_id 一列找到行号、写几 GB 的 delete 文件（4 台约 7 分钟）；每两周 compaction 一次真正去掉这些行，再 expire_snapshots 保留 7 天：最晚 7 + 14 + 7 = 28 天物理删除，每周约 $59。",
+   "steps": [
+    "这 5,000 个人在哪：表按天分区，一个人两年里哪天都可能有事件 → 约 97% 的文件（7.76 万个）都含至少一个人。",
+    "copy-on-write：DELETE 要把这 7.76 万个文件整个读出来、再整个写一遍：读 19.4 TB（19.4 万核秒）+ 写 19.4 TB（38.8 万核秒）≈ 162 核时，16 台约 1.6 小时、$9.8。贵的是存储：旧文件随快照再留 7 天，多存 19.4 TB ≈ $104/周 → 一共约 $114，超预算。",
+    "没跑 expire_snapshots 等于没删：DELETE 只是生成了一个新快照，旧快照还引用着旧文件，VERSION AS OF 一下就能把人查回来；而且每周再多存一份 19.4 TB。",
+    "merge-on-read：只读 user_id 一列（20 TB × 2% = 400 GB）找到这些行的（文件, 行号），写 position delete 文件约 3 GB：4 台约 7 分钟、$0.2。查询从这一刻起就看不到这些人。",
+    "物理删除：delete 文件只让查询看不到，数据文件里还在。每两周 compaction（rewrite_data_files）一次，重写整表把这些行真正去掉，摊到每周约 83 核时、$4.8；合并留下的旧文件再随快照留 7 天，平均多存 10 TB ≈ $54/周。合计约 $59/周。",
+    "30 天怎么拆：申请最多等 7 天才轮到这周的作业 + 最多等 14 天合并 + 旧快照再留 7 天 = 28 天 ≤ 30。每月合并一次就是 7 + 30 + 7 = 44 天，超了。",
+    "别漏了别的拷贝：下游派生表、导出到别处的数据、备份也要删；另一种做法是 PII 列按用户加密、注销时删掉他的密钥（crypto-shredding），数据文件不用动。"
+   ],
+   "en": [
+    {
+     "q": "How do you handle GDPR deletion requests in a data lake?",
+     "a": "I separate logical deletion from physical deletion. Every week I run a merge-on-read delete in Iceberg. It scans only the user_id column to find the rows and writes small position-delete files, so queries stop seeing those users right away. Every two weeks, compaction rewrites the data files without those rows, and expire_snapshots with a seven-day retention removes the old files from S3. That makes the worst case seven plus fourteen plus seven, which is twenty-eight days, inside the thirty-day window. I'd also cover derived tables, exports and backups, or encrypt PII with per-user keys so that deleting the key makes the data unreadable."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "97% 的文件都含要删的人：copy-on-write 每周读写 19.4 TB，旧文件还要随快照多存一份，约 $114/周；不跑 expire_snapshots 等于没删；merge-on-read 只读 user_id 列 400 GB、写 3 GB delete 文件；每两周 compaction + 快照留 7 天：7 + 14 + 7 = 28 天 ≤ 30，约 $59/周；下游拷贝和备份也要覆盖，或者 crypto-shredding。",
+   "must": [
+    "算出 copy-on-write 的代价：97% 的文件都要重写，每周读写约 19.4 TB，旧文件还要随快照多存一份",
+    "换 merge-on-read：只读 user_id 一列（约 400 GB）找行号，写几 GB 的 delete 文件",
+    "说清「逻辑删除 ≠ 物理删除」：delete 文件只是让查询看不到；要 compaction 重写 + expire_snapshots 让旧快照过期，S3 上才真没了",
+    "把 30 天拆开算：等这周的作业最多 7 天 + 等合并 + 快照保留 7 天 ≤ 30 → 合并至少每两周一次（7 + 14 + 7 = 28）",
+    "提到别的拷贝也要删：下游表、导出、备份；或者用按人加密、删密钥（crypto-shredding）"
+   ],
+   "traps": [
+    "DELETE 完就觉得删了（不跑 expire_snapshots，time travel 还能查回来）",
+    "每月合并一次（7 + 30 + 7 = 44 天，超法定时间）",
+    "每周 copy-on-write 重写整张表（贵，存储翻倍）",
+    "merge-on-read 却从不合并"
+   ]
+  },
+  "sub": "SLA 6 小时 · 预算 $70/周 · 20 TB 湖表 · 法定 30 天"
+ },
+ {
+  "id": "p18",
+  "mode": "batch",
+  "title": "30 天活跃用户（MAU）：每天 10 TB 事件",
+  "brief": "每天凌晨要出「每个国家最近 30 天的去重活跃用户数（MAU）」，1 点前进看板（SLA 1 小时，挂一次也要赶上）。产品说误差 ±1% 可以接受。事件每天 10 TB。现在的作业是 groupBy(country).agg(size(collect_set(user_id)))，每天都挂。预算每天 $3。",
+  "facts": [
+   "events 每天 10 TB · 500 亿行；只要 user_id、country（约 3%）",
+   "全球 MAU 约 4 亿、平均 DAU 约 1.2 亿；美国 MAU 约 1.2 亿",
+   "collect_set 把一个国家的所有 user_id 装进一行：每个 id 约 40 B；Spark 单行上限约 2 GB",
+   "COUNT(DISTINCT) 会被拆成两阶段聚合（先按国家 + user_id 去重，再计数）；每核聚合约 200 万行/秒",
+   "HLL（HyperLogLog）sketch：lg_k=14 时每个约 16 KB，误差约 ±0.8%；两份 sketch 求并集 = 合起来的去重人数，所以能增量合并",
+   "每核读 Parquet 100 MB/s；机器 8 核 32G $0.39/时"
+  ],
+  "sla": 1,
+  "budget": 3,
+  "ds": {
+   "ev": {
+    "label": "events · 每天 10 TB（Parquet，按天分区）",
+    "short": "events",
+    "tb": 300,
+    "rowsB": 1500,
+    "colFrac": 0.03,
+    "cols": "user_id、country",
+    "about": "每天 10 TB · 500 亿行，留了 90 天。MAU 只要 user_id、country 两列（约 3%）。"
+   }
+  },
+  "need": [
+   "ev"
+  ],
+  "work": {
+   "mau": {
+    "dayTB": 10,
+    "dayRowsB": 50,
+    "days": 30,
+    "mau": 400000000.0,
+    "dau": 120000000.0,
+    "err": 0.008,
+    "usRowMB": 4800,
+    "topUsers": 120000000.0,
+    "topLabel": "美国"
+   }
+  },
+  "palette": [
+   "spark",
+   "bq"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 16,
+     "mau": "set"
+    },
+    {
+     "id": "bq1",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq1"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "src",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "ev",
+     "col": true
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 8,
+     "mau": "hll"
+    },
+    {
+     "id": "bq1",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "src",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq1"
+    ]
+   ],
+   "sum": "每天只读昨天的 user_id、country（300 GB），按国家存一个 HLL sketch；MAU = 最近 30 个 sketch 求并集。Spark 8 台约 14 分钟、约 $0.7/天，误差约 ±0.8%。",
+   "steps": [
+    "为什么挂：collect_set 把一个国家的所有 user_id 装进一行；美国 1.2 亿 × 40 B ≈ 4.8 GB，超过 Spark 单行约 2 GB 的上限 → task 失败 4 次，作业挂掉。换大机器没用。",
+    "最常见的错：把 30 天的 DAU 加起来 ≈ 1.2 亿 × 30 = 36 亿，真实 MAU 只有 4 亿——一个人活跃几天就被算几次，高估 9 倍。去重计数不能相加。",
+    "精确但贵：每天重扫 30 天 COUNT(DISTINCT)：读 9 TB（30 天 × 10 TB × 3%）、聚合 1.5 万亿行 ≈ 208 核时；16 台要 2.8 小时，64 台赶得上 SLA 但要 $19/天——而且其中 29 天昨天已经算过一遍。",
+    "增量 + 可合并：每天只读昨天（10 TB × 3% = 300 GB），按国家更新 HLL sketch（500 亿行 ÷ 200 万行/秒/核 ≈ 7 核时），存成「（日期, 国家）→ sketch」表；MAU = 最近 30 个 sketch 求并集再估基数：200 个国家 × 30 个 × 16 KB，一秒钟。",
+    "时长和成本：8 台 × 8 核 → 算约 9 分钟 + 拉集群 5 分钟 ≈ 14 分钟，约 $0.7/天；挂一次约 25 分钟，都在 1 小时内。",
+    "误差：lg_k=14 约 ±0.8%，在产品要的 ±1% 内。财务要精确数就另做一张每天去重的（日期, user_id）表，月底精确算一次。"
+   ],
+   "en": [
+    {
+     "q": "How would you compute 30-day active users every day at this scale?",
+     "a": "Distinct counts don't add up, so summing daily active users would overcount by about nine times here. Rescanning thirty days every day is exact, but it costs about two hundred core-hours a day. Since the product accepts one percent error, I'd keep one HyperLogLog sketch per country per day, built only from yesterday's data, and get MAU by merging the last thirty sketches. The daily job reads about 300 GB and finishes in about fifteen minutes, and the merge is almost free. If finance needs an exact number, I'd keep a deduplicated date and user_id table and compute it exactly once a month."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "collect_set 一行装美国 1.2 亿个 id ≈ 4.8 GB，超过单行 2 GB；DAU 相加得 36 亿，是真实 MAU 的 9 倍；每天重扫 30 天要 208 核时、$19/天；正解是每天只算昨天、按国家存 HLL sketch，MAU = 30 个 sketch 求并集；读 300 GB、约 7 核时，8 台约 14 分钟 $0.7；误差 ±0.8% 在 ±1% 内，精确口径另做。",
+   "must": [
+    "算出 collect_set 为什么挂：美国 1.2 亿 × 40 B ≈ 4.8 GB 一行，超过 Spark 单行 2 GB",
+    "指出 DAU 不能相加：30 天 DAU 加起来约 36 亿，是真实 MAU（4 亿）的 9 倍",
+    "每天重扫 30 天太贵：1.5 万亿行聚合约 208 核时，每天 $10+",
+    "增量：每天只算昨天，按国家存 HLL sketch；MAU = 最近 30 个 sketch 求并集（sketch 可合并）",
+    "说清 HLL 的误差（lg_k=14 约 ±0.8%）在 ±1% 内；要精确对账就不能用"
+   ],
+   "traps": [
+    "size(collect_set(user_id))（单行超 2 GB）",
+    "把每天的 DAU 加起来当 MAU",
+    "每天重扫 30 天 COUNT(DISTINCT)",
+    "读全部列"
+   ]
+  },
+  "sub": "SLA 1 小时 · 预算 $3/天 · 每天 10 TB 事件 · 误差 ±1%"
+ },
+ {
+  "id": "p19",
+  "mode": "stream",
+  "title": "迟到数据：每小时收入看板，订单晚到 2 小时",
+  "brief": "订单事件从 App 进 Kafka，Flink 按小时、按国家算收入，写进 Iceberg 给看板和财务用。要求：整点后 15 分钟内出这个小时的数；月底财务对账要和订单库一分不差。问题是手机会离线：地铁里、飞机上下的单，几分钟到几小时后才上报。现在的作业按处理时间开窗、追加写。",
+  "facts": [
+   "订单 5,000 条/秒 × 1 KB（晚上高峰 ×2）",
+   "晚到分布：8% 晚 10 秒以上，5% 晚 1 分钟以上，1% 晚 10 分钟以上，0.1% 晚 2 小时以上（手机离线一整晚），最晚 24 小时",
+   "处理时间 = 消息到 Flink 的时间；事件时间 = 订单的 created_at",
+   "watermark：「我认为不会再有比这更早的数据了」；过了 watermark 就出这个小时的数",
+   "允许迟到（allowed lateness）2 小时：窗口状态多留 2 小时，晚到的订单会触发一次更新",
+   "侧输出（side output）：比允许迟到还晚的单独存起来，凌晨批作业按事件时间重算昨天（每月约 $15）",
+   "Flink 机器 8 核 32G $0.39/时；Iceberg 在 checkpoint 时提交"
+  ],
+  "freshMin": 15,
+  "budget": 700,
+  "late": {
+   "tail": [
+    [
+     0,
+     1
+    ],
+    [
+     0.17,
+     0.08
+    ],
+    [
+     1,
+     0.05
+    ],
+    [
+     10,
+     0.01
+    ],
+    [
+     120,
+     0.001
+    ],
+    [
+     1440,
+     0
+    ]
+   ],
+   "allowMin": 120,
+   "sideCost": 15,
+   "tailText": "8% 晚到 10 秒以上、5% 晚到 1 分钟以上、1% 晚到 10 分钟以上、0.1% 晚到 2 小时以上，最晚 24 小时"
+  },
+  "ds": {
+   "orders": {
+    "label": "orders topic",
+    "short": "orders",
+    "eps": 5000,
+    "kb": 1,
+    "fanout": 1,
+    "topShare": 0.3
+   }
+  },
+  "palette": [
+   "flink",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "orders",
+     "parts": 32
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "ckpt": 60,
+     "time": "proc"
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "orders",
+     "parts": 32
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "ckpt": 60,
+     "time": "event",
+     "wm": 10,
+     "late": "side"
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "merge"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ],
+   "sum": "按事件时间开窗，watermark 10 分钟（覆盖 99%，整点后约 11.5 分钟出数）；允许迟到 2 小时、晚到的更新那一小时，写入用 MERGE；更晚的 0.1% 进侧输出，凌晨批作业补齐。每月约 $584。",
+   "steps": [
+    "先分清两种时间：处理时间是消息到 Flink 的时间，事件时间是订单的 created_at。按处理时间开窗，约 5% 晚到 1 分钟以上的订单会被算进上报的那个小时，回放历史也算不出同样的数——财务对不上。所以按事件时间开窗。",
+    "watermark 等多久：等 2 小时能覆盖 99.9%，但整点后 2 小时才出数，看板要 15 分钟；等 1 分钟出得快，但 5% 的订单被丢掉。取 10 分钟：覆盖 99%，整点后 10 + 1.5（checkpoint 1 分钟 + 提交）≈ 11.5 分钟出数。",
+    "剩下的 1%：允许迟到 2 小时——窗口状态多留 2 小时，晚到的订单触发一次更新，把那个小时的收入改对。这时同一个（小时, 国家）会写好几次，所以写入要 MERGE（按小时 + 国家 upsert），不能追加。",
+    "最后的 0.1%（手机离线一整晚，最晚 24 小时）：再等下去状态就得一直留着。把它们放进侧输出（side output）存原始订单，凌晨批作业按事件时间重算昨天、MERGE 回去：看板第二天完全准确，财务对账一分不差，每月约 $15。",
+    "吞吐不是问题：高峰 10 MB/s，2 台 16 核就够（每核 20 MB/s，负载约 3%）；状态也很小：200 个国家 × 3 个小时窗口。成本约 $584/月。",
+    "面试一句话：先出一个 99% 准、11 分钟内的数，再用迟到更新和批作业逐步修正到 100%——实时层负责快，批层负责最终准确。"
+   ],
+   "en": [
+    {
+     "q": "How do you handle late-arriving events in a streaming aggregation?",
+     "a": "I window on event time, not processing time, so a late order still lands in the hour it happened. The watermark is a trade-off between freshness and completeness. Here ten minutes covers 99% of orders and gives a number about eleven minutes after the hour. I allow two hours of lateness so late orders update that hour, which means the sink has to be an upsert, not an append. Anything later goes to a side output, and a nightly batch job recomputes the previous day by event time. That way the dashboard is fast, and finance still gets exact numbers."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "按事件时间开窗（处理时间会把晚到的单算错小时）；watermark 10 分钟覆盖 99%，整点后约 11.5 分钟出数，等 2 小时太慢、等 1 分钟丢 5%；允许迟到 2 小时更新那一小时，所以写入必须 MERGE；最后 0.1% 进侧输出，凌晨批作业按事件时间重算；快和准分两层。",
+   "must": [
+    "按事件时间开窗，不按处理时间（否则晚到的订单算错小时、历史回放算不出同样的数）",
+    "watermark 选 10 分钟：覆盖 99%，整点后约 11.5 分钟出数；等 2 小时就超时",
+    "允许迟到 2 小时 + 更新：晚到的订单再更新那一小时，写入要 MERGE（按小时 + 国家 upsert），不能追加",
+    "比 2 小时还晚的 0.1% 进侧输出，凌晨批作业按事件时间重算昨天——财务的数靠批作业兜底",
+    "说清新鲜度和准确度的取舍：先出一个 99% 准的数，再逐步修正"
+   ],
+   "traps": [
+    "按处理时间开窗",
+    "watermark 设 2 小时等所有数据（看板晚 2 小时）",
+    "watermark 很短、晚到的直接丢（少算 5%）",
+    "允许迟到以后还用追加写（同一小时多行，SUM 重复）"
+   ]
+  }
  }
 ]

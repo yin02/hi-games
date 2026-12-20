@@ -83,18 +83,18 @@ const COLLAPSE={900:0.15,300:0.3,60:0.6,10:0.9,0:1};// 窗口越长，同一客�
 const trigName=v=>(TRIG.find(x=>x[0]===v)||[0,v+' 秒'])[1];
 const p95At=u=>u>=0.98?K.modelMs+400:K.modelMs+K.fsBase/(1-u);
 const PC={
-  pq:{role:'src',label:'Parquet 表',nm:'Parquet',sh:'PQ',c:'#4fc1c6',desc:'对象存储上的列式文件：可以只读要的列、只读要的日期分区',def:{col:false,part:false,compact:false}},
+  pq:{role:'src',label:'Parquet 表',nm:'Parquet',sh:'PQ',c:'#4fc1c6',desc:'对象存储上的列式文件：可以只读要的列、只读要的日期分区',def:{col:false,part:false,compact:false,bucket:false}},
   pg:{role:'src',label:'线上 Postgres',nm:'PG',sh:'PG',c:'#f7e463',desc:'导出约 150 MB/s，读多了拖慢线上',def:{inc:false,replica:false}},
   cdc:{role:'src',label:'CDC 变更流',nm:'CDC',sh:'CDC',c:'#fb923c',desc:'Debezium 读 WAL：只拿新增、更新、删除的行',def:{}},
   kafka:{role:'src',label:'Kafka 主题',nm:'Kafka',sh:'K',c:'#fb923c',desc:'分区数 = 能同时消费的上限',def:{parts:32,key:'customer'}},
   py:{role:'cmp',label:'单机 Python 脚本',nm:'Python',sh:'Py',c:'#5ee0a0',desc:'一台 8 核 64G，一天一个分区地循环',def:{procs:1,vec:false}},
-  spark:{role:'cmp',label:'Spark 集群',nm:'Spark',sh:'Sp',c:'#ff9f5a',desc:'N 台 worker，每核同时跑一个 task',def:{n:4,mach:'std8',spot:false,vec:false,join:'shuffle',skew:'none',batch:0,throttle:false,drv:8,agg:'list',win:'global',wmode:'none'}},
-  flink:{role:'cmp',label:'Flink 流作业',nm:'Flink',sh:'Fl',c:'#c4a5ff',desc:'常驻消费 Kafka，checkpoint 时提交',def:{n:3,mach:'std8',ckpt:60,shuf:false}},
+  spark:{role:'cmp',label:'Spark 集群',nm:'Spark',sh:'Sp',c:'#ff9f5a',desc:'N 台 worker，每核同时跑一个 task',def:{n:4,mach:'std8',spot:false,vec:false,join:'shuffle',skew:'none',batch:0,throttle:false,drv:8,agg:'list',win:'global',wmode:'none',mau:'distinct'}},
+  flink:{role:'cmp',label:'Flink 流作业',nm:'Flink',sh:'Fl',c:'#c4a5ff',desc:'常驻消费 Kafka，checkpoint 时提交',def:{n:3,mach:'std8',ckpt:60,shuf:false,time:'proc',wm:1,late:'drop'}},
   beam:{role:'cmp',label:'Beam / Dataflow',nm:'Beam',sh:'Bm',c:'#facc15',desc:'Apache Beam 写的作业跑在 Dataflow 上：同一套代码能跑流（常驻）也能跑批（回填）',def:{n:4,mach:'df4',batch:0,throttle:false,agg:'gbk',trig:900,dedup:false,enrich:'api',auto:'off',hotfan:false}},
   req:{role:'src',label:'推荐请求',nm:'请求',sh:'Rq',c:'#7dd3fc',desc:'线上推荐接口的请求：每次要给 20 个候选打分',def:{}},
   inf:{role:'cmp',label:'推理服务',nm:'推理',sh:'Inf',c:'#c4a5ff',desc:'每个请求：读客户特征 + 20 个候选的特征 → 模型打分',def:{n:88,item:'seq',cust:'none',par:false}},
   bq:{role:'snk',label:'BigQuery 分区表',nm:'BQ',sh:'BQ',c:'#8f9bff',desc:'load job 导入免费；流式写入按未压缩字节收费',def:{mode:'load',trunc:false}},
-  lake:{role:'snk',label:'Iceberg 湖表',nm:'Iceberg',sh:'Ice',c:'#7dd3fc',desc:'S3 上的表：追加 / 按分区覆盖 / MERGE',def:{mode:'append',compact:false}},
+  lake:{role:'snk',label:'Iceberg 湖表',nm:'Iceberg',sh:'Ice',c:'#7dd3fc',desc:'S3 上的表：追加 / 按分区覆盖 / MERGE',def:{mode:'append',compact:false,dmode:'cow',expire:0,compactD:0}},
   fs:{role:'snk',label:'特征库（在线 + 离线）',nm:'特征库',sh:'FS',c:'#a3e635',desc:'在线库（类似 Bigtable，毫秒级读）给推理用；离线库（BigQuery）给训练用',def:{n:2,offline:false,ver:false,validate:false}},
   es:{role:'snk',label:'ES 新索引',nm:'ES',sh:'ES',c:'#ff8fa3',desc:'每个数据节点写入有上限，超了返回 429',def:{n:12,bulk:false,docid:false}},
 };
@@ -123,7 +123,7 @@ function srcRead(lvl,s){
   const d=lvl.ds[s.ds]||{};const T=(d.tb||0)*1e6,R=(d.rowsB||0)*1e9;
   if(s.type==='pq'){const pf=s.part&&d.needDays?d.needDays/d.days:1;const cf=s.col&&d.colFrac?d.colFrac:1;
     const files=d.files?(s.compact?Math.max(1,Math.ceil(T*pf/K.targetFile)):Math.round(d.files*pf)):0;
-    return {mb:T*pf*cf,rows:R*pf,parts:d.days?Math.round(d.days*pf):1,kind:'full',d,serial:0,dim:!!d.dim,hot:d.hot,files}}
+    return {mb:T*pf*cf,rows:R*pf,parts:d.days?Math.round(d.days*pf):1,kind:'full',d,serial:0,dim:!!d.dim,hot:d.hot,files,bk:!!(s.bucket&&d.bucket)}}
   if(s.type==='pg'){if(s.inc){const mb=T*d.changeFrac;return {mb,rows:R*d.changeFrac,parts:1,kind:'delta',d,serial:mb/K.pgMBs+K.pgIncSec,inc:true}}
     return {mb:T,rows:R,parts:1,kind:'full',d,serial:T/K.pgMBs}}
   if(s.type==='cdc'){const mb=T*d.changeFrac;return {mb,rows:R*d.changeFrac,parts:1,kind:'delta',d,serial:0}}
@@ -139,15 +139,15 @@ function batchEval(lvl,S,opt={}){
     R.issues=A.prob.map(t=>({sev:'e',t,fix:'把「数据源 → 计算 → 写入目标」连通：从组件右边的圆点拉线到下一个组件。'}));return R}
   const c=withDef(A.c),k=withDef(A.snks[0]);const srcs=A.srcs.map(s=>{const n=withDef(s);return {n,...srcRead(lvl,n)}});
   const fact=srcs.find(s=>!s.dim)||srcs[0];const dim=srcs.find(s=>s.dim&&s!==fact);
-  const W=lvl.work||{};const rows=fact.rows;
+  const W=lvl.work||{};let rows=fact.rows;
   let cores,price,nodes,mem,taskMB=0,eff=K.eff,startup=K.startup,m=null;
   if(c.type==='py'){cores=c.procs||1;nodes=1;price=K.pyPrice;mem=K.pyMem;eff=1;startup=0}
   else{m=MACH[c.mach]||MACH.std8;nodes=c.n;cores=c.n*m.vcpu;price=m.price*(c.spot?K.spot:1);mem=m.mem;taskMB=m.mem*K.taskMemFrac/m.vcpu*1000;if(c.type==='beam')startup=K.dfStart}
   const parts=fact.parts;
   let nb=1;if(c.type==='py')nb=parts;else if(c.type==='spark'&&c.batch>0&&parts>1)nb=Math.ceil(parts/c.batch);
-  const scanCS=srcs.reduce((a,s)=>a+s.mb/K.scan,0);
+  let scanCS=srcs.reduce((a,s)=>a+s.mb/K.scan,0);
   const udfCS=W.udf?rows/(c.vec?W.udf.vec:W.udf.plain):0;
-  const aggCS=W.agg?rows/K.aggRow:0;
+  let aggCS=W.agg?rows/K.aggRow:0;
   const mergeCS=k.type==='lake'&&k.mode==='merge'?fact.mb*(fact.kind==='delta'?K.mergeAmp:1)/K.scan:0;
   let shufSec=0,sortCS=0,hotSec=0,hotMB=0,oom=null,split=1,fail=null,hotLabel=fact.hot?fact.hot.label:'';
   if(c.type==='py'){const dayMB=fact.mb/Math.max(1,parts);const need=dayMB*K.expand/1000*cores;
@@ -157,7 +157,7 @@ function batchEval(lvl,S,opt={}){
     if(c.join==='broadcast'){const need=dim.mb*K.bcastX/1000;const cap=mem*K.bcastFrac;
       R.mem={need,cap,what:`广播维表：读进来 ${size(dim.mb)}，在内存里约 ${size(dim.mb*K.bcastX)}；每台能给广播的约 ${cap.toFixed(1)} GB`};
       if(need>cap)oom={k:'bcast',t:`广播表放不进 executor：${size(dim.mb)} 在内存里约 ${need.toFixed(0)} GB，每台只能给约 ${cap.toFixed(1)} GB`}}
-    else{const sh=(fact.mb+dim.mb)*K.shufX;shufSec=sh/(nodes*K.shufNode);sortCS=sh/K.sortCore;
+    else{const sh=((fact.bk?0:fact.mb)+(dim.bk?0:dim.mb))*K.shufX;shufSec=sh/(nodes*K.shufNode);sortCS=sh/K.sortCore;R.bkj={fact:fact.bk,dim:dim.bk,sh};
       const asof=dim.d.pit==='asof';if(asof)sortCS+=sh/K.sortCore*0.5;
       if(fact.hot){split=asof?(c.skew==='bucket'?30:1):c.skew==='salt'?32:c.skew==='aqe'?64:1;hotMB=fact.hot.share*(asof?fact.mb+dim.mb:fact.mb)*K.shufX/split/nb;
         R.mem={need:hotMB/1000,cap:taskMB*K.oomX/1000,what:`最大的 shuffle 分区：${size(hotMB)}（${fact.hot.label}${asof?' 的样本 + 它的全部特征历史':''}${split>1?`，${asof?'按天分桶':'拆成'} ${split} 份后`:''}${nb>1?`，每批 ${c.batch} 天`:''}）；每个 task 内存约 ${size(taskMB)}，溢写到磁盘最多撑约 ${K.oomX} 倍`};
@@ -185,6 +185,27 @@ function batchEval(lvl,S,opt={}){
   if(c.type==='spark'&&files){const need=files*K.fileMetaKB/1e6,cap=(c.drv||8)*K.drvFrac;
     if(!R.mem||need/cap>R.mem.need/R.mem.cap)R.mem={need,cap,what:`driver 要把 ${fmt(files)} 个文件的元数据都装进内存：每个约 ${K.fileMetaKB} KB ≈ ${need.toFixed(1)} GB；driver ${c.drv||8} GB 能用约 ${cap.toFixed(1)} GB`};
     if(need>cap&&!oom)oom={k:'driver',t:`driver OOM：列出 ${fmt(files)} 个小文件，光元数据就约 ${need.toFixed(0)} GB，driver ${c.drv||8} GB 只能用约 ${cap.toFixed(1)} GB——executor 一个都还没开始干活`}}
+  /* 30 天去重用户数（MAU）*/
+  let delW=0;
+  if(W.mau){const M=W.mau;const how=c.mau||'distinct';const one=how==='hll'||how==='sum';const days=one?1:M.days;
+    const mb=M.dayTB*1e6*days*(fact.n.col?fact.d.colFrac:1);rows=M.dayRowsB*1e9*days;fact.mb=mb;fact.rows=rows;
+    scanCS=mb/K.scan;aggCS=rows/K.aggRow;
+    if(how==='distinct'||how==='set'){const sh=mb*K.shufX*0.5;shufSec+=sh/(nodes*K.shufNode);sortCS+=sh/K.sortCore}
+    R.mau={how,days,mb,rows,mau:M.mau,dau:M.dau,sum:M.dau*M.days,err:M.err};
+    if(how==='set'){R.mem={need:M.usRowMB*2/1000,cap:taskMB/1000,what:`size(collect_set(user_id)) 按国家聚合：${M.topLabel}一行要装 ${fmt(M.topUsers)} 个 user_id ≈ ${size(M.usRowMB)}；一行不能拆、不能溢写，单行上限约 2 GB`};
+      oom={k:'set',t:`collect_set 把${M.topLabel} ${fmt(M.topUsers)} 个 user_id 装进一行 ≈ ${size(M.usRowMB)}：Spark 单行上限约 2 GB → task 失败 4 次，作业挂掉`};hotMB=M.usRowMB;hotLabel=M.topLabel}
+    else R.mem={need:(how==='hll'?0.02:0.64),cap:taskMB/1000,what:how==='hll'?`每个 task 给每个国家维护一个 HLL sketch（lg_k=14，约 16 KB），内存几乎不占；30 天的 sketch 求并集只是 30 × 200 个国家 × 16 KB`:how==='sum'?'每天只算一个 DAU 数，内存几乎不占':`COUNT(DISTINCT) 会被改写成两阶段聚合：先按（国家, user_id）去重再计数，每个 task 读 128 MB 分片，解压后约 640 MB`}}
+  /* GDPR 删除 */
+  if(W.del){const D=W.del;const full=fact.d.tb*1e6;const touched=full*D.touch;const dm=k.dmode||'cow',E=k.expire||0,Cd=k.compactD||0;
+    const readMB=dm==='cow'?touched:fact.mb;delW=dm==='cow'?touched:D.delMB;scanCS=readMB/K.scan;
+    const corePrice=MACH.std8.price/MACH.std8.vcpu;
+    const compCS=dm==='mor'&&Cd?(7/Cd)*(full/K.scan+full/K.writeCore):0;const cCost=compCS/3600*corePrice/K.eff;
+    const copyTB=(dm==='cow'?touched:Cd?full:0)/1e6;const per=dm==='cow'?7:Cd||Infinity;
+    const extraTB=!isFinite(per)?0:E?copyTB*E/per:copyTB*26*7/per; // 不清理：按一年平均攒 26 份
+    const stor=extraTB*1000*D.s3GB*7/30;
+    const worst=7+(dm==='mor'?(Cd||Infinity):0)+(E||Infinity);
+    R.del={dm,E,Cd,touched,readMB,writeMB:delW,files:Math.round(D.files*D.touch),compCS,cCost,extraTB,stor,worst,copyTB};
+    R._delExtra=cCost+stor}
   /* 写出文件 */
   let writeCS=0,outFiles=0,fileMB=0,commitSec=0,coal=0,postF=0;
   if(c.type==='spark'&&W.write){const Wr=W.write;const out=Wr.outGB*1000;const wm=c.wmode||'none';writeCS=out/K.writeCore;
@@ -193,6 +214,7 @@ function batchEval(lvl,S,opt={}){
     else{outFiles=Math.max(Wr.fanout,Math.ceil(out/K.targetFile));const sh=out*K.shufX;shufSec+=sh/(nodes*K.shufNode);sortCS+=sh/K.sortCore;
       if(wm==='rp'){const top=Wr.topShare*out;if(top/K.skewTask>hotSec){hotSec=top/K.skewTask;hotMB=top;hotLabel=Wr.topLabel}}}
     fileMB=out/outFiles;commitSec=outFiles*K.commitPer}
+  if(delW)writeCS+=delW/K.writeCore;
   if(!R.mem){const pMB=128*K.expand;R.mem={need:pMB/1000,cap:taskMB/1000,what:`每个 task 读一个 128 MB 的分片，解压后约 ${size(pMB)}；每个 task 内存约 ${size(taskMB)}`}}
   const CS=scanCS+udfCS+aggCS+sortCS+mergeCS+fileCS+writeCS;
   const postCS=coal?(writeCS+sortCS*0.5):0;
@@ -203,7 +225,8 @@ function batchEval(lvl,S,opt={}){
   const ovSec=SPK(c.type)&&nb>1?nb*K.batchOv:0;
   let sinkSeq=commitSec,sinkPar=0,extraCost=getCost+compCost,idem=false,progressive=false,es=null,repl=0;
   if(k.type==='bq'){if(k.mode==='load'){sinkSeq+=nb*K.loadJob;idem=!!k.trunc}else{progressive=true;extraCost+=rows*(fact.d.rowB||300)/1e9*K.bqStreamGB}}
-  else if(k.type==='lake'){idem=k.mode!=='append'}
+  else if(k.type==='lake'){idem=k.mode!=='append'||!!W.del}
+  if(R._delExtra)extraCost+=R._delExtra;
   else if(k.type==='es'){const rate=k.n*K.esNode*(k.bulk?K.esFast:1);let push=cores*K.esPush;if(c.throttle)push=Math.min(push,rate);const ratio=push/rate;
     es={rate,push,ratio};progressive=true;idem=!!k.docid;
     if(ratio>2)fail={k:'es429',t:`Spark ${cores} 核每秒推 ${fmt(push)} 条，ES ${k.n} 个节点只吃得下 ${fmt(rate)} 条/秒（${ratio.toFixed(1)} 倍）：bulk 一直返回 429，task 重试 3 次后整个作业失败`};
@@ -243,6 +266,13 @@ function batchEval(lvl,S,opt={}){
   if(W.write&&W.write.minFileMB&&fileMB<W.write.minFileMB)R.cor.push({k:'small',t:`写出 ${fmt(outFiles)} 个文件，平均 ${size(fileMB)}：下游每次查一天都要打开几十万个文件（每个约 50 ms），查询慢几十倍`,fix:'写之前按分区列 repartition，再加一个随机盐把大国家打散：每个文件约 256 MB'});
   for(const s of srcs)if(s.kafka){if(s.short)R.cor.push({k:'kshort',t:`Kafka 只保留 ${s.d.retDays} 天：要补 ${s.needDays} 天，前面 ${s.needDays-s.avDays} 天的事件早就被删了，补出来的特征是缺的`,fix:'历史回填从 GCS 上的 Parquet 读（那里存着全部历史）；Kafka 只用来跑实时'});
     R.risks.push({soft:true,t:`回放 Kafka 读 ${size(s.mb)}：和线上实时消费者抢 broker 磁盘和网络，实时作业的延迟会被拖高`})}
+  if(R.del){const D=R.del;
+    if(D.dm==='mor'&&!D.Cd)R.cor.push({k:'legal',t:'merge-on-read 只写了 delete 文件：查询时看不到这些行了，但原来的数据文件里还在——不合并就永远不会被物理删除，法律要求的「删除」没做到',fix:'每两周跑一次 compaction（rewrite_data_files）把标了删除的行真正去掉，再 expire_snapshots 清掉旧快照：7 + 14 + 7 = 28 天 ≤ 30'});
+    else if(!D.E)R.cor.push({k:'legal',t:'没跑 expire_snapshots：删除只是生成了一个新快照，旧快照还引用着原来的数据文件——time travel 一下（VERSION AS OF）就能把被删的人查回来，S3 上的文件一直都在',fix:'删除之后跑 expire_snapshots（保留 7 天，够回滚坏写入），再 remove_orphan_files：旧数据文件这时才真正从 S3 上删掉'});
+    else if(D.worst>30)R.cor.push({k:'legal',t:`最晚 ${D.worst} 天才真正从 S3 上消失：等这周的删除作业最多 7 天 + 等合并 ${D.Cd} 天 + 旧快照保留 ${D.E} 天，超过法定 30 天`,fix:'合并改成每两周一次：7 + 14 + 7 = 28 天 ≤ 30（或者 copy-on-write：7 + 7 = 14 天，但每周重写整张表，贵）'});
+    if(D.dm==='mor'&&!fact.n.col)R.risks.push({soft:true,t:`merge-on-read 找行号只要 user_id 一列，却读了全部列 ${size(D.readMB)}：多读约 ${Math.round(1/fact.d.colFrac)} 倍`})}
+  if(R.mau){const M=R.mau;if(M.how==='sum')R.cor.push({k:'sum',t:`把 30 天的 DAU 加起来 ≈ ${fmt(M.sum)}，真实 MAU 约 ${fmt(M.mau)}：一个人 30 天里活跃几天就被算几次，高估约 ${(M.sum/M.mau).toFixed(1)} 倍`,fix:'去重计数不能相加。每天按国家存一个 HLL sketch（可以合并），MAU = 最近 30 个 sketch 求并集再估基数'});
+  }
   if(srcs.some(s=>s.inc))R.risks.push({soft:true,t:'按 updated_at 增量导出：看不到被删掉的行；还要求每次改动都更新 updated_at、这一列有索引'});
   if(srcs.some(s=>s.n.type==='pg'&&!s.n.replica&&!s.inc))R.risks.push({t:`在线上主库跑全量导出：几个小时持续 ${K.pgMBs} MB/s 顺序读，线上查询会变慢`});
   if(k.type==='lake'&&k.mode==='merge'&&fact.kind!=='delta')R.risks.push({soft:true,t:'全量数据用 MERGE：每一行都要去目标表里找一遍，比直接按分区覆盖贵得多'});
@@ -256,7 +286,7 @@ function batchEval(lvl,S,opt={}){
   for(const r of R.risks)score-=8;
   if(R.risks.some(r=>!r.soft))score=Math.min(score,79);
   if(dead)score=Math.min(score,20);
-  if(R.cor.some(x=>x.k==='wipe'||x.k==='serve'||x.k==='kshort'||x.k==='leak'))score=Math.min(score,30);else if(R.cor.length)score=Math.min(score,65);
+  if(R.cor.some(x=>x.k==='wipe'||x.k==='serve'||x.k==='kshort'||x.k==='leak'||x.k==='legal'||x.k==='sum'))score=Math.min(score,30);else if(R.cor.length)score=Math.min(score,65);
   if(!dead&&Hrun>sla)score=Math.min(score,65);
   if(cost>bud)score=Math.min(score,cost>bud*1.5?65:79);
   if(lvl._ansCost&&!dead&&cost>Math.max(lvl._ansCost*4,bud*0.6)){score-=8;R.waste=true}
@@ -274,6 +304,7 @@ function batchIssues(lvl,R){
   const add=(sev,tx,fix)=>I.push({sev,t:tx,fix});
   if(R.oom){const o=R.oom;
     if(o.k==='py')add('e',o.t,'单机装不下也算不完：换 Spark 集群，让几十个核一起分着读');
+    if(o.k==='set')add('e',o.t,'别把人装进集合再数：COUNT(DISTINCT user_id) 会被拆成两阶段聚合（先按国家 + user_id 去重），每行都很小；能接受 ±1% 就每天存 HLL sketch');
     if(o.k==='bcast')add('e',o.t,`先列裁剪：join 只要几列，维表读进来就小几十倍，才放得进广播（或者换大内存机型）`);
     if(o.k==='driver')add('e',o.t,`根子是小文件：在表上开定时合并（compaction 到 256 MB），文件数从 ${fmt(R.files)} 降到几千个；把 driver 调到 32 GB 只是止血，executor 还是要一个个去开这些文件`);
     if(o.k==='row2g'||o.k==='row')add('e',o.t,'先把这一行变小：只留每个用户最近 1,000 条（row_number() ≤ 1000 再 collect_list，或 slice），或者先过滤掉已知的机器人账号。加内存、换大机器、AQE、加盐都没用——AQE 只拆 join，加盐的两阶段聚合最后还是要把这个人的 list 拼成一行');
@@ -283,6 +314,11 @@ function batchIssues(lvl,R){
   if(R.fail&&R.fail.k==='es429')add('e',R.fail.t,`写入端才是瓶颈：开「限制写入并发」让 Spark 推的量 ≈ ES 能吃的量（约 ${fmt(R.es.rate)} 条/秒），或者导入期间副本设 0、关 refresh，再不够就加 ES 数据节点`);
   for(const x of R.cor)add('e',x.t,x.fix);
   const slow=!R.dead&&R.Hrun>sla,pricey=R.cost>R.bud;
+  if(R.bkj&&(f.d.bucket||(R.dim&&R.dim.d.bucket))&&c.join==='shuffle'&&!(R.bkj.fact&&R.bkj.dim)&&R.bkj.sh>1e6)add(slow||pricey?'w':'t',`sort-merge join 每天都要把 ${size(R.bkj.sh)} 在集群里重新 shuffle + 排序：光这一步 ${fmt(t.sortCS/3600)} 核时，网络 ${dur(t.shufSec)}`,`两张表都按 user_id 分成同样多的桶（bucketBy(${f.d.bucket||R.dim.d.bucket}, "user_id").sortBy("user_id")；Iceberg 叫 storage-partitioned join）：同号的桶直接对着读、已经排好序，join 不用 shuffle。至少把大的那张（${f.d.short||f.d.label}）分桶`);
+  if(R.del&&R.del.dm==='cow')add(pricey?'w':'t',`copy-on-write：5,000 个人散在每一天的分区里，约 ${Math.round(W.del.touch*100)}% 的文件都含至少一个人 → 每周重写 ${size(R.del.touched)}；旧文件还要随快照留 ${R.del.E||'∞'} 天，多存 ${R.del.extraTB.toFixed(1)} TB ≈ ${money(R.del.stor)}/周`,'merge-on-read：只扫 user_id 一列找出行号，写 position delete 文件（几 GB）；每两周 compaction 一次，才把删掉的行物理去掉');
+  if(R.del&&R.del.dm==='mor'&&R.del.Cd)add('t',`合并之前查询要多读 delete 文件（每周约 ${size(R.del.writeMB)}），扫描慢几个百分点；${R.del.Cd} 天合并一次就清掉`,'面试里主动说：merge-on-read 是把写的代价挪到读和合并上');
+  if(R.mau&&R.mau.how==='hll')add('t',`HLL 是估算：lg_k=14 误差约 ±${(R.mau.err*100).toFixed(1)}%，产品接受 ±1%`,'财务对账要精确数就不能用 HLL：那种口径每天存（日期, user_id）去重表，月底精确算一次');
+  if(R.mau&&R.mau.how==='distinct'&&(slow||pricey))add('w',`每天重扫 30 天：读 ${size(R.mau.mb)}、${rowsT(R.mau.rows)}，聚合 ${fmt(t.aggCS/3600)} 核时——其中 29 天昨天已经算过一遍了`,'增量：每天只算昨天那 1 天，按国家存一份 HLL sketch（可合并）；MAU = 最近 30 个 sketch 求并集，几秒钟');
   if(f.n.type==='pq'&&f.d.needDays&&f.d.needDays<f.d.days&&!f.n.part)add(slow||pricey?'w':'t',`这次只需要 ${f.d.needDays} 天，却扫了全部 ${f.d.days} 天（${size(f.mb)}）`,'在 Parquet 上打开分区裁剪：WHERE dt BETWEEN …，只读这几天的目录');
   for(const s of R.srcs)if(s.n.type==='pq'&&s.d.colFrac&&!s.n.col&&(slow||pricey||R.oom||s.dim))add(slow||pricey||s.dim?'w':'t',`「${s.d.label}」读了所有列：${size(s.mb)}，其实只要 ${s.d.cols||'几列'}`,`打开列裁剪：Parquet 是列式的，只读要的列，字节只剩 ${Math.round(s.d.colFrac*100)}% → ${size(s.mb*s.d.colFrac)}`);
   if(W.udf&&!c.vec&&t.udfCS>t.CS*0.5&&(slow||pricey))add('w',`逐行 Python UDF 占了 ${fmt(t.udfCS/3600)} 核时（每核 ${fmt(W.udf.plain)} 行/秒）`,`改 pandas 向量化 UDF（Arrow 一批批传）：每核 ${fmt(W.udf.vec)} 行/秒，核时降到 ${fmt(t.udfCS*W.udf.plain/W.udf.vec/3600)}`);
@@ -320,24 +356,36 @@ function streamEval(lvl,S,opt={}){
   let cap=par*K.streamCore,hotW=0;
   if(c.shuf){hotW=peak*d.topShare;cap=Math.min(cap,K.streamCore/d.topShare)}
   const util=peak/cap;const ck=c.ckpt;
-  const fresh=!ck?Infinity:util>1?Infinity:(ck+30)/60;
+  let fresh=!ck?Infinity:util>1?Infinity:(ck+30)/60;
   const fpc=c.shuf?Math.min(par,d.fanout):par*d.fanout;
   const fileMB=ck?avg*ck/fpc:0,filesHour=ck?fpc*3600/ck:0;
   const compCost=k.compact?avg*730*3600/K.compactCore/3600/m.vcpu*m.price:0;
-  const mergeX=k.mode==='merge'?1.5:1;
-  const cost=c.n*m.price*730*mergeX+compCost;
+  const mergeX=k.mode==='merge'&&!lvl.late?1.5:1;
+  let cost=c.n*m.price*730*mergeX+compCost;
   const recover=90+(ck||0);const back=peak*recover;const catchup=cap>peak?back/(cap-peak):Infinity;
+  if(lvl.late){const L=lvl.late;const ev=c.time==='event';const wm=ev?c.wm:0;const lm=ev?c.late:'drop';
+    const tail=x=>{let f=1;for(const [mn,v] of L.tail)if(x>=mn)f=v;return f};
+    const dropped=!ev?0:lm==='drop'?tail(wm):lm==='update'?tail(wm+L.allowMin):0;
+    if(isFinite(fresh))fresh=wm+(ck+30)/60;
+    if(lm==='side')cost+=L.sideCost;
+    R.lt={ev,wm,lm,dropped,late1:tail(1),open:wm+(lm==='drop'?0:L.allowMin)};
+    if(!ev)R.cor.push({k:'proc',t:`按处理时间开窗：约 ${Math.round(tail(1)*100)}% 的订单晚到 1 分钟以上（地铁里、飞机上、App 在后台），晚到跨了整点的就被算进「上报的那个小时」——每小时收入和订单真实发生的时间对不上，回放历史也算不出同样的数`,fix:'按事件时间（订单的 created_at）开窗；watermark 决定等多久才出这个小时的数'});
+    else if(dropped>=0.005)R.cor.push({k:'drop',t:`watermark 只等 ${wm<1?Math.round(wm*60)+' 秒':wm+' 分钟'}：晚到更久的 ${(dropped*100).toFixed(dropped<0.01?1:0)}% 订单直接被丢掉，每小时收入少算 ${(dropped*100).toFixed(dropped<0.01?1:0)}%`,fix:`watermark 设 10 分钟（覆盖 99%），再「允许迟到 ${L.allowMin/60} 小时」让晚到的更新那一小时；更晚的进侧输出，凌晨批作业补`});
+    else if(dropped>0)R.risks.push({t:`晚到 ${L.allowMin/60} 小时以上的 ${(dropped*100).toFixed(1)}% 订单（手机离线一整晚）还是被丢了：看板差 ${(dropped*100).toFixed(1)}%，财务月底对账对不上`});
+    if(ev&&lm!=='drop'&&k.mode==='append')R.cor.push({k:'lupd',t:'允许迟到以后，同一个小时会先出一次数、晚到的再出一次更新：追加写就变成同一个（小时, 国家）有好几行，看板 SUM 起来重复计算',fix:'写入用 MERGE INTO … ON (hour, country)：有就更新、没有就插入'})}
   Object.assign(R,{c,k,src,d,base,peak,avg,cores,P,par,cap,util,ck,fresh,fpc,fileMB,filesHour,compCost,cost,recover,catchup,hotW,m});
   if(k.mode==='overwrite')R.cor.push({k:'ow',t:'每次 checkpoint 都按分区覆盖：这个小时分区里只剩最近一批，前面的全被冲掉',fix:'事件只增不改，用追加；Flink 的 Iceberg sink 在 checkpoint 时原子提交，不会重复'});
   if(!ck)R.cor.push({k:'nock',t:'checkpoint 关了：Iceberg sink 只在 checkpoint 时提交，数据永远不可见；挂了也不知道从哪个 offset 接着读',fix:'打开 checkpoint：offset 和湖表提交一起做（两阶段提交），挂了从上一个 checkpoint 接着跑，不丢不重'});
-  if(k.mode==='merge')R.risks.push({soft:true,t:'事件只增不改，MERGE 每次都要去目标表里找匹配，白白多花约 50% 的算力'});
+  if(k.mode==='merge'&&!lvl.late)R.risks.push({soft:true,t:'事件只增不改，MERGE 每次都要去目标表里找匹配，白白多花约 50% 的算力'});
   const bud=lvl.budget;
-  const pt={thr:util<=0.8?35:util<=1?20:0,fresh:fresh<=lvl.freshMin?20:fresh<=lvl.freshMin*2?8:0,files:(fileMB>=64||k.compact)&&ck?15:fileMB>=16?7:0,eo:ck&&k.mode!=='overwrite'?15:0,cost:cost<=bud?15:Math.max(0,Math.round(15*(1-(cost/bud-1))))};
+  const pt={thr:util<=0.8?35:util<=1?20:0,fresh:fresh<=lvl.freshMin?20:fresh<=lvl.freshMin*2?8:0,files:lvl.late&&ck?15:(fileMB>=64||k.compact)&&ck?15:fileMB>=16?7:0,eo:ck&&k.mode!=='overwrite'?15:0,cost:cost<=bud?15:Math.max(0,Math.round(15*(1-(cost/bud-1))))};
   let score=pt.thr+pt.fresh+pt.files+pt.eo+pt.cost;
   for(const r of R.risks)score-=8;
   if(util>1)score=Math.min(score,55);
   if(isFinite(fresh)&&fresh>lvl.freshMin)score=Math.min(score,79);
-  if(ck&&fileMB<32&&!k.compact)score=Math.min(score,79);
+  if(ck&&fileMB<32&&!k.compact&&!lvl.late)score=Math.min(score,79);
+  if(R.risks.some(r=>!r.soft))score=Math.min(score,79);
+  if(lvl.late&&isFinite(fresh)&&fresh>lvl.freshMin*2)score=Math.min(score,60);
   if(R.cor.length)score=Math.min(score,30);
   if(cost>bud)score=Math.min(score,cost>bud*1.5?65:79);
   if(lvl._ansCost&&cost>lvl._ansCost*2){score-=8;R.waste=true}
@@ -355,10 +403,11 @@ function streamIssues(lvl,R){
     else add('e',`高峰 ${fmt(R.peak)} MB/s，现在只能消费 ${fmt(R.cap)} MB/s：晚上延迟会一直涨`,`加 TaskManager：每核 ${K.streamCore} MB/s，留 20% 余量要 ${Math.ceil(R.peak/K.streamCore/0.8)} 个核以上（同时分区数也要够）`)}
   else if(R.util>0.8)add('w',`高峰负载 ${Math.round(R.util*100)}%：挂一台或者流量再涨一点就追不上`,'留 20% 以上余量');
   if(R.cores>R.P)add('w',`Kafka ${R.P} 个分区，Flink 却开了 ${R.cores} 个核：多出来的 ${R.cores-R.P} 个核闲着`,'分区数 ≥ 并行度');
-  if(R.ck&&isFinite(R.fresh)&&R.fresh>lvl.freshMin)add('w',`新鲜度 ${R.fresh.toFixed(1)} 分钟：Iceberg 只在 checkpoint 时提交，超过要求的 ${lvl.freshMin} 分钟`,'checkpoint 改成 1 分钟');
-  if(R.ck&&R.fileMB<64&&!R.k.compact)add('w',`小文件：每次提交 ${fmt(R.fpc)} 个文件（${R.par} 个 writer × ${c.shuf?1:d.fanout} 个国家分区），平均 ${R.fileMB.toFixed(1)} MB，一小时 ${fmt(R.filesHour)} 个`,'湖表上开定时合并（Iceberg rewrite_data_files，每小时把上一个小时合成 512 MB 的文件）；查询扫的文件数少几百倍');
+  if(R.lt&&isFinite(R.fresh)&&R.fresh>lvl.freshMin)add('w',`整点后 ${R.fresh.toFixed(1)} 分钟才出这个小时的数：要先等 watermark ${R.lt.wm<1?Math.round(R.lt.wm*60)+' 秒':R.lt.wm+' 分钟'}，再等一次 checkpoint 提交；要求 ${lvl.freshMin} 分钟`,`watermark 不用等到最晚的那一条：设 10 分钟（覆盖 99%），更晚的靠「允许迟到」再更新`);
+  else if(R.ck&&isFinite(R.fresh)&&R.fresh>lvl.freshMin)add('w',`新鲜度 ${R.fresh.toFixed(1)} 分钟：Iceberg 只在 checkpoint 时提交，超过要求的 ${lvl.freshMin} 分钟`,'checkpoint 改成 1 分钟');
+  if(R.ck&&R.fileMB<64&&!R.k.compact&&!lvl.late)add('w',`小文件：每次提交 ${fmt(R.fpc)} 个文件（${R.par} 个 writer × ${c.shuf?1:d.fanout} 个国家分区），平均 ${R.fileMB.toFixed(1)} MB，一小时 ${fmt(R.filesHour)} 个`,'湖表上开定时合并（Iceberg rewrite_data_files，每小时把上一个小时合成 512 MB 的文件）；查询扫的文件数少几百倍');
   if(R.ck===10)add('t','10 秒一次 checkpoint：提交太频繁，元数据和小文件都爆炸','1 分钟足够满足 5 分钟新鲜度');
-  for(const r of R.risks)add('t',r.t,'改回追加');
+  for(const r of R.risks)add(r.soft?'t':'w',r.t,R.lt?'更晚的进侧输出（side output）存原始订单，凌晨批作业按事件时间重算昨天、MERGE 回去':'改回追加');
   if(R.cost>R.bud)add('w',`每月 ${money(R.cost)}，预算 ${money(R.bud)}`,'机器开多了，或者用了大机型');
   if(R.waste)add('t',`每月 ${money(R.cost)}，标准做法约 ${money(lvl._ansCost)}`,'看看哪里配多了');
   const order={e:0,w:1,t:2};return I.sort((a,b)=>order[a.sev]-order[b.sev]);
@@ -568,7 +617,7 @@ function render(el,lvl,hooks){
   /* 每个节点的一行摘要和右上角状态 */
   function nodeInfo(n){const s=PC[n.type];const x=withDef(n);let l2='',st='',col='#5ee0a0';
     const inPipe=R&&R.ok;
-    if(n.type==='pq'){const r=srcRead(lvl,x);l2=`${size(r.mb)}${x.col?' · 裁列':''}${x.part?' · 裁分区':''}`;st=rowsT(r.rows).replace(' 行','')}
+    if(n.type==='pq'){const r=srcRead(lvl,x);l2=`${size(r.mb)}${x.col?' · 裁列':''}${x.part?' · 裁分区':''}${x.bucket&&(lvl.ds[x.ds]||{}).bucket?' · 分桶':''}`;st=rowsT(r.rows).replace(' 行','')}
     else if(n.type==='pg'){l2=`${x.inc?'增量':'全量'} · ${x.replica?'只读副本':'主库'}`;const r=srcRead(lvl,x);st=size(r.mb);if(!x.replica&&!x.inc)col='#f7b955'}
     else if(n.type==='cdc'){const r=srcRead(lvl,x);l2=`每天 ${size(r.mb)} 变更`;st=rowsT(r.rows).replace(' 行','')}
     else if(n.type==='kafka'){const d=lvl.ds[x.ds]||{};if(lvl.mode==='batch'){const r=srcRead(lvl,x);l2=`保留 ${d.retDays} 天 · ${size(r.mb)}`;if(r.short){st='缺 '+(r.needDays-r.avDays)+' 天';col='#ff6b5a'}}else if(FEAT)l2=`${x.parts} 分区 · key ${x.key==='customer'?'customer_id':'随机'}`;else l2=`${x.parts} 分区 · ${fmt(d.eps*d.kb/1000)} MB/s`}
@@ -579,8 +628,9 @@ function render(el,lvl,hooks){
     else if(n.type==='fs'){l2=`${x.n} 节点${FEAT?(x.offline?' · 在线+离线':' · 只在线'):(x.ver?' · 新版本表':' · 原地覆盖')}`;if(inPipe&&R.k&&R.k.id===n.id){if(FEAT){st='p95 '+Math.round(R.p95)+'ms';col=R.p95>lvl.p95Ms?'#ff6b5a':R.fsU>0.7?'#f7b955':'#5ee0a0'}else if(R.fsw){st=Math.round(R.fsw.u*100)+'%';col=R.fsw.u>=0.95?'#ff6b5a':R.fsw.p95>150?'#f7b955':'#5ee0a0'}}}
     else if(n.type==='py'){l2=`${x.procs} 进程 · ${x.vec?'向量化':'逐行'} UDF`;if(inPipe&&R.c.id===n.id){st=R.oom?'OOM':dur(R.Hrun);col=R.oom?'#ff6b5a':R.Hrun>R.sla?'#f7b955':'#5ee0a0'}}
     else if(n.type==='spark'){const m=MACH[x.mach];l2=`${x.n} × ${m.label}${x.spot?' · spot':''}`;if(inPipe&&R.c.id===n.id){st=R.oom?'OOM':R.fail?'失败':dur(R.Hrun);col=R.dead?'#ff6b5a':R.Hrun>R.sla?'#f7b955':'#5ee0a0'}}
-    else if(n.type==='flink'){const m=MACH[x.mach];l2=`${x.n} × ${m.label} · ckpt ${ckName(x.ckpt)}`;if(inPipe&&R.c.id===n.id){st=Math.round(R.util*100)+'%';col=R.util>1?'#ff6b5a':R.util>0.8?'#f7b955':'#5ee0a0'}}
+    else if(n.type==='flink'){const m=MACH[x.mach];l2=`${x.n} × ${m.label} · ${lvl.late?(x.time==='event'?'wm '+(x.wm<1?'10 秒':x.wm>=60?x.wm/60+' 小时':x.wm+' 分钟'):'处理时间'):'ckpt '+ckName(x.ckpt)}`;if(inPipe&&R.c.id===n.id){st=Math.round(R.util*100)+'%';col=R.util>1?'#ff6b5a':R.util>0.8?'#f7b955':'#5ee0a0'}}
     else if(n.type==='bq'){l2=`${x.mode==='load'?'load job':'流式写入'}${x.mode==='load'&&x.trunc?' · 分区覆盖':''}`}
+    else if(n.type==='lake'&&(lvl.work||{}).del){l2=`${x.dmode==='cow'?'copy-on-write':'merge-on-read'+(x.compactD?' · '+x.compactD+' 天合并':'')} · ${x.expire?'快照 7 天':'快照不清'}`;if(inPipe&&R.del){st='最晚 '+(isFinite(R.del.worst)?R.del.worst+' 天':'∞');col=R.del.worst>30?'#ff6b5a':'#5ee0a0'}}
     else if(n.type==='lake'){l2=`${LAKE[x.mode]}${x.compact?' · 合并小文件':''}`}
     else if(n.type==='es'){l2=`${x.n} 节点${x.bulk?' · 导入模式':''}${x.docid?' · 业务 _id':''}`;if(inPipe&&R.es&&R.k.id===n.id){st=R.fail?'429':Math.round(Math.min(R.es.ratio,9.9)*100)+'%';col=R.fail?'#ff6b5a':R.es.ratio>1.05?'#f7b955':'#5ee0a0'}}
     if(s.role==='snk'&&inPipe&&R.k&&R.k.id===n.id&&R.cor.length&&!((FEAT||SERVE)&&n.type==='fs')){st='出错';col='#ff6b5a'}
@@ -641,13 +691,15 @@ function render(el,lvl,hooks){
       h+=`<h4>你的设计：读多少、算多少</h4><p>读 <b>${size(R.srcs.reduce((a,s)=>a+s.mb,0))}</b> · ${rowsT(R.rows)} · ${R.parts>1?R.parts+' 个分区':'整表'}${R.files?` · ${fmt(R.files)} 个文件`:''}${R.outFiles?`<br>写出 <b>${fmt(R.outFiles)} 个文件</b>，平均 ${size(R.fileMB)}`:''}<br>算力 <b>${fmt(R.t.CS/3600)} 核时</b> · ${R.cores} 核${R.nb>1?` · 分 ${R.nb} 批提交`:''}</p>
         <h4>时间花在哪（${R.dead?'跑不完':dur(R.H)}）</h4><div class="pp-stack">${segs.map(x=>`<i style="width:${x[1]/tot*100}%;background:${x[2]}" title="${x[0]} ${dur(x[1])}"></i>`).join('')}</div>
         <div class="pp-leg">${segs.map(x=>`<span><i style="background:${x[2]}"></i>${x[0]} ${dur(x[1])}</span>`).join('')}</div>
-        <h4>内存</h4><p class="hint">${esc(R.mem.what)}</p>`}
+        <h4>内存</h4><p class="hint">${esc(R.mem.what)}</p>`;
+      if(R.del){const D=R.del;h+=`<h4>删除这 5,000 人</h4><p>${D.dm==='cow'?`copy-on-write：约 ${fmt(D.files)} 个文件含这些人，读 + 重写 ${size(D.touched)}`:`merge-on-read：扫 ${size(D.readMB)} 找行号，写 delete 文件 ${size(D.writeMB)}${D.Cd?`；每 ${D.Cd} 天合并一次整表（摊到每周 ${fmt(D.compCS/3600)} 核时 ≈ ${money(D.cCost)}）`:''}`}<br>旧文件随快照多存 ${D.extraTB.toFixed(1)} TB ≈ <b>${money(D.stor)}/周</b><br>最晚多久真正从 S3 上消失：<b>${isFinite(D.worst)?D.worst+' 天':'永远不会'}</b>（法定 30 天）</p>`}
+      if(R.mau){const M=R.mau;h+=`<h4>MAU 口径</h4><p>每天读 ${M.days} 天：${size(M.mb)} · ${rowsT(M.rows)}<br>真实 MAU 约 ${fmt(M.mau)}，平均 DAU ${fmt(M.dau)}，30 天 DAU 相加 ${fmt(M.sum)}</p>`}}
     if(lvl.calc)h+=calcHtml();
     if(R.ok&&!STREAM&&R.fsw)h+=`<h4>写回特征库</h4><p>在线库只要每个客户的最新值：<b>${fmt(R.fsw.rows)} 行</b>；30 天每天的历史值 ${fmt(R.fsw.off)} 行走 load job 进离线库。<br>写入 ${fmt(R.fsw.push)} 次/秒 + 线上读 ${fmt(R.fsw.serve)} 次/秒，${R.k.n} 个节点扛 ${fmt(R.fsw.cap)}：负载 <b>${Math.round(R.fsw.u*100)}%</b>，推理 p95 约 <b>${Math.round(R.fsw.p95)} ms</b></p>`;
     if(R.ok&&SERVE)h+=`<h4>一个请求的 p95 拆开看</h4><p>网关 + 网络 ${K.gw} ms<br>读客户特征 ${Math.round(R.cust)} ms${R.c.par?'，和候选并行':''}<br>读 ${lvl.cand} 个候选的特征 ${R.item<1?'<1':Math.round(R.item)} ms（${({seq:`逐个读：${lvl.cand} 次往返 × 平均 ${R.rm.toFixed(1)} ms`,multi:'一次批量读',cache:'进程内缓存'})[R.c.item]}）<br>模型 ${Math.round(R.model)} ms（打分 ${K.modelCPU} ms + 排队；pod 负载 ${fmt(R.qps)} × ${K.modelCPU} ms ÷ (${R.c.n} × ${K.podCores} 核) = ${Math.round(R.um*100)}%）<br>= <b>${isFinite(R.p95)?Math.round(R.p95)+' ms':'超时'}</b></p>
       <h4>在线库</h4><p>客户特征 ${fmt(R.custOps)} + 候选特征 ${fmt(R.itemOps)} + 特征管道写 ${fmt(R.wr)} = ${fmt(R.custOps+R.itemOps+R.wr)} 次/秒 ÷ ${fmt(R.fsCap)} = 负载 <b>${Math.round(R.u*100)}%</b> → 单次读 p95 ${R.u>=0.98?'超时':Math.round(R.r95)+' ms'}</p>`;
     else if(R.ok&&FEAT)h+=`<h4>你的设计</h4><p>进来：平均 ${fmt(R.avgEv)} 条/秒（${R.mbs.toFixed(1)} MB/s），10 点群发邮件高峰 <b>${fmt(R.peakEv)} 条/秒</b>（${R.peakMBs.toFixed(1)} MB/s）<br>处理能力：${R.par} 核 × ${fmt(K.beamEv)} 条/秒${R.src.key!=='customer'?` ÷ ${K.keyShuf}（多一次 shuffle）`:''} = ${fmt(R.beamCap)}${isFinite(R.apiCap)?`，CRM API 限流卡在 <b>${fmt(R.apiCap)}</b>`:''} → <b>${fmt(R.cap)} 条/秒</b><br>特征库：线上读 ${fmt(R.serve)} 次/秒 + 写 ${fmt(R.fsW)} 次/秒 ÷ ${fmt(R.fsCap)} = 负载 ${Math.round(R.fsU*100)}% → 读特征 p95 ${Math.round(R.p95-K.modelMs)} ms + 模型 ${K.modelMs} ms = <b>${Math.round(R.p95)} ms</b>${R.auto?`<br>自动扩缩容：最多 ${R.c.n} 台，全天平均约 <b>${R.avgW.toFixed(1)} 台</b>（固定开 ${R.c.n} 台要 ${money(R.c.n*R.m.price*730)}/月，现在 ${money(R.avgW*R.m.price*730)}/月）${isFinite(R.fresh)&&R.fresh>R.T+K.featProc+5?`；最差新鲜度 ${dur(R.fresh)}，出现在 ${String(Math.floor(R.worstAt/60)).padStart(2,'0')}:${String(R.worstAt%60).padStart(2,'0')}（扩容还没跟上）`:''}`:''}${R.hotEv?`<br>最大客户：高峰 ${fmt(R.hotEv)} 条/秒，单 key 上限 ${fmt(R.hotCap)} 条/秒${R.c.hotfan?`（拆成 ${K.fanout} 份）`:''} → <b>${R.hotOver?'追不上':'够'}</b>`:''}</p>`;
-    else if(R.ok&&STREAM)h+=`<h4>你的设计</h4><p>进来：白天 ${fmt(R.base)} MB/s，高峰 <b>${fmt(R.peak)} MB/s</b>，全天平均 ${fmt(R.avg)} MB/s<br>消费能力：${R.par} 个并行 × ${K.streamCore} MB/s = <b>${fmt(R.cap)} MB/s</b>${R.cores>R.P?`（${R.cores} 核，但 Kafka 只有 ${R.P} 个分区）`:''}<br>每次提交 ${fmt(R.fpc)} 个文件 · 一小时 ${fmt(R.filesHour)} 个 · 平均 ${R.fileMB.toFixed(1)} MB</p>`;
+    else if(R.ok&&STREAM)h+=`<h4>你的设计</h4><p>进来：白天 ${fmt(R.base)} MB/s，高峰 <b>${fmt(R.peak)} MB/s</b>，全天平均 ${fmt(R.avg)} MB/s<br>消费能力：${R.par} 个并行 × ${K.streamCore} MB/s = <b>${fmt(R.cap)} MB/s</b>${R.cores>R.P?`（${R.cores} 核，但 Kafka 只有 ${R.P} 个分区）`:''}${R.lt?`<br>${R.lt.ev?`事件时间开窗：整点后先等 watermark ${R.lt.wm<1?'10 秒':R.lt.wm+' 分钟'}出第一版${R.lt.lm!=='drop'?`，窗口状态再留 ${lvl.late.allowMin/60} 小时接晚到的`:''}`:'处理时间开窗：到了就算进当前小时'}<br>被丢掉的订单 <b>${(R.lt.dropped*100).toFixed(R.lt.dropped&&R.lt.dropped<0.01?1:0)}%</b> · 整点后 <b>${isFinite(R.fresh)?R.fresh.toFixed(1)+' 分钟':'—'}</b> 出数`:`<br>每次提交 ${fmt(R.fpc)} 个文件 · 一小时 ${fmt(R.filesHour)} 个 · 平均 ${R.fileMB.toFixed(1)} MB`}</p>`;
     return h}
   function calcHtml(){const C=lvl.calc;const d=calcSt.d,v=calcSt.v;const tb=d*C.dailyGB/1000;const sec=tb*1e6/v;
     return `<h4>回填计算器（估算）</h4><div class="bd-chips">${C.days.map(x=>`<button data-calc="d" data-cv="${x}" class="${x===d?'on':''}" aria-pressed="${x===d}">${x} 天</button>`).join('')}</div>
@@ -672,8 +724,9 @@ function render(el,lvl,hooks){
     const x=withDef(n);const s=PC[n.type];const d=lvl.ds[n.ds]||{};
     let h=`<p><b style="font-size:16px">${esc(s.label)}</b><br><span class="hint">${esc(s.desc)}</span></p>`;
     if(n.type==='pq'){h+=tog('col',x.col,'列裁剪：只读要的列',d.colFrac?`只要 ${d.cols||''}，约 ${Math.round(d.colFrac*100)}% 的字节`:'');
+      if(d.bucket)h+=tog('bucket',x.bucket,`按 user_id 分桶存（${fmt(d.bucket)} 个桶，桶内排好序）`,d.bucketNote||'');
       if(d.files)h+=tog('compact',x.compact,'定时合并小文件（合到 256 MB）',`现在 ${fmt(d.files)} 个文件，平均 ${size(d.tb*1e6/d.files)}；每天新增约 ${size(d.dailyMB||0)} 要合并`);
-      h+=tog('part',x.part,'分区裁剪：只读要的日期',d.needDays&&d.needDays<d.days?`这次只要 ${d.needDays} 天 / 共 ${d.days} 天`:d.days?`这次要全部 ${d.days} 天，裁不掉`:'')}
+      if(!(lvl.work||{}).mau&&!(lvl.work||{}).del&&(d.days||d.needDays))h+=tog('part',x.part,'分区裁剪：只读要的日期',d.needDays&&d.needDays<d.days?`这次只要 ${d.needDays} 天 / 共 ${d.days} 天`:d.days?`这次要全部 ${d.days} 天，裁不掉`:'')}
     if(n.type==='pg'){h+=`<h4>导出方式</h4>`+seg('inc',[[false,'全量导出'],[true,'按 updated_at 增量']],!!x.inc)+`<h4>从哪导</h4>`+seg('replica',[[false,'主库'],[true,'只读副本']],!!x.replica)}
     if(n.type==='cdc')h+=`<p class="hint">每天变化约 ${Math.round((d.changeFrac||0)*1000)/10}% 的行（新增 + 更新 + 删除），删除也会带一条墓碑事件。写入端要能按主键合并。</p>`;
     if(n.type==='kafka'&&lvl.mode==='batch'){const r=srcRead(lvl,x);h+=`<p class="hint">Kafka 只保留最近 ${d.retDays} 天（retention），更早的已经删了。这次要补 ${r.needDays} 天，能读到 ${r.avDays} 天 = ${size(r.mb)}；回放约 ${x.parts} 分区 × ${K.kafkaPart} MB/s。</p>`}
@@ -711,15 +764,20 @@ function render(el,lvl,hooks){
       const W=lvl.work||{};
       if(ins.some(q=>(lvl.ds[q.ds]||{}).files))h+=`<h4>driver 内存</h4>`+seg('drv',[[4,'4 GB'],[8,'8 GB'],[16,'16 GB'],[32,'32 GB']],x.drv)+`<p class="hint">driver 要先列出所有文件、把元数据装进内存，才能分 task。</p>`;
       if(W.group){h+=`<h4>聚合怎么写</h4>`+seg('agg',[['list','collect_list 全部事件'],['cap','只留最近 1,000 条'],['filter','先过滤机器人账号']],x.agg)+`<h4>倾斜处理</h4>`+seg('skew',[['none','不处理'],['salt','加盐 ×32'],['aqe','AQE 自动拆分']],x.skew)}
+      if(W.mau)h+=`<h4>30 天去重用户数（MAU）怎么算</h4>`+seg('mau',[['set','size(collect_set(user_id))'],['distinct','每天重扫 30 天 COUNT(DISTINCT)'],['sum','把每天的 DAU 加起来'],['hll','每天存 HLL sketch，30 天合并']],x.mau)+`<p class="hint">产品接受 ±1% 误差。HLL（HyperLogLog）sketch 可以合并：两天的 sketch 求并集 = 两天合起来的去重人数。</p>`;
       if(W.win)h+=`<h4>窗口</h4>`+seg('win',[['global','Window.orderBy(ts)'],['part','partitionBy(user_id).orderBy(ts)']],x.win)+`<p class="hint">lag(ts) 求相邻事件间隔，超过 30 分钟就切一个新会话。</p>`;
       if(W.write)h+=`<h4>写之前</h4>`+seg('wmode',[['none','直接写'],['coalesce','coalesce(20)'],['rp','repartition(country)'],['rps','repartition(country, 盐)']],x.wmode)+`<p class="hint">shuffle 之后有 ${fmt(W.write.shufParts)} 个 task，按 ${W.write.fanout} 个国家 partitionBy 写出。</p>`;
       const days=Math.max(0,...ins.map(q=>(lvl.ds[q.ds]||{}).days||0));
       if(days>1)h+=`<h4>分批提交</h4>`+seg('batch',[[0,'不分批'],[1,'每批 1 天'],[7,'7 天'],[30,'30 天'],[90,'90 天']],x.batch)+`<p class="hint">一批跑完提交一批；挂了只重跑这一批。每批调度约 ${K.batchOv} 秒。</p>`;
       const outs=S.edges.filter(e=>e[0]===n.id).map(e=>nodeById(e[1])).filter(Boolean);
       if(outs.some(q=>q.type==='es'))h+=tog('throttle',x.throttle,'限制写入并发','推的速度不超过 ES 能吃的量');}
-    if(n.type==='flink'){h+=`<h4>checkpoint 间隔</h4>`+seg('ckpt',CK,x.ckpt)+`<p class="hint">Iceberg sink 在 checkpoint 时提交：间隔 = 数据最晚多久可见，也 = 每个 writer 多久出一个文件。</p>`+tog('shuf',x.shuf,'写前按（小时, 国家）hash 分发','每个分区只由一个 writer 写，文件少；但大国家会压在一个 writer 上')}
+    if(n.type==='flink'){h+=`<h4>checkpoint 间隔</h4>`+seg('ckpt',CK,x.ckpt)+`<p class="hint">Iceberg sink 在 checkpoint 时提交：间隔 = 数据最晚多久可见，也 = 每个 writer 多久出一个文件。</p>`;
+      if(lvl.late){h+=`<h4>按什么时间开一小时的窗</h4>`+seg('time',[['proc','处理时间（消息到 Flink 的时间）'],['event','事件时间（订单 created_at）']],x.time);
+        if(x.time==='event')h+=`<h4>watermark：等多久就出这个小时的数</h4>`+seg('wm',[[0.17,'10 秒'],[1,'1 分钟'],[10,'10 分钟'],[120,'2 小时']],x.wm)+`<h4>比 watermark 还晚到的</h4>`+seg('late',[['drop','直接丢掉'],['update',`允许迟到 ${lvl.late.allowMin/60} 小时：再更新那一小时`],['side',`允许迟到 ${lvl.late.allowMin/60} 小时 + 更晚的进侧输出，凌晨批作业补`]],x.late)+`<p class="hint">晚到分布：${lvl.late.tailText}</p>`}
+      else h+=tog('shuf',x.shuf,'写前按（小时, 国家）hash 分发','每个分区只由一个 writer 写，文件少；但大国家会压在一个 writer 上')}
     if(n.type==='bq'){h+=`<h4>写入方式</h4>`+seg('mode',[['load','load job（免费）'],['stream','流式写入（$0.025/GB）']],x.mode);if(x.mode==='load')h+=tog('trunc',x.trunc,'按分区覆盖（WRITE_TRUNCATE）','重跑哪天就整天替换，不会重复')}
-    if(n.type==='lake'){h+=`<h4>写法</h4>`+seg('mode',Object.entries(LAKE).map(([k,v])=>[k,v]),x.mode);if(STREAM)h+=tog('compact',x.compact,'定时合并小文件','每小时把上一个小时合成 512 MB 的大文件')}
+    if(n.type==='lake'&&(lvl.work||{}).del){h+=`<h4>怎么删这 5,000 个人</h4>`+seg('dmode',[['cow','copy-on-write：重写含这些人的文件'],['mor','merge-on-read：只写 delete 文件']],x.dmode)+(x.dmode==='mor'?`<h4>多久合并一次（真正去掉删除的行）</h4>`+seg('compactD',[[0,'不合并'],[30,'每月一次'],[14,'每两周一次']],x.compactD):'')+`<h4>旧快照</h4>`+seg('expire',[[0,'不跑 expire_snapshots'],[7,'expire_snapshots 保留 7 天']],x.expire)+`<p class="hint">Iceberg 每次写都生成新快照；旧快照引用的数据文件要等快照过期、再清理孤儿文件，才真正从 S3 上删掉。快照留 7 天是为了坏写入能回滚。</p>`}
+    else if(n.type==='lake'){h+=`<h4>写法</h4>`+seg('mode',Object.entries(LAKE).map(([k,v])=>[k,v]),x.mode);if(STREAM&&!lvl.late)h+=tog('compact',x.compact,'定时合并小文件','每小时把上一个小时合成 512 MB 的大文件')}
     if(n.type==='es'){h+=`<h4>数据节点</h4><div class="pp-num"><button data-n="-1" aria-label="少一个">−</button><b>${x.n}</b><button data-n="1" aria-label="多一个">+</button><button data-n="x2">×2</button></div><p class="hint">每个节点约 ${fmt(K.esNode)} 条/秒（1 副本、1 秒 refresh），$${K.esPrice}/小时。</p>`+
       tog('bulk',x.bulk,'导入期间副本 0、关 refresh',`写入约 ${K.esFast} 倍；导完改回 1 副本，要等副本复制完`)+tog('docid',x.docid,'用商品 ID 当文档 _id','重试只会覆盖，不会多出重复文档')}
     if(s.role!=='src'||(lvl.palette||[]).includes(n.type))h+=`<button class="bd-del" data-delnode="1">删掉这个组件</button>`;
@@ -1001,7 +1059,7 @@ function render(el,lvl,hooks){
   function summary(){
     if(!R.ok)return '管道没接通：'+R.issues.map(x=>x.t).join('；');
     const desc=n=>{const x=withDef(n);const s=PC[n.type];
-      if(n.type==='pq')return `${(lvl.ds[n.ds]||{}).label}（${x.col?'列裁剪':'读全部列'}、${x.part?'分区裁剪':'不裁分区'}${(lvl.ds[n.ds]||{}).files?(x.compact?'、定时合并小文件':'、小文件不处理'):''}）`;
+      if(n.type==='pq')return `${(lvl.ds[n.ds]||{}).label}（${x.col?'列裁剪':'读全部列'}、${(lvl.ds[n.ds]||{}).bucket?(x.bucket?'按 user_id 分桶':'不分桶')+'、':''}${x.part?'分区裁剪':'不裁分区'}${(lvl.ds[n.ds]||{}).files?(x.compact?'、定时合并小文件':'、小文件不处理'):''}）`;
       if(n.type==='pg')return `Postgres（${x.inc?'按 updated_at 增量':'全量'}，从${x.replica?'只读副本':'主库'}）`;
       if(n.type==='kafka')return lvl.mode==='batch'?`Kafka 回放（保留 ${(lvl.ds[n.ds]||{}).retDays} 天）`:`Kafka（${x.parts} 分区${FEAT?'，key '+(x.key==='customer'?'customer_id':'随机'):''}）`;
       if(n.type==='req')return `推荐请求 ${fmt(lvl.serveQPS)} QPS`;
@@ -1009,10 +1067,11 @@ function render(el,lvl,hooks){
       if(n.type==='fs'&&SERVE)return `在线特征库 ${x.n} 节点`;
       if(n.type==='beam')return FEAT?`Beam 流 ${lvl.autoscale?({off:'固定 ',auto:'自动扩缩容最多 ',sched:'自动扩缩容 + 9:50 提前扩容，最多 '})[x.auto]:''}${x.n}×${MACH[x.mach].label}${Object.values(lvl.ds)[0].hotShare?(x.hotfan?'，热点客户拆 16 个分片 key':'，热点客户不拆'):''}，窗口 ${trigName(x.trig)}，${x.dedup?'按 event_id 去重':'不去重'}，补账号信息：${({api:'每条调 API',cache:'本地缓存+API',side:'侧输入'})[x.enrich]}`:`Beam 批 ${x.n}×${MACH[x.mach].label}，${x.agg==='combine'?'Combine.perKey':'GroupByKey 再遍历'}${x.throttle?'，写库限速':''}`;
       if(n.type==='fs')return FEAT?`特征库 ${x.n} 节点（${x.offline?'在线+离线同时写':'只写在线'}）`:`特征库 ${x.n} 节点（${x.ver?'写新版本表再切'+(x.validate?'，切前校验':'，不校验'):'原地覆盖'}）`;
-      if(n.type==='spark')return `${R.dim&&R.dim.d.pit?'特征拼法：'+({latest:'今天的最新快照',daily:'前一天的日快照',asof:'变更日志 point-in-time（as-of）'})[R.dim.d.pit]+'；':''}Spark ${x.n}×${MACH[x.mach].label}${x.spot?'（spot）':''}，UDF ${x.vec?'向量化':'逐行'}，join ${x.join}${x.skew!=='none'?'，倾斜 '+x.skew:''}，${x.batch?'每批 '+x.batch+' 天提交':'不分批'}${x.throttle?'，限制写入并发':''}${(lvl.work||{}).group?'，聚合 '+({list:'collect_list 全部',cap:'只留最近 1000 条',filter:'先过滤机器人'})[x.agg]:''}${(lvl.work||{}).win?'，窗口 '+(x.win==='part'?'partitionBy(user_id)':'只有 orderBy'):''}${(lvl.work||{}).write?'，写之前 '+x.wmode:''}${R.files?'，driver '+x.drv+' GB':''}`;
+      if(n.type==='spark')return `${R.dim&&R.dim.d.pit?'特征拼法：'+({latest:'今天的最新快照',daily:'前一天的日快照',asof:'变更日志 point-in-time（as-of）'})[R.dim.d.pit]+'；':''}Spark ${x.n}×${MACH[x.mach].label}${x.spot?'（spot）':''}，UDF ${x.vec?'向量化':'逐行'}，join ${x.join}${x.skew!=='none'?'，倾斜 '+x.skew:''}，${x.batch?'每批 '+x.batch+' 天提交':'不分批'}${x.throttle?'，限制写入并发':''}${(lvl.work||{}).group?'，聚合 '+({list:'collect_list 全部',cap:'只留最近 1000 条',filter:'先过滤机器人'})[x.agg]:''}${(lvl.work||{}).win?'，窗口 '+(x.win==='part'?'partitionBy(user_id)':'只有 orderBy'):''}${(lvl.work||{}).mau?'，MAU '+({set:'collect_set',distinct:'重扫 30 天 COUNT(DISTINCT)',sum:'DAU 相加',hll:'HLL sketch 合并'})[x.mau]:''}${(lvl.work||{}).write?'，写之前 '+x.wmode:''}${R.files?'，driver '+x.drv+' GB':''}`;
       if(n.type==='py')return `单机 Python ${x.procs} 进程，UDF ${x.vec?'向量化':'逐行'}`;
-      if(n.type==='flink')return `Flink ${x.n}×${MACH[x.mach].label}，checkpoint ${ckName(x.ckpt)}${x.shuf?'，写前 hash 分发':''}`;
+      if(n.type==='flink')return `Flink ${x.n}×${MACH[x.mach].label}，checkpoint ${ckName(x.ckpt)}${lvl.late?(x.time==='event'?`，事件时间开窗，watermark ${x.wm<1?'10 秒':x.wm+' 分钟'}，晚到的${({drop:'丢掉',update:'允许迟到 2 小时更新',side:'允许迟到 2 小时 + 侧输出批作业补'})[x.late]}`:'，处理时间开窗'):x.shuf?'，写前 hash 分发':''}`;
       if(n.type==='bq')return `BigQuery（${x.mode==='load'?'load job'+(x.trunc?' + 按分区覆盖':' 追加'):'流式写入'}）`;
+      if(n.type==='lake'&&(lvl.work||{}).del)return `Iceberg 删除（${x.dmode==='cow'?'copy-on-write':'merge-on-read'+(x.compactD?'，每 '+x.compactD+' 天合并':'，不合并')}，${x.expire?'expire_snapshots 留 7 天':'不清理旧快照'}）`;
       if(n.type==='lake')return `Iceberg（${LAKE[x.mode]}${x.compact?'，定时合并小文件':''}）`;
       if(n.type==='es')return `ES ${x.n} 节点（${x.bulk?'导入期间副本 0、关 refresh':'1 副本'}，${x.docid?'业务 ID 当 _id':'自动 _id'}）`;
       return s.label};
