@@ -439,49 +439,246 @@
     "在线客户端每 30 秒查一次收件箱补漏：2 亿 ÷ 30 ≈ 670 万次/s",
     "DynamoDB 每个容量单元约 25,000 次/s，最多买 40 个",
     "Redis Pub/Sub 单实例每秒转约 10 万条",
-    "月预算 $300K"
+    "月预算 $180K（AWS 价）/ $190K（GCP 价）"
    ],
    "target": 200,
-   "budget": 300000,
+   "budget": 180000,
    "classes": [
     {
      "id": "conn",
      "label": "在线长连接（按同时在线数计）",
      "rate": 1000000,
-     "path": ["users", "l4", "chat1", "fleet"]
+     "path": [
+      "users",
+      "l4",
+      "chat1",
+      "fleet"
+     ]
     },
     {
      "id": "msg",
      "label": "发消息（写 Message + Inbox，再推送）",
      "rate": 500,
-     "path": ["users", "l4", "chat1", "fleet", "ddb", "pubsub"]
+     "path": [
+      "users",
+      "l4",
+      "chat1",
+      "fleet",
+      "ddb",
+      "pubsub"
+     ]
     },
     {
      "id": "sync",
      "label": "收件箱补漏同步",
      "rate": 33333,
-     "path": ["poll", "seq", "ddb"]
+     "path": [
+      "poll",
+      "seq",
+      "ddb"
+     ]
     }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户设备", "x": 0, "y": 1},
-    {"id": "poll", "type": "client", "label": "在线客户端定时补漏（每 30 秒）", "x": 2, "y": 2},
-    {"id": "l4", "type": "lb", "label": "L4 负载均衡", "x": 1, "y": 1, "n": 2, "cap": 10000000, "max": 40, "cost": 400, "capNote": "按连接数算，每台约 1,000 万连接"},
-    {"id": "chat1", "type": "service", "label": "单台 Chat Server", "x": 2, "y": 0, "n": 1, "cap": 1600000, "max": 1, "cost": 1500, "capNote": "所有连接都在这台机器内存的 hash map 里，加第二台就找不到接收方的连接"},
-    {"id": "fleet", "type": "service", "label": "Chat Server 集群", "x": 3, "y": 1, "off": true, "n": 2, "cap": 1000000, "max": 300, "cost": 1200, "capNote": "每台约 100 万长连接"},
-    {"id": "seq", "type": "cache", "label": "心跳带序列号：只有落后才同步", "x": 3, "y": 2, "off": true, "n": 2, "max": 2, "hit": 0.98, "cap": 1000000000, "cost": 0, "note": "比对在 Chat Server 上随心跳完成；约 98% 的客户端没漏消息，不用查库"},
-    {"id": "ddb", "type": "db", "label": "DynamoDB（Message / Inbox）", "x": 5, "y": 1, "n": 2, "ha": true, "cap": 25000, "max": 40, "cost": 2000, "capNote": "按 userId 分区，可横向扩；托管多可用区"},
-    {"id": "pubsub", "type": "stream", "label": "Redis Pub/Sub 集群", "x": 6, "y": 0, "off": true, "n": 1, "cap": 100000, "max": 20, "cost": 600, "note": "按 userId 分片，只存订阅关系，不存消息"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户设备",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "poll",
+     "type": "client",
+     "label": "在线客户端定时补漏（每 30 秒）",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "l4",
+     "type": "lb",
+     "label": "L4 负载均衡",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 10000000,
+     "max": 40,
+     "cost": 104,
+     "capNote": "按连接数算，每台约 1,000 万连接",
+     "cost0": 400,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "chat1",
+     "type": "service",
+     "label": "单台 Chat Server",
+     "x": 2,
+     "y": 0,
+     "n": 1,
+     "cap": 1600000,
+     "max": 1,
+     "cost": 740,
+     "capNote": "所有连接都在这台机器内存的 hash map 里，加第二台就找不到接收方的连接",
+     "cost0": 1500,
+     "svc": "mem.l",
+     "costG": 770
+    },
+    {
+     "id": "fleet",
+     "type": "service",
+     "label": "Chat Server 集群",
+     "x": 3,
+     "y": 1,
+     "off": true,
+     "n": 2,
+     "cap": 1000000,
+     "max": 300,
+     "cost": 740,
+     "capNote": "每台约 100 万长连接",
+     "cost0": 1200,
+     "svc": "mem.l",
+     "costG": 770
+    },
+    {
+     "id": "seq",
+     "type": "cache",
+     "label": "心跳带序列号：只有落后才同步",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "max": 2,
+     "hit": 0.98,
+     "cap": 1000000000,
+     "cost": 0,
+     "note": "比对在 Chat Server 上随心跳完成；约 98% 的客户端没漏消息，不用查库",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "ddb",
+     "type": "db",
+     "label": "DynamoDB（Message / Inbox）",
+     "x": 5,
+     "y": 1,
+     "n": 2,
+     "ha": true,
+     "cap": 25000,
+     "max": 40,
+     "cost": 759,
+     "capNote": "按 userId 分区，可横向扩；托管多可用区",
+     "cost0": 2000,
+     "svc": "ddb",
+     "costG": 560
+    },
+    {
+     "id": "pubsub",
+     "type": "stream",
+     "label": "Redis Pub/Sub 集群",
+     "x": 6,
+     "y": 0,
+     "off": true,
+     "n": 1,
+     "cap": 100000,
+     "max": 20,
+     "cost": 160,
+     "note": "按 userId 分片，只存订阅关系，不存消息",
+     "cost0": 600,
+     "svc": "redis.m",
+     "costG": 437
+    }
    ],
    "upgrades": [
-    {"id": "naive", "label": "L4 后面直接横向加 Chat Server", "desc": "连接分散到多台，什么路由都不做", "off": ["chat1"], "on": ["fleet"], "risk": "收消息的机器不一定持有接收方的连接，实时投递会丢，只能等对方重连查收件箱", "excl": ["chash", "kafka", "pubsub"]},
-    {"id": "chash", "label": "按 userId 一致性哈希分配 Chat Server（ZooKeeper 记录）", "desc": "机器之间两两直连转发消息", "off": ["chat1"], "on": ["fleet"], "cost": 3000, "risk": "机器要两两互连，扩缩容时要迁移连接、双发防丢，容易引发重连惊群", "excl": ["naive", "kafka", "pubsub"]},
-    {"id": "kafka", "label": "每个用户一个 Kafka topic", "desc": "Chat Server 订阅自己上面用户的 topic", "off": ["chat1"], "on": ["fleet"], "cost": 80000, "risk": "十亿个 topic、每个约 50 KB 元数据，Kafka 不是为此设计的", "excl": ["naive", "chash", "pubsub"]},
-    {"id": "pubsub", "label": "Chat Server 集群 + Redis Pub/Sub 按 userId 路由", "desc": "先落库，再发布到收件人的 channel", "off": ["chat1"], "on": ["fleet", "pubsub"], "excl": ["naive", "chash", "kafka"]},
-    {"id": "seq", "label": "心跳里捎带每用户序列号", "desc": "客户端发现落后才同步，不再定时查收件箱", "on": ["seq"]}
+    {
+     "id": "naive",
+     "label": "L4 后面直接横向加 Chat Server",
+     "desc": "连接分散到多台，什么路由都不做",
+     "off": [
+      "chat1"
+     ],
+     "on": [
+      "fleet"
+     ],
+     "risk": "收消息的机器不一定持有接收方的连接，实时投递会丢，只能等对方重连查收件箱",
+     "excl": [
+      "chash",
+      "kafka",
+      "pubsub"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "chash",
+     "label": "按 userId 一致性哈希分配 Chat Server（ZooKeeper 记录）",
+     "desc": "机器之间两两直连转发消息",
+     "off": [
+      "chat1"
+     ],
+     "on": [
+      "fleet"
+     ],
+     "cost": 1850,
+     "risk": "机器要两两互连，扩缩容时要迁移连接、双发防丢，容易引发重连惊群",
+     "excl": [
+      "naive",
+      "kafka",
+      "pubsub"
+     ],
+     "cost0": 3000,
+     "costG": 1930
+    },
+    {
+     "id": "kafka",
+     "label": "每个用户一个 Kafka topic",
+     "desc": "Chat Server 订阅自己上面用户的 topic",
+     "off": [
+      "chat1"
+     ],
+     "on": [
+      "fleet"
+     ],
+     "cost": 49330,
+     "risk": "十亿个 topic、每个约 50 KB 元数据，Kafka 不是为此设计的",
+     "excl": [
+      "naive",
+      "chash",
+      "pubsub"
+     ],
+     "cost0": 80000,
+     "costG": 51330
+    },
+    {
+     "id": "pubsub",
+     "label": "Chat Server 集群 + Redis Pub/Sub 按 userId 路由",
+     "desc": "先落库，再发布到收件人的 channel",
+     "off": [
+      "chat1"
+     ],
+     "on": [
+      "fleet",
+      "pubsub"
+     ],
+     "excl": [
+      "naive",
+      "chash",
+      "kafka"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "seq",
+     "label": "心跳里捎带每用户序列号",
+     "desc": "客户端发现落后才同步，不再定时查收件箱",
+     "on": [
+      "seq"
+     ],
+     "cost0": 0
+    }
    ],
    "rubric": {
-    "answer": "按 ×200 看：2 亿个长连接，单台 160 万的 Chat Server 差两个数量级，必须横向扩；但一扩开，消息就可能落在没有接收方连接的机器上，所以要加路由：Redis Pub/Sub 按 userId 订阅，先写 Message + Inbox 再发布，at-most-once 靠 Inbox 兜底（一致性哈希要机器两两互连、扩缩容麻烦；每用户一个 Kafka topic 撑不住十亿 topic）。Chat Server 按每台 100 万连接要约 200 台（消息也走它，实际 201 台），约 $241K；L4 按每台 1,000 万连接要 21 台。消息 10 万条/s，Pub/Sub 单实例刚好够，开 2 个防单点。定时补漏 2 亿 ÷ 30 秒 ≈ 670 万次/s，DynamoDB 每单元 2.5 万、40 个也只有 100 万，扛不住；改成心跳捎带序列号，只有约 2% 落后的客户端才查库，剩约 13 万次/s，加上 10 万次/s 消息写，约 10 个单元。总成本约 $271K。",
+    "answer": "按 ×200 看：2 亿个长连接，单台 160 万的 Chat Server 差两个数量级，必须横向扩；但一扩开，消息就可能落在没有接收方连接的机器上，所以要加路由：Redis Pub/Sub 按 userId 订阅，先写 Message + Inbox 再发布，at-most-once 靠 Inbox 兜底（一致性哈希要机器两两互连、扩缩容麻烦；每用户一个 Kafka topic 撑不住十亿 topic）。Chat Server 按每台 100 万连接要约 200 台（消息也走它，实际 201 台 EC2 r6i.4xlarge × $740 ≈ $148.7K；L4 按每台 1,000 万连接要 21 台。消息 10 万条/s，Pub/Sub 单实例刚好够，开 2 个防单点。定时补漏 2 亿 ÷ 30 秒 ≈ 670 万次/s，DynamoDB 每单元 2.5 万、40 个也只有 100 万，扛不住；改成心跳捎带序列号，只有约 2% 落后的客户端才查库，剩约 13 万次/s，加上 10 万次/s 消息写，约 10 个单元。总成本约 $158.8K（GCP 约 $163.3K），在 $180K（AWS 价）/ $190K（GCP 价）预算内。",
     "must": [
      "算出 2 亿连接 ÷ 每台 100 万 ≈ 200 台 Chat Server，并指出单机 hash map 扩开后要解决跨机路由",
      "选 Pub/Sub 按 userId 路由，说出先落库再发布、at-most-once 由 Inbox 兜底",
@@ -492,7 +689,9 @@
      "直接横向加 Chat Server，不处理接收方连在哪台",
      "每用户一个 Kafka topic"
     ]
-   }
+   },
+   "budget0": 300000,
+   "budgetG": 190000
   }
  ]
 }

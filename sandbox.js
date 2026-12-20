@@ -7,6 +7,12 @@ const money=n=>'$'+fmt(n);
 const STEPS=[1,1.5,2,3,5,7,10,15,20,30,50,70,100,150,200,300,500,700,1000,1500,2000];
 const LETTER=s=>s>=95?'S':s>=85?'A':s>=70?'B':s>=55?'C':s>=40?'D':'F';
 const clone=o=>JSON.parse(JSON.stringify(o));
+/* 云：S.cloud = 'aws' | 'gcp'。组件 cost = AWS 月价、costG = GCP 月价；预算 budget / budgetG。 */
+const CC=()=>window.CLOUDCAT||{};
+const COST=(n,S)=>S&&S.cloud==='gcp'&&n.costG!=null?n.costG:(n.cost||0);
+const UC=(u,S)=>S&&S.cloud==='gcp'&&u.costG!=null?u.costG:(u.cost||0);
+const BUD=(sb,S)=>S&&S.cloud==='gcp'&&sb.budgetG?sb.budgetG:sb.budget;
+function svcOf(n,cloud){const e=n&&n.svc&&CC()[n.svc];if(!e)return null;const r=e[cloud==='gcp'?'gcp':'aws'];return {name:r[0],spec:r[1],usd:r[2],what:e.what,usage:r[2]==null}}
 
 /* ---------- flow ---------- */
 /* 连线：S.edges=[[a,b]...] 是画布上的线。每类请求从 path[0] 出发，沿 path 的顺序找下一个开着的组件：
@@ -16,7 +22,7 @@ const SKIP=new Set(['cache','cdn','gate','queue']);
 function canonEdges(sb,nodes){const o=new Set();for(const c of sb.classes){let prev=null;for(const id of c.path){if(!nodes[id]||!nodes[id].on)continue;if(prev&&prev!==id)o.add(prev+'>'+id);prev=id}}return [...o].map(k=>k.split('>'))}
 function flowState(sb){
   const nodes={};for(const n of sb.nodes)nodes[n.id]={...n,n:n.n??1,on:!n.off};
-  return {nodes,up:{},m:1,crash:false,chaos:{},edges:canonEdges(sb,nodes)};
+  return {nodes,up:{},m:1,crash:false,chaos:{},edges:canonEdges(sb,nodes),cloud:'aws'};
 }
 function applyUps(sb,S){
   const nodes=clone(S.nodes);
@@ -70,8 +76,8 @@ function flowEval(sb,S){
   const L1=flowLoad(sb,nodes,1,E);
   const used=new Set();for(const t of L1.RT)for(const id of t.route)used.add(id);
   const spof=[...used].filter(id=>{const n=nodes[id];return n.type!=='client'&&n.type!=='cdn'&&n.n<=1&&!n.ha});
-  let cost=0;for(const id in nodes){const n=nodes[id];if(n.on&&n.type!=='client')cost+=(n.cost||0)*n.n}
-  for(const u of sb.upgrades||[])if(S.up[u.id])cost+=u.cost||0;
+  let cost=0;for(const id in nodes){const n=nodes[id];if(n.on&&n.type!=='client')cost+=COST(n,S)*n.n}const B=BUD(sb,S);
+  for(const u of sb.upgrades||[])if(S.up[u.id])cost+=UC(u,S);
   const risks=(sb.upgrades||[]).filter(u=>S.up[u.id]&&u.risk).map(u=>u.risk);
   const broken=sb.classes.map((c,i)=>({c,t:L1.RT[i]})).filter(x=>!x.t.reached).map(x=>({label:x.c.label,miss:x.t.miss,sink:x.t.sink}));
   const idle=Object.values(nodes).filter(n=>n.on&&n.type!=='client'&&!used.has(n.id)).map(n=>n.id);
@@ -79,8 +85,8 @@ function flowEval(sb,S){
   let score=Math.round(55*Math.min(1,Math.log(Math.max(best,1))/Math.log(T)));
   if(best>=T)score+=5;
   score+=spof.length?Math.max(0,15-spof.length*8):20;
-  score+=cost<=(sb.budget||Infinity)?20:Math.max(0,Math.round(20-20*(cost/sb.budget-1)));
-  score-=risks.length*8;if(risks.length)score=Math.min(score,79);if(best<T)score=Math.min(score,65);if(sb.budget&&cost>sb.budget)score=Math.min(score,cost>sb.budget*1.5?65:79);
+  score+=cost<=(B||Infinity)?20:Math.max(0,Math.round(20-20*(cost/B-1)));
+  score-=risks.length*8;if(risks.length)score=Math.min(score,79);if(best<T)score=Math.min(score,65);if(B&&cost>B)score=Math.min(score,cost>B*1.5?65:79);
   if(broken.length)score=Math.min(score,10);
   score=Math.max(0,Math.min(100,score));
   return {nodes,best,spof,cost,risks,score,letter:LETTER(score),target:T,broken,idle,used};
@@ -166,6 +172,7 @@ const SBF_CSS=`.sb-canvas{padding:12px 12px 6px}
 .sbf-svg .bn.lift{cursor:grabbing}.sbf-svg .bn.lift rect.box{filter:drop-shadow(0 14px 26px #000c);stroke-width:3.5}
 .sbf-svg .bn:focus-visible rect.box{stroke:#f7e463!important;stroke-width:4}
 .sbf-svg .be.warm{stroke:#f7b955}
+.sbf-svg .bn .t3{font:11px var(--tx);opacity:.62}.sbf-cloud{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px;grid-column:1/-1}.sbf-cloud b{font-size:13px;opacity:.75;margin-right:4px}.sbf-cloud button{font:600 13px var(--tx);padding:5px 12px;border-radius:999px;border:1px solid #3a4a8a;background:transparent;color:inherit;cursor:pointer}.sbf-cloud button.on{background:#f7e463;color:#121735;border-color:#f7e463}.sbf-svc{border:1px solid #2a3874;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:13.5px}.sbf-svc b{display:block;font-size:14.5px}.sbf-svc .hint{margin:2px 0 0}
 .sbf-svg .bn .t1{font:700 17px var(--tx)}.sbf-svg .bn .t2{font:13.5px var(--tx)}.sbf-svg .bn .u{font:800 14px var(--hd)}.sbf-svg .bn .bg{font:800 10.5px var(--hd)}
 .sbf-svg .elab{fill:#a9b2d9;font:600 13px var(--tx);text-anchor:middle;paint-order:stroke;stroke:#070d26;stroke-width:4px;stroke-linejoin:round}
 .sbf-new{fill:#f7e463;font:800 12px var(--hd);letter-spacing:.05em}
@@ -241,7 +248,7 @@ function render(el,sb,hooks){
     const items=STRUCT.filter(u=>!S.up[u.id]);
     if(!STRUCT.length)return `<span class="sbf-th">这关不用加新组件：拖组件摆位置，点组件调台数，下面的改动卡片改参数。</span>`;
     return `<span class="sbf-th">可以加的组件 · 拖上画布</span>${items.map(u=>{const ns=u.on.map(id=>sb.nodes.find(n=>n.id===id)).filter(Boolean);
-      return `<button class="sbf-chip" data-place="${esc(u.id)}" title="${esc((u.desc||'')+(u.cost?' · +'+money(u.cost)+'/月':''))}">${ns.map(n=>`<i style="background:${COL[n.type]||'#aaa'}">${esc(SH[n.type]||'?')}</i>`).join('')}<span>${esc(u.label)}</span></button>`}).join('')||'<span class="sbf-th">托盘里的组件都放上去了，拖回这里可以撤掉。</span>'}`;
+      return `<button class="sbf-chip" data-place="${esc(u.id)}" title="${esc((u.desc||'')+(UC(u,S)?' · +'+money(UC(u,S))+'/月':''))}">${ns.map(n=>`<i style="background:${COL[n.type]||'#aaa'}">${esc(SH[n.type]||'?')}</i>`).join('')}<span>${esc(u.label)}</span></button>`}).join('')||'<span class="sbf-th">托盘里的组件都放上去了，拖回这里可以撤掉。</span>'}`;
   }
   function fitVB(R){
     const on=Object.values(R.nodes).filter(n=>n.on).map(n=>posOf(n.id));if(!on.length)return {x:0,y:0,w:900,h:420};
@@ -280,7 +287,7 @@ function render(el,sb,hooks){
       h+=`<g class="bn${sel===n.id?' sel':''}${cfrom===n.id?' cfrom':''}${idle?' idle':''}${over||dead?' over':''}${sp?' spof':''}${dead?' dead':''}${drag&&drag.id===n.id&&drag.moved?' lift':''}" data-n="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)} ${esc(uTxt)}"><title>${esc(n.label)}</title>
         <rect class="box" x="${p.x}" y="${p.y}" width="${NW}" height="${NH}" rx="14" style="stroke:${col}"/>
         <circle cx="${p.x+26}" cy="${p.y+30}" r="17" fill="${col}"/><text class="bg" x="${p.x+26}" y="${p.y+33.5}" text-anchor="middle">${esc(SH[n.type]||'?')}</text>
-        <text class="t1" x="${p.x+50}" y="${p.y+27}">${esc(clip(n.label,8.2))}</text><text class="t2" x="${p.x+50}" y="${p.y+47}">${esc(line2)}</text>
+        <text class="t1" x="${p.x+50}" y="${p.y+27}">${esc(clip(n.label,8.2))}</text><text class="t2" x="${p.x+50}" y="${p.y+47}">${esc(line2)}</text>${(()=>{const v=svcOf(n,S.cloud);return v&&v.name!=='—'?`<text class="t3" x="${p.x+50}" y="${p.y+63}">${esc(clip(v.name,12.5))}</text>`:''})()}
         ${uTxt?`<text class="u" x="${p.x+NW-10}" y="${p.y+47}" text-anchor="end" fill="${uCol}">${uTxt}</text>`:''}
         ${n.type!=='client'&&n.cap?`<rect x="${p.x+10}" y="${p.y+58}" width="${NW-20}" height="5" rx="2.5" class="ub"/><rect x="${p.x+10}" y="${p.y+58}" width="${Math.min(NW-20,(isFinite(u)?u||0:1)*(NW-20))}" height="5" rx="2.5" fill="${uCol}"/>`:''}
         ${added?`<text x="${p.x+NW-10}" y="${p.y-7}" class="sbf-new" text-anchor="end">新加</text>`:''}
@@ -295,7 +302,7 @@ function render(el,sb,hooks){
     $('sbf-toast').textContent=toast;
     const over=Object.entries(L.util).filter(([id,u])=>u>1||(nodes[id].cap&&nodes[id].n<1)).map(([id])=>nodes[id].label);const mf=v=>v>=100?Math.round(v):+(+v).toFixed(1);const mtag=play?`${String(play.h).padStart(2,'0')}:00 · ×${mf(S.m)}`:'×'+mf(S.m);
     if(!drag){
-    $('sb-stats').innerHTML=stat(R.letter,'当前评级',`${R.score}/100`,R.letter)+stat('×'+R.best,'撑到',`目标 ×${R.target} · 初始 ×${INIT.best}`,R.best>=R.target?'ok':'bad')+stat(ms(M.p99),'p99 延迟 @'+mtag,`${M.queuedRate>0.001?'另有 '+pct(M.queuedRate)+' 在排队 · ':''}初始设计 ${ms(MI.p99)}`,M.p99<1000?'ok':'bad')+stat(pct(M.errRate),'错误率 @'+mtag,`初始设计 ${pct(MI.errRate)}`,M.errRate<0.001?'ok':'bad')+stat(money(R.cost),'月成本',sb.budget?`预算 ${money(sb.budget)}`:'',R.cost<=(sb.budget||Infinity)?'ok':'bad')+stat(R.spof.length,'单点故障',R.spof.length?R.spof.map(id=>nodes[id].label).join('、'):'无',R.spof.length?'bad':'ok')
+    $('sb-stats').innerHTML=`<div class="sbf-cloud" role="group" aria-label="按哪家云算钱"><b>按哪家云算钱</b>${['aws','gcp'].map(c=>`<button data-sbcloud="${c}" class="${(S.cloud||'aws')===c?'on':''}" aria-pressed="${(S.cloud||'aws')===c}">${c==='aws'?'AWS':'GCP'}</button>`).join('')}<span class="hint">组件下面那行小字是具体服务，点组件看机型和月价</span></div>`+stat(R.letter,'当前评级',`${R.score}/100`,R.letter)+stat('×'+R.best,'撑到',`目标 ×${R.target} · 初始 ×${INIT.best}`,R.best>=R.target?'ok':'bad')+stat(ms(M.p99),'p99 延迟 @'+mtag,`${M.queuedRate>0.001?'另有 '+pct(M.queuedRate)+' 在排队 · ':''}初始设计 ${ms(MI.p99)}`,M.p99<1000?'ok':'bad')+stat(pct(M.errRate),'错误率 @'+mtag,`初始设计 ${pct(MI.errRate)}`,M.errRate<0.001?'ok':'bad')+stat(money(R.cost),'月成本 · '+(S.cloud==='gcp'?'GCP':'AWS')+' 价',BUD(sb,S)?`预算 ${money(BUD(sb,S))}`:'',R.cost<=(BUD(sb,S)||Infinity)?'ok':'bad')+stat(R.spof.length,'单点故障',R.spof.length?R.spof.map(id=>nodes[id].label).join('、'):'无',R.spof.length?'bad':'ok')
       +R.broken.map(b=>`<p class="warn">「${esc(b.label)}」请求断了：${b.miss?`${esc(lab(b.miss[0]))} 后面要接到 ${esc(lab(b.miss[1]))}（缺 ${esc(lab(b.miss[0]))} → ${esc(lab(b.miss[1]))} 这根线）`:`走不到 ${esc(lab(b.sink))}`}。有请求断了，评级只能是 F。</p>`).join('')
       +(R.idle.length?`<p class="warn">没接进流量的组件（照样收钱）：${R.idle.map(id=>esc(lab(id))).join('、')} — 从上游组件右边的圆点拉线连到它。</p>`:'')
       +(over.length?`<p class="warn">${mtag} 时挂掉的：${over.map(esc).join('、')}</p>`:`<p class="okk">${mtag} 时所有组件都扛得住</p>`)+(R.risks.length?`<p class="warn">引入的风险：${R.risks.map(esc).join('；')}</p>`:'');
@@ -364,12 +371,13 @@ function render(el,sb,hooks){
     const mine=(sb.upgrades||[]).filter(u=>!(u.on||[]).length&&Object.keys(u.set||{}).includes(n.id));
     const added=STRUCT.filter(x=>S.up[x.id]&&x.on.includes(n.id));
     $('sb-side').innerHTML=`<div class="sbf-c1"><button class="sbf-x" data-desel="1" aria-label="关闭">×</button><h3><i class="sbf-dot" style="background:${COL[n.type]||'#aaa'}"></i>${esc(n.label)}</h3><p class="hint">${esc(TYPE[n.type]||n.type)}</p>
+     ${(()=>{const v=svcOf(n,S.cloud);if(!v)return '';const c=COST(n,S);return `<div class="sbf-svc"><b>${esc(v.name)}</b><span class="hint">${esc(v.spec)}</span><p class="hint">${v.usage?`按用量计费，这里用估算 ${money(c)}/月`:c?`${money(c)}/月 · 一台`:'不单独花钱'} · ${S.cloud==='gcp'?'GCP':'AWS'} 按需价</p></div>`})()}
      ${n.cap?`<p>单实例容量 <b>${fmt(n.cap)}/s</b>${n.hit!=null?` · 命中率 <b>${Math.round(n.hit*100)}%</b>`:''}${n.admit!=null?` · 放行 <b>${fmt(n.admit)}/s</b>`:''}</p>`:''}
      ${n.capNote?`<p class="hint">${esc(n.capNote)}</p>`:''}
      ${n.cap?`<p>当前负载 <b>${fmt(L.load[n.id]||0)}/s</b>，需要 ${Math.ceil((L.load[n.id]||0)/n.cap)} 个实例</p>`:''}
-     ${(base.max||1)>1?`<div class="stepper"><button data-dn="-1" aria-label="减少实例">−</button><b>×${base.n}</b><button data-dn="1" aria-label="增加实例">+</button><button data-dn="x2">×2</button></div><p class="hint">最多 ${base.max} 个 · 每个 ${money(n.cost||0)}/月</p>`:n.cap?`<p class="hint">这个组件不能靠加机器扩容${n.type==='db'?'（单行热点 / 单主写入）':''}。</p>`:''}
+     ${(n.max||1)>1?`<div class="stepper"><button data-dn="-1" aria-label="减少实例">−</button><b>×${base.n}</b><button data-dn="1" aria-label="增加实例">+</button><button data-dn="x2">×2</button></div><p class="hint">最多 ${n.max} 个 · 每个 ${money(COST(n,S))}/月</p>`:n.cap?`<p class="hint">这个组件不能靠加机器扩容${n.type==='db'?'（单行热点 / 单主写入）':''}。</p>`:''}
      ${n.note?`<p class="hint">${esc(n.note)}</p>`:''}</div>
-     <div class="sbf-c2">${mine.length?`<h4 class="chh">能对它做的改动</h4><div class="sbf-ups">${mine.map(u=>`<button class="up${S.up[u.id]?' on':''}" data-up="${esc(u.id)}" aria-pressed="${!!S.up[u.id]}"><b>${esc(u.label)}</b><span>${esc(u.desc||'')}</span>${u.cost?`<small>+${money(u.cost)}/月</small>`:''}</button>`).join('')}</div>`:''}
+     <div class="sbf-c2">${mine.length?`<h4 class="chh">能对它做的改动</h4><div class="sbf-ups">${mine.map(u=>`<button class="up${S.up[u.id]?' on':''}" data-up="${esc(u.id)}" aria-pressed="${!!S.up[u.id]}"><b>${esc(u.label)}</b><span>${esc(u.desc||'')}</span>${UC(u,S)?`<small>+${money(UC(u,S))}/月</small>`:''}</button>`).join('')}</div>`:''}
      ${added.length?`<button class="bd-del" data-unplace="${esc(n.id)}">从画布撤掉（${esc(added.map(u=>u.label).join('、'))}）</button>`:''}
      ${!mine.length&&!added.length?`<h4 class="chh">能对它做的改动</h4><p class="hint">这个组件只能调台数。</p>`:''}
      ${(()=>{const outs=S.edges.filter(e=>e[0]===n.id&&nodes[e[1]]&&nodes[e[1]].on);const ins=S.edges.filter(e=>e[1]===n.id&&nodes[e[0]]&&nodes[e[0]].on);const miss=wantEdges(n.id,nodes).filter(w=>!S.edges.some(e=>e[0]===w[0]&&e[1]===w[1]));
@@ -400,7 +408,7 @@ function render(el,sb,hooks){
   }
   function ups(){
     const list=sb.upgrades||[];if(!list.length){$('sb-ups').innerHTML='';return}
-    $('sb-ups').innerHTML=`<h3>可以做的改动</h3><div class="upl">${list.map(u=>`<button class="up${S.up[u.id]?' on':''}" data-up="${esc(u.id)}" aria-pressed="${!!S.up[u.id]}"><b>${esc(u.label)}</b><span>${esc(u.desc||'')}</span>${u.cost?`<small>+${money(u.cost)}${sb.kind==='batch'?'':'/月'}</small>`:''}${(u.on||[]).length&&sb.kind!=='batch'?'<em class="sbf-drag">也可以从画布上方的托盘拖上去</em>':''}</button>`).join('')}</div>`;
+    $('sb-ups').innerHTML=`<h3>可以做的改动</h3><div class="upl">${list.map(u=>`<button class="up${S.up[u.id]?' on':''}" data-up="${esc(u.id)}" aria-pressed="${!!S.up[u.id]}"><b>${esc(u.label)}</b><span>${esc(u.desc||'')}</span>${(sb.kind==='batch'?u.cost:UC(u,S))?`<small>+${money(sb.kind==='batch'?u.cost:UC(u,S))}${sb.kind==='batch'?'':'/月'}</small>`:''}${(u.on||[]).length&&sb.kind!=='batch'?'<em class="sbf-drag">也可以从画布上方的托盘拖上去</em>':''}</button>`).join('')}</div>`;
   }
   /* batch drawing */
   function drawBatch(){
@@ -435,12 +443,13 @@ function render(el,sb,hooks){
     if(t.dataset.unplace){unplace(t.dataset.unplace);return draw()}
     if(t.dataset.m){S.m=+t.dataset.m;return draw()}
     if(t.dataset.crash){S.crash=!S.crash;return draw()}
+    if(t.dataset.sbcloud){S.cloud=t.dataset.sbcloud;return draw()}
     if(t.dataset.play)return startDay();
     if(t.dataset.clearchaos){S.chaos={};return draw()}
     if(t.dataset.chaos&&sel){const c=S.chaos[sel]=S.chaos[sel]||{};c[t.dataset.chaos]=!c[t.dataset.chaos];return draw()}
     if(t.dataset.th){S.threads=+t.dataset.th;return draw()}
     if(t.dataset.up){const u=sb.upgrades.find(x=>x.id===t.dataset.up);S.up[u.id]=!S.up[u.id];if(S.up[u.id])for(const x of u.excl||[])S.up[x]=false;return draw()}
-    if(t.dataset.dn&&sel){const b=S.nodes[sel];const v=t.dataset.dn==='x2'?b.n*2:b.n+(+t.dataset.dn);b.n=Math.max(1,Math.min(b.max||1,v));return draw()}
+    if(t.dataset.dn&&sel){const b=S.nodes[sel];const mx=(applyUps(sb,S)[sel]||b).max||b.max||1;const v=t.dataset.dn==='x2'?b.n*2:b.n+(+t.dataset.dn);b.n=Math.max(1,Math.min(mx,v));return draw()}
     if(t.id==='sb-reset'){if(play){clearInterval(play.t);play=null}Object.assign(S,sb.kind==='batch'?batchState(sb):flowState(sb));if(sb.kind!=='batch'){S.pos={};toast='';selEdge=null;connect=false;cfrom=null}sel=null;lastDay=null;return draw()}
     if(t.id==='sb-submit')return submit();
   });

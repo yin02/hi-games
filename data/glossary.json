@@ -1389,10 +1389,7 @@
   "t": "生命周期规则",
   "m": [
    "生命周期规则",
-   "Standard-IA",
-   "Glacier",
-   "Nearline",
-   "Coldline"
+   "生命周期"
   ],
   "full": "Object lifecycle policy",
   "zh": "对象存储的自动降级 / 删除规则",
@@ -1419,5 +1416,274 @@
   "zh": "AWS 弗吉尼亚北部区域",
   "say": "读 \"U-S east one\"",
   "plain": "AWS 最大、通常最便宜的区域；GCP 对应常用的是 us-central1（爱荷华）。"
+ },
+ {
+  "t": "SLI",
+  "m": [
+   "SLI"
+  ],
+  "full": "Service Level Indicator",
+  "zh": "服务等级指标",
+  "say": "读字母 S-L-I",
+  "plain": "实际量出来的数：过去 30 天成功请求占比、p95 延迟、特征多久更新一次。SLO 和 SLA 都是对着它定的线。"
+ },
+ {
+  "t": "error budget",
+  "m": [
+   "error budget",
+   "错误预算"
+  ],
+  "full": "Error budget",
+  "zh": "错误预算",
+  "say": "读 \"error budget\"",
+  "plain": "100% 减 SLO 允许出错的那一份。SLO 99.95% 时一个月约 22 分钟；没用完可以放心发版，快用完了就冻结上线、先修稳定性。"
+ },
+ {
+  "t": "Aurora",
+  "m": [
+   "Aurora",
+   "Aurora PostgreSQL"
+  ],
+  "full": "Amazon Aurora",
+  "zh": "AWS 云原生关系库",
+  "say": "读 \"aw-ROAR-uh\"（奥-若-拉）",
+  "plain": "兼容 PostgreSQL / MySQL，数据放在跨 3 个可用区的共享存储里，最多 15 个只读副本，副本兼做备用。实例价比 RDS 贵约 15%。"
+ },
+ {
+  "t": "DynamoDB",
+  "m": [
+   "DynamoDB"
+  ],
+  "full": "Amazon DynamoDB",
+  "zh": "AWS 全托管 KV / 宽列库",
+  "say": "读 \"DIE-na-mo D-B\"（代-那-摩）",
+  "plain": "不用管机器，按读写次数收钱（按需模式写 $0.625/百万 WRU、读 $0.125/百万 RRU）。单个分区每秒最多约 1,000 次写，热 key 要自己打散。"
+ },
+ {
+  "t": "WRU",
+  "m": [
+   "WRU"
+  ],
+  "full": "Write Request Unit",
+  "zh": "DynamoDB 写请求单位",
+  "say": "读字母 W-R-U",
+  "plain": "按需模式的计费单位：写 1 KB 以内算 1 个，2 KB 算 2 个。"
+ },
+ {
+  "t": "RRU",
+  "m": [
+   "RRU"
+  ],
+  "full": "Read Request Unit",
+  "zh": "DynamoDB 读请求单位",
+  "say": "读字母 R-R-U",
+  "plain": "强一致读 4 KB 以内算 1 个，最终一致读减半；10 KB 的最终一致读 = 1.5 个。"
+ },
+ {
+  "t": "Spanner",
+  "m": [
+   "Spanner"
+  ],
+  "full": "Google Cloud Spanner",
+  "zh": "GCP 全球分布式 SQL",
+  "say": "读 \"SPAN-er\"",
+  "plain": "读写都能按节点水平扩、有跨行事务、自带多副本高可用。1 节点约 $0.90/小时，单节点比 Cloud SQL 贵，但写多到要手工分片时省心。"
+ },
+ {
+  "t": "SQS",
+  "m": [
+   "SQS"
+  ],
+  "full": "Amazon Simple Queue Service",
+  "zh": "AWS 全托管队列",
+  "say": "读字母 S-Q-S",
+  "plain": "按请求收钱（$0.40/百万次），不用管 broker；没有分区、不能回放，多个消费方各读一遍还得用 Kafka。"
+ },
+ {
+  "t": "Pub/Sub",
+  "m": [
+   "Pub/Sub",
+   "PubSub"
+  ],
+  "full": "Google Cloud Pub/Sub",
+  "zh": "GCP 全托管消息服务",
+  "say": "读 \"pub sub\"",
+  "plain": "按吞吐量收钱（$40/TiB），自动扩容、一个主题可以有多个订阅；要按 key 保序得开 ordering key。"
+ },
+ {
+  "t": "EFS",
+  "m": [
+   "EFS",
+   "Amazon EFS"
+  ],
+  "full": "Amazon Elastic File System",
+  "zh": "AWS 共享文件系统（NFS）",
+  "say": "读字母 E-F-S",
+  "plain": "很多台 EC2 同时挂载的同一个目录。存储 $0.30/GB·月，是 S3 的 13 倍；适合多台机器读写同一批文件，不适合存用户上传。"
+ },
+ {
+  "t": "Filestore",
+  "m": [
+   "Filestore"
+  ],
+  "full": "Google Cloud Filestore",
+  "zh": "GCP 共享文件系统（NFS）",
+  "say": "读 \"file store\"",
+  "plain": "GCP 版的 EFS，按开通容量收钱（Basic HDD 最少 1 TiB，约 $205/月起），不管用没用满。"
+ },
+ {
+  "t": "NFS",
+  "m": [
+   "NFS"
+  ],
+  "full": "Network File System",
+  "zh": "网络文件系统",
+  "say": "读字母 N-F-S",
+  "plain": "把远端的一个目录挂到本机上，用起来像本地文件夹（mount -t nfs）。EFS 和 Filestore 都是托管的 NFS。"
+ },
+ {
+  "t": "Intelligent-Tiering",
+  "m": [
+   "Intelligent-Tiering"
+  ],
+  "full": "S3 Intelligent-Tiering",
+  "zh": "S3 自动分层",
+  "say": "读 \"intelligent tiering\"",
+  "plain": "S3 按每个对象最近有没有人读，自动在常用层 / 不常用层 / 归档层之间挪，每千个对象每月收 $0.0025 监控费。访问规律说不准时用它。"
+ },
+ {
+  "t": "Standard-IA",
+  "m": [
+   "Standard-IA"
+  ],
+  "full": "S3 Standard-Infrequent Access",
+  "zh": "S3 不常访问层",
+  "say": "IA 读字母 I-A",
+  "plain": "存储 $0.0125/GB·月（Standard 的一半多一点），但每读 1 GB 收 $0.01 取回费、最短存 30 天。适合一个月后很少有人看的旧文件。"
+ },
+ {
+  "t": "Glacier Instant Retrieval",
+  "m": [
+   "Glacier Instant Retrieval",
+   "Glacier"
+  ],
+  "full": "S3 Glacier Instant Retrieval",
+  "zh": "S3 即时取回归档层",
+  "say": "Glacier 读 \"GLAY-sher\"（格雷-舍）",
+  "plain": "存储 $0.004/GB·月，毫秒级就能读，但取回费 $0.03/GB、最短存 90 天。一个季度才读一次的老照片放这里。"
+ },
+ {
+  "t": "Nearline",
+  "m": [
+   "Nearline"
+  ],
+  "full": "Cloud Storage Nearline",
+  "zh": "GCS 低频层",
+  "say": "读 \"near line\"",
+  "plain": "$0.010/GB·月，取回 $0.01/GB，最短存 30 天。约等于 S3 Standard-IA。"
+ },
+ {
+  "t": "Coldline",
+  "m": [
+   "Coldline"
+  ],
+  "full": "Cloud Storage Coldline",
+  "zh": "GCS 冷存储层",
+  "say": "读 \"cold line\"",
+  "plain": "$0.004/GB·月，取回 $0.02/GB，最短存 90 天。"
+ },
+ {
+  "t": "Archive",
+  "m": [
+   "Archive 层",
+   "GCS Archive"
+  ],
+  "full": "Cloud Storage Archive",
+  "zh": "GCS 归档层",
+  "say": "读 \"AR-kive\"",
+  "plain": "$0.0012/GB·月，最便宜；取回 $0.05/GB、最短存 365 天。合规留档、几乎不读的数据放这里。"
+ },
+ {
+  "t": "取回费",
+  "m": [
+   "取回费",
+   "retrieval fee"
+  ],
+  "full": "Retrieval fee",
+  "zh": "从冷存储读数据的额外费用",
+  "say": "retrieval 读 \"re-TREE-vul\"",
+  "plain": "冷存储层存着便宜、读出来要另交钱。冷层不是越冷越好：旧文件常被读的话，取回费会把省下的存储费吃回去。"
+ },
+ {
+  "t": "Graviton",
+  "m": [
+   "Graviton",
+   "c7g.xlarge"
+  ],
+  "full": "AWS Graviton",
+  "zh": "AWS 自研 Arm 芯片",
+  "say": "读 \"GRAV-i-ton\"（格拉-维-通）",
+  "plain": "c7g / r7g 这些带 g 的机型用它：同样 vCPU 比 Intel 机型便宜约 15%、性能还略好，代价是镜像和依赖要支持 Arm。"
+ },
+ {
+  "t": "i4i",
+  "m": [
+   "i4i"
+  ],
+  "full": "EC2 i4i instance family",
+  "zh": "AWS 存储优化机型",
+  "say": "读 \"I-four-I\"",
+  "plain": "自带本地 NVMe SSD 的机型，自建 Cassandra / ScyllaDB 常用；实例停了本地盘数据就没了，靠多副本兜底。"
+ },
+ {
+  "t": "Kinesis",
+  "m": [
+   "Kinesis"
+  ],
+  "full": "Amazon Kinesis Data Streams",
+  "zh": "AWS 托管分片流",
+  "say": "读 \"kin-EE-sis\"（kin-伊-西斯）",
+  "plain": "AWS 版的「托管 Kafka 分区」：一个分片每秒写 1 MB，$0.015/分片·小时 + PUT 费。"
+ },
+ {
+  "t": "DAX",
+  "m": [
+   "DAX"
+  ],
+  "full": "Amazon DynamoDB Accelerator",
+  "zh": "DynamoDB 前面的托管缓存",
+  "say": "读 \"dacks\"",
+  "plain": "挂在 DynamoDB 前面的内存缓存，读命中是微秒级；dax.r5.large 约 $0.27/小时。"
+ },
+ {
+  "t": "ClickHouse",
+  "m": [
+   "ClickHouse"
+  ],
+  "full": "ClickHouse",
+  "zh": "列式分析数据库",
+  "say": "读 \"click house\"",
+  "plain": "开源的 OLAP 库，按列存、压缩狠，适合秒级聚合几十亿行的看板查询。"
+ },
+ {
+  "t": "VictoriaMetrics",
+  "m": [
+   "VictoriaMetrics"
+  ],
+  "full": "VictoriaMetrics",
+  "zh": "时序数据库",
+  "say": "读 \"victoria metrics\"",
+  "plain": "兼容 Prometheus 的开源时序库，ingester 负责写、querier 负责查，可以分开扩容。"
+ },
+ {
+  "t": "Envoy",
+  "m": [
+   "Envoy",
+   "Kong"
+  ],
+  "full": "Envoy proxy",
+  "zh": "七层代理 / 网关",
+  "say": "读 \"EN-voy\"（恩-沃伊）",
+  "plain": "开源 L7 代理，常拿来做自建 API 网关、服务网格的 sidecar；Kong 是另一个常见的开源网关。"
  }
 ]

@@ -422,81 +422,248 @@
     "目标 ×10（5 亿 DAU）",
     "读时合并：一次刷新查约 1000 个关注对象，Posts DB 每分片约扛 1000 次/s，最多 64 片",
     "直连 S3 每单位约 3 万次 GET/s、$8K/月（主要是出口流量）",
-    "月预算 $75K"
+    "月预算 $60K（AWS 价）/ $61K（GCP 价）"
    ],
    "target": 10,
-   "budget": 75000,
+   "budget": 60000,
    "classes": [
     {
      "id": "feed",
      "label": "刷 feed",
      "rate": 15000,
-     "path": ["users", "gw", "feed", "fcache", "pdb"]
+     "path": [
+      "users",
+      "gw",
+      "feed",
+      "fcache",
+      "pdb"
+     ]
     },
     {
      "id": "media",
      "label": "看图/视频",
      "rate": 150000,
-     "path": ["users", "cdn", "s3"]
+     "path": [
+      "users",
+      "cdn",
+      "s3"
+     ]
     },
     {
      "id": "upload",
      "label": "发帖上传",
      "rate": 350,
-     "path": ["users", "gw", "post", "s3"]
+     "path": [
+      "users",
+      "gw",
+      "post",
+      "s3"
+     ]
     }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "gw", "type": "lb", "label": "API Gateway", "x": 1, "y": 1, "n": 2, "cap": 50000, "max": 40, "cost": 250, "note": "无状态，可以水平扩"},
-    {"id": "cdn", "type": "cdn", "label": "CDN", "x": 2, "y": 0, "off": true, "hit": 0.9, "cap": 100000000, "n": 1, "cost": 15000, "note": "媒体上传后不再改，适合在边缘长缓存"},
-    {"id": "post", "type": "service", "label": "Post Service", "x": 2, "y": 2, "n": 10, "cap": 40, "max": 120, "cost": 300, "capNote": "每次上传要把平均 2MB、最大 4GB 的字节穿过服务器，单实例约 40 个/s"},
-    {"id": "feed", "type": "service", "label": "Feed Service", "x": 2, "y": 1, "n": 10, "cap": 2000, "max": 200, "cost": 200, "capNote": "读时合并：每个请求要并发发 10+ 次 BatchGet 再在内存里合并排序，单实例约 2000 次/s"},
-    {"id": "fcache", "type": "cache", "label": "Redis 预计算 feed", "x": 3, "y": 1, "off": true, "hit": 0.9, "n": 1, "cap": 100000, "max": 30, "cost": 600, "note": "feed:{userId} 的 ZSET；未命中的部分 = 回 DB 补帖子元数据或合并大 V 帖子"},
-    {"id": "pdb", "type": "db", "label": "Posts DB", "x": 4, "y": 1, "n": 16, "cap": 1000, "max": 64, "cost": 1500, "capNote": "读时合并：一次刷新要查约 1000 个关注对象（≥10 次 BatchGet），每分片约 1000 次 feed 生成/s"},
-    {"id": "s3", "type": "blob", "label": "S3（us-east-1）", "x": 4, "y": 0, "n": 6, "cap": 30000, "max": 40, "cost": 8000, "capNote": "每单位约 3 万次 GET/s，成本主要是出口流量；离得远的用户要等几秒"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 40,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "cdn",
+     "type": "cdn",
+     "label": "CDN",
+     "x": 2,
+     "y": 0,
+     "off": true,
+     "hit": 0.9,
+     "cap": 100000000,
+     "n": 1,
+     "cost": 15000,
+     "note": "媒体上传后不再改，适合在边缘长缓存",
+     "cost0": 15000,
+     "svc": "cdn",
+     "costG": 15000
+    },
+    {
+     "id": "post",
+     "type": "service",
+     "label": "Post Service",
+     "x": 2,
+     "y": 2,
+     "n": 10,
+     "cap": 40,
+     "max": 120,
+     "cost": 252,
+     "capNote": "每次上传要把平均 2MB、最大 4GB 的字节穿过服务器，单实例约 40 个/s",
+     "cost0": 300,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "feed",
+     "type": "service",
+     "label": "Feed Service",
+     "x": 2,
+     "y": 1,
+     "n": 10,
+     "cap": 2000,
+     "max": 200,
+     "cost": 128,
+     "capNote": "读时合并：每个请求要并发发 10+ 次 BatchGet 再在内存里合并排序，单实例约 2000 次/s",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "fcache",
+     "type": "cache",
+     "label": "Redis 预计算 feed",
+     "x": 3,
+     "y": 1,
+     "off": true,
+     "hit": 0.9,
+     "n": 1,
+     "cap": 100000,
+     "max": 30,
+     "cost": 160,
+     "note": "feed:{userId} 的 ZSET；未命中的部分 = 回 DB 补帖子元数据或合并大 V 帖子",
+     "cost0": 600,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "pdb",
+     "type": "db",
+     "label": "Posts DB",
+     "x": 4,
+     "y": 1,
+     "n": 16,
+     "cap": 1000,
+     "max": 64,
+     "cost": 385,
+     "capNote": "读时合并：一次刷新要查约 1000 个关注对象（≥10 次 BatchGet），每分片约 1000 次 feed 生成/s",
+     "cost0": 1500,
+     "svc": "pg.m",
+     "costG": 369
+    },
+    {
+     "id": "s3",
+     "type": "blob",
+     "label": "S3（us-east-1）",
+     "x": 4,
+     "y": 0,
+     "n": 6,
+     "cap": 30000,
+     "max": 40,
+     "cost": 8000,
+     "capNote": "每单位约 3 万次 GET/s，成本主要是出口流量；离得远的用户要等几秒",
+     "cost0": 8000,
+     "svc": "blob",
+     "costG": 8000
+    }
    ],
    "upgrades": [
     {
      "id": "presign",
      "label": "预签名 URL + 分片直传 S3",
      "desc": "Post Service 只建元数据、发预签名 URL，字节不再穿过服务器",
-     "set": {"post": {"cap": 3000, "capNote": "只处理元数据和签发 URL，单实例约 3000 次/s"}}
+     "set": {
+      "post": {
+       "cap": 3000,
+       "capNote": "只处理元数据和签发 URL，单实例约 3000 次/s"
+      }
+     },
+     "cost0": 0
     },
     {
      "id": "fanout",
      "label": "全部 fan-out on write",
      "desc": "发帖时把 postId 写进所有粉丝的 Redis feed，读只读自己的 ZSET",
-     "on": ["fcache"],
-     "set": {"feed": {"cap": 8000}, "pdb": {"cap": 2500, "capNote": "只剩按 postId 批量补元数据，每分片约 2500 次/s"}},
+     "on": [
+      "fcache"
+     ],
+     "set": {
+      "feed": {
+       "cap": 8000
+      },
+      "pdb": {
+       "cap": 2500,
+       "capNote": "只剩按 postId 批量补元数据，每分片约 2500 次/s"
+      }
+     },
      "risk": "粉丝几千万的账号一发帖要写几千万次，fanout 队列积压、新帖延迟超过 2 分钟",
-     "excl": ["hybrid"]
+     "excl": [
+      "hybrid"
+     ],
+     "cost0": 0
     },
     {
      "id": "hybrid",
      "label": "混合：普通账号推、大 V 读时合并",
      "desc": "粉丝 >10 万的账号不预推，读 feed 时合并他们的最新帖子（带大 V 帖子缓存）",
-     "on": ["fcache"],
-     "set": {"fcache": {"hit": 0.85}, "feed": {"cap": 6000}, "pdb": {"cap": 2500, "capNote": "补元数据 + 少量大 V 帖子查询，每分片约 2500 次/s"}},
-     "cost": 2000,
-     "excl": ["fanout"]
+     "on": [
+      "fcache"
+     ],
+     "set": {
+      "fcache": {
+       "hit": 0.85
+      },
+      "feed": {
+       "cap": 6000
+      },
+      "pdb": {
+       "cap": 2500,
+       "capNote": "补元数据 + 少量大 V 帖子查询，每分片约 2500 次/s"
+      }
+     },
+     "cost": 780,
+     "excl": [
+      "fanout"
+     ],
+     "cost0": 2000,
+     "costG": 1140
     },
     {
      "id": "cdn",
      "label": "S3 前面放 CDN",
      "desc": "边缘节点就近返回，未命中才回源 S3",
-     "on": ["cdn"]
+     "on": [
+      "cdn"
+     ],
+     "cost0": 0
     },
     {
      "id": "mediaopt",
      "label": "多尺寸/WebP/多码率 + 热门预热",
      "desc": "上传后生成变体，按设备返回合适版本；爆款提前推到边缘",
-     "set": {"cdn": {"hit": 0.96}},
-     "cost": 6000
+     "set": {
+      "cdn": {
+       "hit": 0.96
+      }
+     },
+     "cost": 6000,
+     "cost0": 6000,
+     "costG": 6000
     }
    ],
    "rubric": {
-    "answer": "按 ×10 看：feed 15 万/s，读时合并每次约 1000 次读，Posts DB 要 150 个分片，超过 64 的上限，加机器到顶也只能撑约 ×4，所以必须改成预计算。纯 fan-out on write 读很快，但大 V 一条帖子 5000 万次写、按 50 万/s 要 100 秒，会突破 2 分钟要求，所以用混合：Redis 命中约 85%，DB 只剩 2.25 万/s，约 9 个分片；Feed Service 每实例约 6000/s，要 25 台；Redis 15 万/s 要 2 个分片（同时消除单点）。看图 150 万/s：直连 S3 要 50 个单位，超上限也超预算；加 CDN（90% 命中）后回源 15 万/s 要 6 个单位约 $48K，总成本仍超预算；再做多尺寸变体 + 预热把命中率拉到约 96%，回源约 6.35 万/s，3 个单位。上传 3500/s 如果字节穿过 Post Service 要 88 台，改预签名直传后 2 台就够。网关约 15 万/s 要 4 台。合计约 $68K，在 $75K 以内。",
+    "answer": "按 ×10 看：feed 15 万/s，读时合并每次约 1000 次读，Posts DB 要 150 个分片，超过 64 的上限，加机器到顶也只能撑约 ×4，所以必须改成预计算。纯 fan-out on write 读很快，但大 V 一条帖子 5000 万次写、按 50 万/s 要 100 秒，会突破 2 分钟要求，所以用混合：Redis 命中约 85%，DB 只剩 2.25 万/s，约 9 个分片；Feed Service 每实例约 6000/s，要 25 台；Redis 15 万/s 要 2 个分片（同时消除单点）。看图 150 万/s：直连 S3 要 50 个单位，超上限也超预算；加 CDN（90% 命中）后回源 15 万/s 要 6 个单位 × $8K = $48K，整套约 $71.8K（GCP 约 $73.2K），仍超预算；再做多尺寸变体 + 预热把命中率拉到约 96%，回源约 6.35 万/s，3 个单位。上传 3500/s 如果字节穿过 Post Service 要 88 台 EC2 c6i.2xlarge × $252 ≈ $22K，改预签名直传后 2 台就够。网关约 15 万/s 要 4 台。合计约 $53.8K（GCP 约 $55.2K），在 $60K（AWS 价）/ $61K（GCP 价）以内，其中 S3 3 个单位 $24K、CDN $15K 是大头。",
     "must": [
      "算出读时合并在 ×10 下需要约 150 个 DB 分片、超过上限，必须改预计算，并说明为什么选混合而不是纯 fan-out on write（大 V 写放大，带数字）",
      "算出看图回源流量：直连需要约 50 个 S3 单位，CDN + 变体把回源压到几万/s",
@@ -507,7 +674,9 @@
      "把 Posts DB 和 S3 拉到上限想硬扛",
      "选纯 fan-out on write 却不提大 V 的写放大"
     ]
-   }
+   },
+   "budget0": 75000,
+   "budgetG": 61000
   }
  ]
 }

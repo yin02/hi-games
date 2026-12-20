@@ -14,10 +14,30 @@
    "scene": "面试官：Ticketmaster 选座，用户点了座位要占住 10 分钟，期间别人不能买同一个座。你打算用 Redis 做分布式锁，最后真正扣座位、写订单在 Postgres 里。",
    "ask": "选一个方案，说明它为什么比另外几个好，以及 Redis 锁在这里扮演什么角色。",
    "options": [
-    {"id": "a", "text": "SET lock:seat:123 1 NX 拿锁，干完活 DEL 掉", "tier": "bad", "why": "没有过期时间，持锁进程崩溃后锁永远不释放；DEL 还可能删掉别人的锁"},
-    {"id": "b", "text": "改用 Redlock：在 5 个独立 Redis 节点上拿到多数派才算拿到锁，这样互斥就绝对可靠", "tier": "bad", "why": "多数派只解决主从切换丢锁；持锁方 GC 停顿或网络慢、锁过期后仍会继续写，不能当正确性保证"},
-    {"id": "c", "text": "SET lock:seat:123 <随机 token> NX EX 600 占座，释放时用 Lua 校验 token 再删；最终写订单时数据库用条件更新（座位状态仍为可售 / 版本号匹配）兜底", "tier": "great", "why": "锁负责挡掉绝大多数并发冲突，真正的不变式由数据所在的数据库保证，锁偶尔失效也不会卖重"},
-    {"id": "d", "text": "SET NX EX 600 带随机 token，释放时先 GET 比对 token，一致再 DEL", "tier": "good", "why": "有过期和 token，但 GET 与 DEL 两步不原子，中间锁过期被别人拿到就会误删；也缺数据库侧兜底"}
+    {
+     "id": "a",
+     "text": "SET lock:seat:123 1 NX 拿锁，干完活 DEL 掉",
+     "tier": "bad",
+     "why": "没有过期时间，持锁进程崩溃后锁永远不释放；DEL 还可能删掉别人的锁"
+    },
+    {
+     "id": "b",
+     "text": "改用 Redlock：在 5 个独立 Redis 节点上拿到多数派才算拿到锁，这样互斥就绝对可靠",
+     "tier": "bad",
+     "why": "多数派只解决主从切换丢锁；持锁方 GC 停顿或网络慢、锁过期后仍会继续写，不能当正确性保证"
+    },
+    {
+     "id": "c",
+     "text": "SET lock:seat:123 <随机 token> NX EX 600 占座，释放时用 Lua 校验 token 再删；最终写订单时数据库用条件更新（座位状态仍为可售 / 版本号匹配）兜底",
+     "tier": "great",
+     "why": "锁负责挡掉绝大多数并发冲突，真正的不变式由数据所在的数据库保证，锁偶尔失效也不会卖重"
+    },
+    {
+     "id": "d",
+     "text": "SET NX EX 600 带随机 token，释放时先 GET 比对 token，一致再 DEL",
+     "tier": "good",
+     "why": "有过期和 token，但 GET 与 DEL 两步不原子，中间锁过期被别人拿到就会误删；也缺数据库侧兜底"
+    }
    ],
    "correct": "c",
    "answer": "锁要带过期（防崩溃死锁）和唯一 token（防误删），释放用 Lua 脚本把「比对 + 删除」放进一条命令，单线程执行所以原子。但 Redis 锁本身会失效：复制是异步的，主节点刚发出锁就挂了，提升的副本不知道这把锁；持锁方停顿超过 TTL 也会和新持有者同时干活。所以把它当效率工具，正确性放在 Postgres：UPDATE seats SET status='held' WHERE id=? AND status='available'，影响 0 行就失败。很多场景甚至可以直接用条件更新或 SELECT … FOR UPDATE 替代分布式锁。",
@@ -165,10 +185,30 @@
    "scene": "面试官：直播间点赞数存在 Redis 的 likes:live:42 上，每个赞一次 INCR。顶流开播时这个 key 每秒 30 万次 INCR，它所在节点 CPU 100%，其它节点很闲。API 服务有 200 台。",
    "ask": "选一个方案，说明它为什么比另外几个好，代价是什么。",
    "options": [
-    {"id": "a", "text": "给这个分片挂 3 个只读副本，客户端打开副本读", "tier": "bad", "why": "副本只分担读，INCR 全部落在拥有这个 slot 的主节点上"},
-    {"id": "b", "text": "把计数拆成 likes:live:42:0 … :15 共 16 个子 key，每次随机 INCR 一个，读时 MGET 16 个求和", "tier": "good", "why": "写压力分到多个节点，但每个赞仍是一次 Redis 操作，读也变成 16 个 key"},
-    {"id": "c", "text": "把这个节点换成内存更大、核数更多的机型", "tier": "bad", "why": "命令单线程执行，内存和核数都不是瓶颈，约 10 万 ops/s 的上限抬不上去"},
-    {"id": "d", "text": "API 进程内先按直播间累加，每 100 ms 用一次 INCRBY 写进 Redis；还不够再配合拆子 key", "tier": "great", "why": "30 万次/s 合并成约 2,000 次/s，从源头消掉写热点，代价只是百毫秒级延迟"}
+    {
+     "id": "a",
+     "text": "给这个分片挂 3 个只读副本，客户端打开副本读",
+     "tier": "bad",
+     "why": "副本只分担读，INCR 全部落在拥有这个 slot 的主节点上"
+    },
+    {
+     "id": "b",
+     "text": "把计数拆成 likes:live:42:0 … :15 共 16 个子 key，每次随机 INCR 一个，读时 MGET 16 个求和",
+     "tier": "good",
+     "why": "写压力分到多个节点，但每个赞仍是一次 Redis 操作，读也变成 16 个 key"
+    },
+    {
+     "id": "c",
+     "text": "把这个节点换成内存更大、核数更多的机型",
+     "tier": "bad",
+     "why": "命令单线程执行，内存和核数都不是瓶颈，约 10 万 ops/s 的上限抬不上去"
+    },
+    {
+     "id": "d",
+     "text": "API 进程内先按直播间累加，每 100 ms 用一次 INCRBY 写进 Redis；还不够再配合拆子 key",
+     "tier": "great",
+     "why": "30 万次/s 合并成约 2,000 次/s，从源头消掉写热点，代价只是百毫秒级延迟"
+    }
    ],
    "correct": "d",
    "answer": "这是写热点：所有 INCR 都打在拥有该 slot 的那一个主节点上，副本只能分担读，加节点也不会把一个 key 拆开，单线程也让换大机器没意义。最省的是在 API 层合并：200 台每台每 100 ms 刷一次，Redis 只剩约 2,000 次 INCRBY/s，降了两个数量级。量再大就叠加子 key，分散到多个 slot。代价：屏幕上的数字有约 100 ms 延迟，API 进程崩溃会丢最近 100 ms 的增量——点赞可以接受，余额不行。",
@@ -259,10 +299,30 @@
    "scene": "面试官：系统里已经有 Redis。现在要做异步通知：下单后发邮件和推送，峰值约 2,000 条/s；worker 处理一条约 200 ms；worker 宕机时任务不能丢；不需要回放历史，也没有多个独立下游。",
    "ask": "选一个方案，说明它为什么比另外几个好，并估一下要多少并发处理能力。",
    "options": [
-    {"id": "a", "text": "PUBLISH 到一个频道，worker 们 SUBSCRIBE 这个频道", "tier": "bad", "why": "不持久、最多一次，worker 离线或重启期间的消息直接丢"},
-    {"id": "b", "text": "上一个 Kafka 集群，topic 按 userId 分区，worker 组成 consumer group", "tier": "good", "why": "能用，但为 2,000 条/s、不需要回放的任务队列引入新系统，运维成本不值"},
-    {"id": "c", "text": "LPUSH 到一个 List，worker 用 BRPOP 取出来处理", "tier": "bad", "why": "取出即从列表删除，worker 处理到一半崩溃，任务就丢了"},
-    {"id": "d", "text": "Redis Streams：XADD 入队，一个 consumer group，worker 用 XREADGROUP 读、处理完 XACK；挂掉 worker 的 pending 项用 XAUTOCLAIM 接管重做，处理逻辑做成幂等", "tier": "great", "why": "已有 Redis 就能做，consumer group 跟踪 pending，worker 挂了任务能被别人接手"}
+    {
+     "id": "a",
+     "text": "PUBLISH 到一个频道，worker 们 SUBSCRIBE 这个频道",
+     "tier": "bad",
+     "why": "不持久、最多一次，worker 离线或重启期间的消息直接丢"
+    },
+    {
+     "id": "b",
+     "text": "上一个 Kafka 集群，topic 按 userId 分区，worker 组成 consumer group",
+     "tier": "good",
+     "why": "能用，但为 2,000 条/s、不需要回放的任务队列引入新系统，运维成本不值"
+    },
+    {
+     "id": "c",
+     "text": "LPUSH 到一个 List，worker 用 BRPOP 取出来处理",
+     "tier": "bad",
+     "why": "取出即从列表删除，worker 处理到一半崩溃，任务就丢了"
+    },
+    {
+     "id": "d",
+     "text": "Redis Streams：XADD 入队，一个 consumer group，worker 用 XREADGROUP 读、处理完 XACK；挂掉 worker 的 pending 项用 XAUTOCLAIM 接管重做，处理逻辑做成幂等",
+     "tier": "great",
+     "why": "已有 Redis 就能做，consumer group 跟踪 pending，worker 挂了任务能被别人接手"
+    }
    ],
    "correct": "d",
    "answer": "Streams 的 consumer group 记录每条消息被哪个 worker 拿走、空闲了多久；worker 崩溃后它的 pending 项空闲时间一直涨，别的 worker 用 XAUTOCLAIM 认领重做。Redis 分不清慢 worker 和死 worker，所以同一条可能被处理两次 → 发通知要幂等（按 notificationId 去重）。并发：2,000/s × 0.2 s = 400 个同时在处理的槽位，比如 40 个 worker 各 10 个并发。Kafka 在需要长保留、多个独立下游回放或更高吞吐时才值得。还要记得 Streams 的持久性取决于 AOF/RDB 配置，默认配置下崩溃可能丢最近的条目。",
@@ -312,10 +372,22 @@
    "scene": "Redis 之所以快，最关键的架构特点是什么？",
    "ask": "选一个，并写一句理由。",
    "options": [
-    {"id": "a", "text": "多线程处理 + 磁盘存储"},
-    {"id": "b", "text": "分片数据库 + 连接池"},
-    {"id": "c", "text": "内存存储 + 单线程执行"},
-    {"id": "d", "text": "分布式架构 + 查询优化器"}
+    {
+     "id": "a",
+     "text": "多线程处理 + 磁盘存储"
+    },
+    {
+     "id": "b",
+     "text": "分片数据库 + 连接池"
+    },
+    {
+     "id": "c",
+     "text": "内存存储 + 单线程执行"
+    },
+    {
+     "id": "d",
+     "text": "分布式架构 + 查询优化器"
+    }
    ],
    "correct": "c",
    "answer": "数据全在内存里，命令在单线程上一条条执行，不需要加锁，每条命令微秒级。反过来也意味着单节点吞吐有上限（约 10 万 ops/s），一条对大集合的 O(N) 慢命令会挡住后面所有请求。",
@@ -340,34 +412,260 @@
     "Redis 命令单线程执行，单节点约 10 万 ops/s",
     "爆款详情 value 约 20 KB，它所在节点网卡先到顶，约 5 万次/s",
     "Postgres 约 1 万次读/s",
-    "月预算 $30K"
+    "月预算 $17K（AWS 价）/ $22K（GCP 价）"
    ],
    "target": 20,
-   "budget": 30000,
+   "budget": 17000,
    "classes": [
-    {"id": "item", "label": "普通商品读", "rate": 20000, "path": ["users", "api", "redis", "rcluster", "db"]},
-    {"id": "hot", "label": "爆款商品读", "rate": 10000, "path": ["users", "api", "local", "redis", "hotnode", "db"]}
+    {
+     "id": "item",
+     "label": "普通商品读",
+     "rate": 20000,
+     "path": [
+      "users",
+      "api",
+      "redis",
+      "rcluster",
+      "db"
+     ]
+    },
+    {
+     "id": "hot",
+     "label": "爆款商品读",
+     "rate": 10000,
+     "path": [
+      "users",
+      "api",
+      "local",
+      "redis",
+      "hotnode",
+      "db"
+     ]
+    }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "api", "type": "service", "label": "商品 API", "x": 1, "y": 1, "n": 5, "cap": 10000, "max": 80, "cost": 150, "note": "无状态，可以水平扩"},
-    {"id": "local", "type": "cache", "label": "进程内本地缓存", "x": 2, "y": 0, "off": true, "hit": 0.95, "n": 2, "max": 2, "cap": 10000000, "cost": 0, "note": "每台 API 进程内存里的小缓存，TTL 1 秒，只放检测出来的热 key；不是独立服务"},
-    {"id": "redis", "type": "cache", "label": "Redis 单实例", "x": 3, "y": 1, "n": 1, "max": 1, "hit": 0.9, "cap": 100000, "cost": 800, "capNote": "命令在单线程上一条条执行，约 10 万 ops/s 封顶；单机内存只装得下约 60% 的活跃商品，命中率约 90%"},
-    {"id": "rcluster", "type": "cache", "label": "Redis Cluster 主节点", "x": 4, "y": 1, "off": true, "n": 3, "max": 30, "hit": 0.98, "cap": 100000, "cost": 1200, "capNote": "16,384 个 slot 分到各主节点，每个主约 10 万 ops/s；内存是单机的 N 倍，活跃商品都装得下，命中率约 98%"},
-    {"id": "hotnode", "type": "cache", "label": "爆款 key 所在节点", "x": 4, "y": 0, "off": true, "n": 1, "max": 1, "hit": 0.999, "cap": 50000, "cost": 0, "capNote": "product:hot 哈希到一个 slot，只住在这一个节点上；value 约 20 KB，网卡先到顶，约 5 万次/s", "note": "它是 Redis Cluster 里的一个节点，机器费用已算在集群里"},
-    {"id": "db", "type": "db", "label": "Postgres", "x": 6, "y": 1, "n": 1, "max": 1, "cap": 10000, "cost": 4000, "capNote": "单主库，商品详情查询约 1 万次/s"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "商品 API",
+     "x": 1,
+     "y": 1,
+     "n": 5,
+     "cap": 10000,
+     "max": 80,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "local",
+     "type": "cache",
+     "label": "进程内本地缓存",
+     "x": 2,
+     "y": 0,
+     "off": true,
+     "hit": 0.95,
+     "n": 2,
+     "max": 2,
+     "cap": 10000000,
+     "cost": 0,
+     "note": "每台 API 进程内存里的小缓存，TTL 1 秒，只放检测出来的热 key；不是独立服务",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "redis",
+     "type": "cache",
+     "label": "Redis 单实例",
+     "x": 3,
+     "y": 1,
+     "n": 1,
+     "max": 1,
+     "hit": 0.9,
+     "cap": 100000,
+     "cost": 319,
+     "capNote": "命令在单线程上一条条执行，约 10 万 ops/s 封顶；单机内存只装得下约 60% 的活跃商品，命中率约 90%",
+     "cost0": 800,
+     "svc": "redis.l",
+     "costG": 874
+    },
+    {
+     "id": "rcluster",
+     "type": "cache",
+     "label": "Redis Cluster 主节点",
+     "x": 4,
+     "y": 1,
+     "off": true,
+     "n": 3,
+     "max": 30,
+     "hit": 0.98,
+     "cap": 100000,
+     "cost": 319,
+     "capNote": "16,384 个 slot 分到各主节点，每个主约 10 万 ops/s；内存是单机的 N 倍，活跃商品都装得下，命中率约 98%",
+     "cost0": 1200,
+     "svc": "redis.l",
+     "costG": 874
+    },
+    {
+     "id": "hotnode",
+     "type": "cache",
+     "label": "爆款 key 所在节点",
+     "x": 4,
+     "y": 0,
+     "off": true,
+     "n": 1,
+     "max": 1,
+     "hit": 0.999,
+     "cap": 50000,
+     "cost": 0,
+     "capNote": "product:hot 哈希到一个 slot，只住在这一个节点上；value 约 20 KB，网卡先到顶，约 5 万次/s",
+     "note": "它是 Redis Cluster 里的一个节点，机器费用已算在集群里",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres",
+     "x": 6,
+     "y": 1,
+     "n": 1,
+     "max": 1,
+     "cap": 10000,
+     "cost": 1540,
+     "capNote": "单主库，商品详情查询约 1 万次/s",
+     "cost0": 4000,
+     "svc": "pg.xl",
+     "costG": 1480
+    }
    ],
    "upgrades": [
-    {"id": "bigger", "label": "单实例换 256 GB 大内存机型", "desc": "全部商品都装得下，命中率升到 98%", "set": {"redis": {"hit": 0.98, "cost": 2400, "capNote": "内存够了、命中率 98%，但命令仍在单线程上执行，约 10 万 ops/s 封顶"}}},
-    {"id": "cluster", "label": "改成 Redis Cluster（按 slot 分片）", "desc": "key 哈希到 16,384 个 slot，slot 分给多个主节点，客户端直连对应节点", "on": ["rcluster", "hotnode"], "off": ["redis"]},
-    {"id": "local", "label": "热 key 放进程内本地缓存（TTL 1 秒）", "desc": "每台 API 对每个热 key 每秒最多回源 Redis 一次", "on": ["local"]},
-    {"id": "copies", "label": "爆款 key 复制 5 份（product:hot:1…5），读时随机挑", "desc": "5 份落在不同 slot / 节点；改价要扇出写 5 份", "set": {"hotnode": {"n": 5, "label": "爆款 key 的 5 份副本", "capNote": "同一份数据存成 5 个 key，分在 5 个节点上，每个约 5 万次/s"}}},
-    {"id": "replica_ha", "label": "每个主节点挂 1 个副本（自动故障切换）", "desc": "主挂了几秒内提升副本；客户端仍默认只读主节点", "set": {"redis": {"ha": true}, "rcluster": {"ha": true}, "hotnode": {"ha": true}}, "cost": 4000, "excl": ["replica_read"]},
-    {"id": "replica_read", "label": "每个主节点挂 1 个副本 + 客户端开启副本读（READONLY）", "desc": "副本也接读请求，读到的数据落后主节点一个复制延迟", "set": {"redis": {"ha": true, "cap": 180000}, "rcluster": {"ha": true, "cap": 180000}, "hotnode": {"ha": true, "cap": 90000}}, "cost": 4000, "excl": ["replica_ha"]},
-    {"id": "dbha", "label": "Postgres 主备自动切换", "desc": "主库挂了几秒内切到备库", "set": {"db": {"ha": true}}, "cost": 4000}
+    {
+     "id": "bigger",
+     "label": "单实例换 256 GB 大内存机型",
+     "desc": "全部商品都装得下，命中率升到 98%",
+     "set": {
+      "redis": {
+       "hit": 0.98,
+       "cost": 957,
+       "capNote": "内存够了、命中率 98%，但命令仍在单线程上执行，约 10 万 ops/s 封顶",
+       "cost0": 2400,
+       "svc": "redis.l",
+       "costG": 2622,
+       "scaled": 3
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "cluster",
+     "label": "改成 Redis Cluster（按 slot 分片）",
+     "desc": "key 哈希到 16,384 个 slot，slot 分给多个主节点，客户端直连对应节点",
+     "on": [
+      "rcluster",
+      "hotnode"
+     ],
+     "off": [
+      "redis"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "local",
+     "label": "热 key 放进程内本地缓存（TTL 1 秒）",
+     "desc": "每台 API 对每个热 key 每秒最多回源 Redis 一次",
+     "on": [
+      "local"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "copies",
+     "label": "爆款 key 复制 5 份（product:hot:1…5），读时随机挑",
+     "desc": "5 份落在不同 slot / 节点；改价要扇出写 5 份",
+     "set": {
+      "hotnode": {
+       "n": 5,
+       "label": "爆款 key 的 5 份副本",
+       "capNote": "同一份数据存成 5 个 key，分在 5 个节点上，每个约 5 万次/s"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "replica_ha",
+     "label": "每个主节点挂 1 个副本（自动故障切换）",
+     "desc": "主挂了几秒内提升副本；客户端仍默认只读主节点",
+     "set": {
+      "redis": {
+       "ha": true
+      },
+      "rcluster": {
+       "ha": true
+      },
+      "hotnode": {
+       "ha": true
+      }
+     },
+     "cost": 1330,
+     "excl": [
+      "replica_read"
+     ],
+     "cost0": 4000,
+     "costG": 3640
+    },
+    {
+     "id": "replica_read",
+     "label": "每个主节点挂 1 个副本 + 客户端开启副本读（READONLY）",
+     "desc": "副本也接读请求，读到的数据落后主节点一个复制延迟",
+     "set": {
+      "redis": {
+       "ha": true,
+       "cap": 180000
+      },
+      "rcluster": {
+       "ha": true,
+       "cap": 180000
+      },
+      "hotnode": {
+       "ha": true,
+       "cap": 90000
+      }
+     },
+     "cost": 1330,
+     "excl": [
+      "replica_ha"
+     ],
+     "cost0": 4000,
+     "costG": 3640
+    },
+    {
+     "id": "dbha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 1540,
+     "cost0": 4000,
+     "costG": 1480
+    }
    ],
    "rubric": {
-    "answer": "按 ×20 算：普通读 40 万/s + 爆款 20 万/s = 60 万/s，单实例约 10 万 ops/s 封顶，而且命令单线程执行，换大内存机型只提高命中率、抬不高吞吐，所以必须改成 Redis Cluster 分片：普通读 40 万 ÷ 10 万 = 4 个主，留余量 5 个；分片后总内存是 5 倍，活跃商品都装得下，命中率约 98%，Postgres 只剩约 8,000 次/s 未命中，在 1 万以内。但爆款 key 只住在一个 slot、一个节点上，20 万/s 是这个节点上限约 5 万的 4 倍，加多少分片都没用：给 API 加进程内本地缓存（TTL 1 秒，命中约 95%），回源 Redis 只剩约 1 万/s；或者把它复制 5 份分到 5 个节点（25 万/s 容量，代价是写要扇出 5 份）。只挂副本不开副本读，副本不分担任何读；开了副本读热节点也只到约 9 万/s，仍不够。API 60 万 ÷ 1 万 = 60 台。最后去单点：每个 Redis 主挂副本自动切换，Postgres 主备。总成本约 $2.7 万。",
+    "answer": "按 ×20 算：普通读 40 万/s + 爆款 20 万/s = 60 万/s，单实例约 10 万 ops/s 封顶，而且命令单线程执行，换大内存机型只提高命中率、抬不高吞吐，所以必须改成 Redis Cluster 分片：普通读 40 万 ÷ 10 万 = 4 个主，留余量 5 个；分片后总内存是 5 倍，活跃商品都装得下，命中率约 98%，Postgres 只剩约 8,000 次/s 未命中，在 1 万以内。但爆款 key 只住在一个 slot、一个节点上，20 万/s 是这个节点上限约 5 万的 4 倍，加多少分片都没用：给 API 加进程内本地缓存（TTL 1 秒，命中约 95%），回源 Redis 只剩约 1 万/s；或者把它复制 5 份分到 5 个节点（25 万/s 容量，代价是写要扇出 5 份）。只挂副本不开副本读，副本不分担任何读；开了副本读热节点也只到约 9 万/s，仍不够。API 60 万 ÷ 1 万 = 60 台。最后去单点：每个 Redis 主挂副本自动切换，Postgres 主备。总成本约 $1.37 万（GCP 约 $1.98 万；其中 60 台 API × $128 ≈ $7.7K，5 个 ElastiCache cache.r7g.xlarge × $319 ≈ $1.6K，Redis 副本切换 $1,330（GCP $3,640），Postgres 主备 $1,540（GCP $1,480）），在预算 $17K（AWS 价）/ $22K（GCP 价）以内。",
     "must": [
      "算出 ×20 时总读约 60 万/s，单实例约 10 万 ops/s 且单线程，垂直扩容无效，必须分片，并按吞吐算出约 4–5 个主节点",
      "指出爆款 key 只在一个节点，20 万/s 是该节点上限（约 5 万）的 4 倍，加分片无效；用本地缓存（回源降到约 1 万/s）或 key copies（约 5 份）解决并说出代价",
@@ -378,7 +676,9 @@
      "把单实例换成大内存机型想扛 60 万/s",
      "把集群加到二三十个节点想摊开爆款 key"
     ]
-   }
+   },
+   "budget0": 30000,
+   "budgetG": 22000
   }
  ]
 }

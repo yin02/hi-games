@@ -418,63 +418,292 @@
     "群发写入：普通账号约 20 万次/s，大 V 的帖子折算约 20 万次/s",
     "同步群发合计约 100 万次写/s，大 V 的帖子全压在一台机器上",
     "每个 fanout worker 约 2 万次写/s，最多 160 台",
-    "目标 ×10，月预算 $75K"
+    "目标 ×10，月预算 $58K（AWS 价）/ $66K（GCP 价）"
    ],
    "target": 10,
-   "budget": 75000,
+   "budget": 58000,
    "classes": [
-    {"id": "post", "label": "发帖", "rate": 2000, "path": ["users", "gw", "post", "pdb"]},
-    {"id": "fan", "label": "群发（普通账号）", "rate": 200000, "path": ["blast", "q", "fw", "ftab"]},
-    {"id": "fanceleb", "label": "群发（大 V）", "rate": 200000, "path": ["skip", "blast", "q", "fw", "ftab"]},
-    {"id": "feed", "label": "刷 feed", "rate": 100000, "path": ["users", "gw", "feed", "ftab"]},
-    {"id": "hydrate", "label": "补帖子内容", "rate": 100000, "path": ["pcache", "pdb"]}
+    {
+     "id": "post",
+     "label": "发帖",
+     "rate": 2000,
+     "path": [
+      "users",
+      "gw",
+      "post",
+      "pdb"
+     ]
+    },
+    {
+     "id": "fan",
+     "label": "群发（普通账号）",
+     "rate": 200000,
+     "path": [
+      "blast",
+      "q",
+      "fw",
+      "ftab"
+     ]
+    },
+    {
+     "id": "fanceleb",
+     "label": "群发（大 V）",
+     "rate": 200000,
+     "path": [
+      "skip",
+      "blast",
+      "q",
+      "fw",
+      "ftab"
+     ]
+    },
+    {
+     "id": "feed",
+     "label": "刷 feed",
+     "rate": 100000,
+     "path": [
+      "users",
+      "gw",
+      "feed",
+      "ftab"
+     ]
+    },
+    {
+     "id": "hydrate",
+     "label": "补帖子内容",
+     "rate": 100000,
+     "path": [
+      "pcache",
+      "pdb"
+     ]
+    }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "gw", "type": "lb", "label": "API Gateway", "x": 1, "y": 1, "n": 3, "cap": 50000, "max": 60, "cost": 250, "note": "无状态，可以水平扩"},
-    {"id": "post", "type": "service", "label": "Post Service", "x": 2, "y": 2, "n": 2, "cap": 2000, "max": 50, "cost": 200},
-    {"id": "skip", "type": "cache", "label": "大 V 不预推（Follow 标记）", "x": 1, "y": 0, "off": true, "hit": 1, "cap": 1000000000, "n": 1, "ha": true, "cost": 0, "note": "worker 读到标记就跳过，这部分改成读 feed 时合并"},
-    {"id": "blast", "type": "service", "label": "同步群发（Post Service 内）", "x": 2, "y": 0, "n": 1, "cap": 1000000, "max": 1, "cost": 0, "capNote": "发帖的那台机器当场向所有粉丝写；大 V 的帖子压在一台上，加机器分不走"},
-    {"id": "q", "type": "queue", "label": "SQS 群发队列", "x": 3, "y": 0, "off": true, "n": 2, "cap": 1000000, "max": 20, "cost": 300, "capNote": "按 feed 写入次数折算"},
-    {"id": "fw", "type": "service", "label": "Fanout Worker", "x": 4, "y": 0, "off": true, "n": 20, "cap": 20000, "max": 160, "cost": 150, "capNote": "批量写，约 2 万次 feed 写入/s"},
-    {"id": "feed", "type": "service", "label": "Feed Service", "x": 2, "y": 1, "n": 12, "cap": 10000, "max": 200, "cost": 100},
-    {"id": "ftab", "type": "db", "label": "预计算 Feed 表", "x": 5, "y": 1, "n": 6, "cap": 100000, "max": 120, "cost": 600, "note": "每人最近 200 个 postId；读写都落在这里"},
-    {"id": "pcache", "type": "cache", "label": "帖子缓存", "x": 4, "y": 2, "off": true, "hit": 0.97, "n": 4, "cap": 25000, "max": 40, "cost": 500, "capNote": "按 postId 分片：爆款只落在一个分片上，实际每片约 2.5 万/s 就被热 key 打满"},
-    {"id": "pdb", "type": "db", "label": "Posts 表", "x": 5, "y": 2, "n": 6, "cap": 20000, "max": 40, "cost": 1500, "capNote": "DynamoDB 要求负载均匀；热帖集中在少数分区，每单位约 2 万/s"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 3,
+     "cap": 50000,
+     "max": 60,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "post",
+     "type": "service",
+     "label": "Post Service",
+     "x": 2,
+     "y": 2,
+     "n": 2,
+     "cap": 2000,
+     "max": 50,
+     "cost": 128,
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "skip",
+     "type": "cache",
+     "label": "大 V 不预推（Follow 标记）",
+     "x": 1,
+     "y": 0,
+     "off": true,
+     "hit": 1,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "worker 读到标记就跳过，这部分改成读 feed 时合并",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "blast",
+     "type": "service",
+     "label": "同步群发（Post Service 内）",
+     "x": 2,
+     "y": 0,
+     "n": 1,
+     "cap": 1000000,
+     "max": 1,
+     "cost": 0,
+     "capNote": "发帖的那台机器当场向所有粉丝写；大 V 的帖子压在一台上，加机器分不走",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "q",
+     "type": "queue",
+     "label": "SQS 群发队列",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 1000000,
+     "max": 20,
+     "cost": 300,
+     "capNote": "按 feed 写入次数折算",
+     "cost0": 300,
+     "svc": "queue.m",
+     "costG": 300
+    },
+    {
+     "id": "fw",
+     "type": "service",
+     "label": "Fanout Worker",
+     "x": 4,
+     "y": 0,
+     "off": true,
+     "n": 20,
+     "cap": 20000,
+     "max": 160,
+     "cost": 128,
+     "capNote": "批量写，约 2 万次 feed 写入/s",
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "feed",
+     "type": "service",
+     "label": "Feed Service",
+     "x": 2,
+     "y": 1,
+     "n": 12,
+     "cap": 10000,
+     "max": 200,
+     "cost": 128,
+     "cost0": 100,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "ftab",
+     "type": "db",
+     "label": "预计算 Feed 表",
+     "x": 5,
+     "y": 1,
+     "n": 6,
+     "cap": 100000,
+     "max": 120,
+     "cost": 385,
+     "note": "每人最近 200 个 postId；读写都落在这里",
+     "cost0": 600,
+     "svc": "pg.m",
+     "costG": 369
+    },
+    {
+     "id": "pcache",
+     "type": "cache",
+     "label": "帖子缓存",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "hit": 0.97,
+     "n": 4,
+     "cap": 25000,
+     "max": 40,
+     "cost": 160,
+     "capNote": "按 postId 分片：爆款只落在一个分片上，实际每片约 2.5 万/s 就被热 key 打满",
+     "cost0": 500,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "pdb",
+     "type": "db",
+     "label": "Posts 表",
+     "x": 5,
+     "y": 2,
+     "n": 6,
+     "cap": 20000,
+     "max": 40,
+     "cost": 385,
+     "capNote": "DynamoDB 要求负载均匀；热帖集中在少数分区，每单位约 2 万/s",
+     "cost0": 1500,
+     "svc": "pg.m",
+     "costG": 369
+    }
    ],
    "upgrades": [
     {
      "id": "async",
      "label": "队列 + 异步 fanout worker",
      "desc": "发帖只入队，worker 群消费并写 feed（利用 1 分钟最终一致窗口）",
-     "on": ["q", "fw"],
-     "off": ["blast"]
+     "on": [
+      "q",
+      "fw"
+     ],
+     "off": [
+      "blast"
+     ],
+     "cost0": 0
     },
     {
      "id": "hybrid",
      "label": "大 V 不预推，读时合并",
      "desc": "Follow 表打标记，worker 跳过大 V；Feed Service 读时合并他们的最新帖子",
-     "on": ["skip"],
-     "set": {"feed": {"cap": 7000, "capNote": "读时要合并大 V 的最新帖子，单实例约 7000/s"}}
+     "on": [
+      "skip"
+     ],
+     "set": {
+      "feed": {
+       "cap": 7000,
+       "capNote": "读时要合并大 V 的最新帖子，单实例约 7000/s"
+      }
+     },
+     "cost0": 0
     },
     {
      "id": "sharded",
      "label": "按 postId 分片的帖子缓存",
      "desc": "长 TTL + LRU，挡掉大部分回源",
-     "on": ["pcache"],
-     "excl": ["redundant"]
+     "on": [
+      "pcache"
+     ],
+     "excl": [
+      "redundant"
+     ],
+     "cost0": 0
     },
     {
      "id": "redundant",
      "label": "多副本帖子缓存",
      "desc": "每个实例都能缓存任意帖子，LB 均匀分发，热帖被 N 个实例平摊",
-     "on": ["pcache"],
-     "set": {"pcache": {"cap": 100000, "hit": 0.95, "capNote": "热帖被所有副本平摊，每实例约 10 万/s；每个副本各回源一次，命中率略低"}},
-     "excl": ["sharded"]
+     "on": [
+      "pcache"
+     ],
+     "set": {
+      "pcache": {
+       "cap": 100000,
+       "hit": 0.95,
+       "capNote": "热帖被所有副本平摊，每实例约 10 万/s；每个副本各回源一次，命中率略低"
+      }
+     },
+     "excl": [
+      "sharded"
+     ],
+     "cost0": 0
     }
    ],
    "rubric": {
-    "answer": "×10 时群发写入 400 万次/s：同步群发上限 100 万次/s 而且大 V 的帖子压在一台机器上，加机器没用，先改成队列 + 异步 worker。但不做混合的话 worker 要 400 万 ÷ 2 万 = 200 台，超过 160 台上限；大 V 那一半（200 万次/s）改成读时合并，worker 只要 100 台，Feed 表只剩 200 万次写 + 100 万次读 = 300 万/s，30 个单位。Feed Service 读时合并后每实例约 7000/s，100 万/s 要约 143 台。补帖子内容 100 万/s：不加缓存 Posts 表要 51 个单位超上限；分片缓存因为热 key 每片只有约 2.5 万/s，要 40 片、多花约 $15K 超预算；多副本缓存每实例 10 万/s，10 个就够，95% 命中后 Posts 表只剩 5 万次回源 + 2 万次发帖写，4 个单位。网关约 102 万/s 要 21 台，队列 4 个分片。合计约 $67K，在 $75K 以内。",
+    "answer": "×10 时群发写入 400 万次/s：同步群发上限 100 万次/s 而且大 V 的帖子压在一台机器上，加机器没用，先改成队列 + 异步 worker。但不做混合的话 worker 要 400 万 ÷ 2 万 = 200 台，超过 160 台上限；大 V 那一半（200 万次/s）改成读时合并，worker 只要 100 台，Feed 表只剩 200 万次写 + 100 万次读 = 300 万/s，30 个单位。Feed Service 读时合并后每实例约 7000/s，100 万/s 要约 143 台。补帖子内容 100 万/s：不加缓存 Posts 表要 51 个单位超上限；分片缓存因为热 key 每片只有约 2.5 万/s，要 40 片，比多副本方案多花约 $4.8K（AWS 价约 $55.8K，还在 $58K 以内，但已逼近上限；GCP 价多花约 $13K，约 $71.5K，超过 $66K 预算），而且热 key 一多就不稳；多副本缓存每实例 10 万/s，10 个就够，95% 命中后 Posts 表只剩 5 万次回源 + 2 万次发帖写，4 个单位。网关约 102 万/s 要 21 台，队列 4 个分片。合计约 $51.0K（GCP 约 $58.4K），在 $58K（AWS 价）/ $66K（GCP 价）以内，其中 Feed Service 143 台 EC2 c6i.xlarge × $128 ≈ $18.3K、Fanout Worker 100 台约 $12.8K、30 个 Feed 表单位（RDS db.r6g.xlarge × $385）约 $11.6K。",
     "must": [
      "指出同步群发卡在一台机器上（大 V），改队列 + worker，并算出 ×10 时群发写入约 400 万次/s",
      "算出不做混合需要约 200 台 worker、超过上限，大 V 改读时合并后约 100 台，并说出代价（Feed Service 读时多算）",
@@ -485,7 +714,9 @@
      "把 Fanout Worker 拉到上限想硬扛大 V 的群发",
      "以为分片缓存加分片就能分摊同一条热帖"
     ]
-   }
+   },
+   "budget0": 75000,
+   "budgetG": 66000
   }
  ]
 }

@@ -411,48 +411,227 @@
    "id": "scwr-sb1",
    "kind": "flow",
    "title": "直播活动夜的写库压力",
-   "brief": "面试官：我们的社交 app 平时每秒 1,000 次发帖/评论、3,000 个点赞，全写进一个 Postgres 主库，跑得好好的。明晚有个全民直播活动，预计写入会到平时的 10 倍，持续一两个小时，其中几个爆款帖子每秒会收到上万个赞。把设计改到能扛住 ×10，月预算 $18K，并且不能有单点故障。",
+   "brief": "面试官：我们的社交 app 平时每秒 1,000 次发帖/评论、3,000 个点赞，全写进一个 Postgres 主库，跑得好好的。明晚有个全民直播活动，预计写入会到平时的 10 倍，持续一两个小时，其中几个爆款帖子每秒会收到上万个赞。把设计改到能扛住 ×10，月预算 $8K（AWS 价）/ $8.2K（GCP 价），并且不能有单点故障。",
    "facts": [
     "平时：发帖/评论 1,000/s，点赞 3,000/s",
     "活动峰值 ×10，持续 1–2 小时",
     "单个 Postgres 主库约 5,000 写/s，换最大机型约 8,000",
     "Like Batcher 按 postId 1 秒窗口合并，峰值时约 95% 的点赞被合并掉",
-    "月预算 $18K"
+    "月预算 $8K（AWS 价）/ $8.2K（GCP 价）"
    ],
    "target": 10,
-   "budget": 18000,
+   "budget": 8000,
    "classes": [
     {
      "id": "post",
      "label": "发帖/评论",
      "rate": 1000,
-     "path": ["users", "gw", "api", "db", "shards"]
+     "path": [
+      "users",
+      "gw",
+      "api",
+      "db",
+      "shards"
+     ]
     },
     {
      "id": "like",
      "label": "点赞",
      "rate": 3000,
-     "path": ["users", "gw", "api", "kafka", "batcher", "db", "shards"]
+     "path": [
+      "users",
+      "gw",
+      "api",
+      "kafka",
+      "batcher",
+      "db",
+      "shards"
+     ]
     }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "gw", "type": "lb", "label": "API Gateway", "x": 1, "y": 1, "n": 2, "cap": 40000, "max": 20, "cost": 250, "note": "无状态，可以水平扩"},
-    {"id": "api", "type": "service", "label": "写入 API", "x": 2, "y": 1, "n": 2, "cap": 4000, "max": 60, "cost": 180, "note": "无状态，可以水平扩"},
-    {"id": "kafka", "type": "queue", "label": "Kafka（点赞事件）", "x": 3, "y": 2, "off": true, "n": 3, "cap": 50000, "max": 12, "cost": 400, "note": "点赞写进 Kafka 就返回；批量者崩溃了可以从 offset 重读，不丢数据"},
-    {"id": "batcher", "type": "cache", "label": "Like Batcher", "x": 4, "y": 2, "off": true, "n": 2, "cap": 15000, "hit": 0.95, "max": 20, "cost": 300, "note": "这里的「命中率」表示被合并掉的点赞比例：按 postId 每 1 秒合并一次，只把增量写下去", "capNote": "每个实例每秒能消费约 1.5 万个点赞事件"},
-    {"id": "db", "type": "db", "label": "Postgres 单主库", "x": 5, "y": 1, "n": 1, "cap": 5000, "max": 1, "cost": 4000, "capNote": "单主写入，加读副本对写没用；只能换更大的机器"},
-    {"id": "shards", "type": "db", "label": "Postgres 分片集群", "x": 6, "y": 1, "off": true, "n": 2, "cap": 5000, "max": 16, "cost": 4000, "capNote": "每个分片约 5,000 写/s；分片 key 好坏决定了这些容量能不能用满", "note": "每个分片自带一个同步备库，价格已含"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 40000,
+     "max": 20,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "写入 API",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 4000,
+     "max": 60,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 180,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "kafka",
+     "type": "queue",
+     "label": "Kafka（点赞事件）",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "n": 3,
+     "cap": 50000,
+     "max": 12,
+     "cost": 253,
+     "note": "点赞写进 Kafka 就返回；批量者崩溃了可以从 offset 重读，不丢数据",
+     "cost0": 400,
+     "svc": "kafka",
+     "costG": 312
+    },
+    {
+     "id": "batcher",
+     "type": "cache",
+     "label": "Like Batcher",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "cap": 15000,
+     "hit": 0.95,
+     "max": 20,
+     "cost": 128,
+     "note": "这里的「命中率」表示被合并掉的点赞比例：按 postId 每 1 秒合并一次，只把增量写下去",
+     "capNote": "每个实例每秒能消费约 1.5 万个点赞事件",
+     "cost0": 300,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres 单主库",
+     "x": 5,
+     "y": 1,
+     "n": 1,
+     "cap": 5000,
+     "max": 1,
+     "cost": 1540,
+     "capNote": "单主写入，加读副本对写没用；只能换更大的机器",
+     "cost0": 4000,
+     "svc": "pg.xl",
+     "costG": 1480
+    },
+    {
+     "id": "shards",
+     "type": "db",
+     "label": "Postgres 分片集群",
+     "x": 6,
+     "y": 1,
+     "off": true,
+     "n": 2,
+     "cap": 5000,
+     "max": 16,
+     "cost": 1540,
+     "capNote": "每个分片约 5,000 写/s；分片 key 好坏决定了这些容量能不能用满",
+     "note": "每个分片自带一个同步备库，价格已含",
+     "cost0": 4000,
+     "svc": "pg.xl",
+     "costG": 1480
+    }
    ],
    "upgrades": [
-    {"id": "vertical", "label": "主库换最大机型", "desc": "先把硬件用尽：更多核、更快的 NVMe，单主写入到约 8,000/s", "set": {"db": {"cap": 8000, "capNote": "最大机型约 8,000 写/s，再往上没有更大的机器了"}}, "cost": 4000},
-    {"id": "hash", "label": "按 hash(userId) 水平分片", "desc": "帖子和计数都按 userId 哈希到多个分片，写入均匀分散", "on": ["shards"], "off": ["db"], "excl": ["country"]},
-    {"id": "country", "label": "按用户所在国家分片", "desc": "每个国家/地区一个分片，看起来也能分散写入", "on": ["shards"], "off": ["db"], "set": {"shards": {"cap": 1500, "capNote": "最大的国家占了大半写入，它那一片先被打满，等效每片只能用到约 1,500 写/s"}}, "risk": "按国家分片严重倾斜：人口大国那一片过热，其它分片闲着", "excl": ["hash"]},
-    {"id": "batch", "label": "点赞走 Kafka + Like Batcher 合并写", "desc": "点赞先进 Kafka 立刻返回，批量者按 postId 每秒合并一次再写库", "on": ["kafka", "batcher"]},
-    {"id": "ha", "label": "单主库加同步备库自动切换", "desc": "主库挂了几秒内切到备库", "set": {"db": {"ha": true}}, "cost": 4000}
+    {
+     "id": "vertical",
+     "label": "主库换最大机型",
+     "desc": "先把硬件用尽：更多核、更快的 NVMe，单主写入到约 8,000/s",
+     "set": {
+      "db": {
+       "cap": 8000,
+       "capNote": "最大机型约 8,000 写/s，再往上没有更大的机器了"
+      }
+     },
+     "cost": 1540,
+     "cost0": 4000,
+     "costG": 1480
+    },
+    {
+     "id": "hash",
+     "label": "按 hash(userId) 水平分片",
+     "desc": "帖子和计数都按 userId 哈希到多个分片，写入均匀分散",
+     "on": [
+      "shards"
+     ],
+     "off": [
+      "db"
+     ],
+     "excl": [
+      "country"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "country",
+     "label": "按用户所在国家分片",
+     "desc": "每个国家/地区一个分片，看起来也能分散写入",
+     "on": [
+      "shards"
+     ],
+     "off": [
+      "db"
+     ],
+     "set": {
+      "shards": {
+       "cap": 1500,
+       "capNote": "最大的国家占了大半写入，它那一片先被打满，等效每片只能用到约 1,500 写/s"
+      }
+     },
+     "risk": "按国家分片严重倾斜：人口大国那一片过热，其它分片闲着",
+     "excl": [
+      "hash"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "batch",
+     "label": "点赞走 Kafka + Like Batcher 合并写",
+     "desc": "点赞先进 Kafka 立刻返回，批量者按 postId 每秒合并一次再写库",
+     "on": [
+      "kafka",
+      "batcher"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "单主库加同步备库自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 1540,
+     "cost0": 4000,
+     "costG": 1480
+    }
    ],
    "rubric": {
-    "answer": "先算 ×10：发帖 1 万/s + 点赞 3 万/s = 4 万写/s，单主库 5,000/s，最大机型也只有 8,000/s，光发帖 1 万/s 就超了，所以垂直扩容不够，必须水平分片，分片 key 用 hash(userId)（按国家会倾斜，最大的国家那一片先爆）。点赞是可累加的计数、能接受秒级延迟：先写 Kafka 立刻返回，Like Batcher 按 postId 1 秒合并，爆款帖子每秒上万赞合成 1 次写，3 万/s 只剩约 1,500/s 落库。这样分片只要扛 1 万 + 1,500 = 1.15 万写/s，3 个分片（1.5 万/s，约 77% 水位）够用；不批量的话要 8 个分片，月成本翻倍超预算。批量者 3 万/s ÷ 1.5 万 = 2 个起步，留余量 3 个；API 4 万/s ÷ 4,000 = 10 台；Kafka 3 个 broker。总成本约 $16K，分片集群和多实例都没有单点。",
+    "answer": "先算 ×10：发帖 1 万/s + 点赞 3 万/s = 4 万写/s，单主库 5,000/s，最大机型也只有 8,000/s，光发帖 1 万/s 就超了，所以垂直扩容不够，必须水平分片，分片 key 用 hash(userId)（按国家会倾斜，最大的国家那一片先爆）。点赞是可累加的计数、能接受秒级延迟：先写 Kafka 立刻返回，Like Batcher 按 postId 1 秒合并，爆款帖子每秒上万赞合成 1 次写，3 万/s 只剩约 1,500/s 落库。这样分片只要扛 1 万 + 1,500 = 1.15 万写/s，3 个分片（1.5 万/s，约 77% 水位）够用；不批量的话要 8 个分片（8 台 RDS db.r6g.4xlarge × $1,540 ≈ $12.3K），月成本接近翻倍，约 $13.9K（GCP 约 $13.6K），超预算。批量者 3 万/s ÷ 1.5 万 = 2 个起步，留余量 3 个；API 4 万/s ÷ 4,000 = 10 台；Kafka 3 个 broker。总成本约 $7.3K（GCP 约 $7.6K），在预算 $8K（AWS 价）/ $8.2K（GCP 价）以内，其中 3 台 RDS db.r6g.4xlarge 分片 × $1,540 ≈ $4.6K；分片集群和多实例都没有单点。",
     "must": [
      "算出 ×10 时发帖 1 万/s 已经超过单库（含最大机型 8,000/s）的上限，所以必须分片，并选 hash(userId) 而不是会倾斜的 key",
      "点赞走队列 + 批量合并，算出落库写入从 3 万/s 降到约 1,500/s，并说明为什么点赞可以接受异步",
@@ -463,7 +642,9 @@
      "不做批量，直接把分片加到 8 个以上硬扛（超预算）",
      "把发帖也塞进队列异步写，用户发完帖子看不到自己的帖子"
     ]
-   }
+   },
+   "budget0": 18000,
+   "budgetG": 8200
   }
  ]
 }

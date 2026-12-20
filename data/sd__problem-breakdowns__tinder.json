@@ -443,77 +443,289 @@
     "每次生成候选栈要读滑动历史去重，折算 Cassandra 约 10 次读",
     "Postgres 用 lat/long BETWEEN 查附近的人，每副本约 400 次/s",
     "Cassandra 每次滑动走 LWT（Paxos），每节点约 2,500/s，最多 30 个节点",
-    "目标 ×5，月预算 $20K"
+    "目标 ×5，月预算 $8.9K（AWS 价）/ $13K（GCP 价）"
    ],
    "target": 5,
-   "budget": 20000,
+   "budget": 8900,
    "classes": [
-    {"id": "stack", "label": "拉候选栈", "rate": 2000, "path": ["users", "gw", "feed", "fcache", "geo"]},
-    {"id": "dedup", "label": "去重读滑动历史", "rate": 20000, "path": ["bf", "cass"]},
-    {"id": "swipe", "label": "滑动 + 匹配检测", "rate": 20000, "path": ["users", "gw", "swipe", "rswipe", "cass"]}
+    {
+     "id": "stack",
+     "label": "拉候选栈",
+     "rate": 2000,
+     "path": [
+      "users",
+      "gw",
+      "feed",
+      "fcache",
+      "geo"
+     ]
+    },
+    {
+     "id": "dedup",
+     "label": "去重读滑动历史",
+     "rate": 20000,
+     "path": [
+      "bf",
+      "cass"
+     ]
+    },
+    {
+     "id": "swipe",
+     "label": "滑动 + 匹配检测",
+     "rate": 20000,
+     "path": [
+      "users",
+      "gw",
+      "swipe",
+      "rswipe",
+      "cass"
+     ]
+    }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "gw", "type": "lb", "label": "API Gateway", "x": 1, "y": 1, "n": 2, "cap": 50000, "max": 20, "cost": 250, "note": "无状态，可以水平扩"},
-    {"id": "feed", "type": "service", "label": "Feed Builder", "x": 2, "y": 0, "n": 3, "cap": 1000, "max": 60, "cost": 200, "capNote": "每个请求现场查候选再去重，单实例约 1000 次/s"},
-    {"id": "fcache", "type": "cache", "label": "预计算候选栈", "x": 3, "y": 0, "off": true, "hit": 0.8, "n": 1, "cap": 50000, "max": 10, "cost": 500, "note": "活跃用户的候选栈，TTL < 1 小时；未命中 = 刷完了或过期，要实时查"},
-    {"id": "geo", "type": "db", "label": "Postgres（lat/long BETWEEN）", "x": 4, "y": 0, "n": 6, "cap": 400, "max": 16, "cost": 1200, "capNote": "两个范围条件只能用上一个 B-tree，扫一整条纬度带再过滤，每副本约 400 次/s"},
-    {"id": "bf", "type": "cache", "label": "客户端缓存 + 布隆过滤器", "x": 3, "y": 2, "off": true, "hit": 0.9, "n": 1, "cap": 100000, "max": 10, "cost": 300, "note": "客户端兜住最近 K 次滑动，重度用户查布隆过滤器，不再整段读历史"},
-    {"id": "swipe", "type": "service", "label": "Swipe Service", "x": 2, "y": 1, "n": 6, "cap": 5000, "max": 60, "cost": 150},
-    {"id": "rswipe", "type": "cache", "label": "Redis 配对 key + Lua", "x": 3, "y": 1, "off": true, "n": 1, "cap": 80000, "max": 20, "cost": 600, "note": "swipes:小id:大id，一次 Lua 写自己 + 读对方；所有滑动仍会落到 Cassandra"},
-    {"id": "cass", "type": "db", "label": "Cassandra（swipes）", "x": 5, "y": 1, "n": 18, "cap": 2500, "max": 30, "cost": 800, "capNote": "每次滑动走 LWT（Paxos 多轮往返），每节点约 2,500/s；而且 A→B、B→A 在不同分区，LWT 包不住"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 20,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "feed",
+     "type": "service",
+     "label": "Feed Builder",
+     "x": 2,
+     "y": 0,
+     "n": 3,
+     "cap": 1000,
+     "max": 60,
+     "cost": 128,
+     "capNote": "每个请求现场查候选再去重，单实例约 1000 次/s",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "fcache",
+     "type": "cache",
+     "label": "预计算候选栈",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "hit": 0.8,
+     "n": 1,
+     "cap": 50000,
+     "max": 10,
+     "cost": 128,
+     "note": "活跃用户的候选栈，TTL < 1 小时；未命中 = 刷完了或过期，要实时查",
+     "cost0": 500,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "geo",
+     "type": "db",
+     "label": "Postgres（lat/long BETWEEN）",
+     "x": 4,
+     "y": 0,
+     "n": 6,
+     "cap": 400,
+     "max": 16,
+     "cost": 385,
+     "capNote": "两个范围条件只能用上一个 B-tree，扫一整条纬度带再过滤，每副本约 400 次/s",
+     "cost0": 1200,
+     "svc": "pg.m",
+     "costG": 369
+    },
+    {
+     "id": "bf",
+     "type": "cache",
+     "label": "客户端缓存 + 布隆过滤器",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "hit": 0.9,
+     "n": 1,
+     "cap": 100000,
+     "max": 10,
+     "cost": 128,
+     "note": "客户端兜住最近 K 次滑动，重度用户查布隆过滤器，不再整段读历史",
+     "cost0": 300,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "swipe",
+     "type": "service",
+     "label": "Swipe Service",
+     "x": 2,
+     "y": 1,
+     "n": 6,
+     "cap": 5000,
+     "max": 60,
+     "cost": 128,
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "rswipe",
+     "type": "cache",
+     "label": "Redis 配对 key + Lua",
+     "x": 3,
+     "y": 1,
+     "off": true,
+     "n": 1,
+     "cap": 80000,
+     "max": 20,
+     "cost": 160,
+     "note": "swipes:小id:大id，一次 Lua 写自己 + 读对方；所有滑动仍会落到 Cassandra",
+     "cost0": 600,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "cass",
+     "type": "db",
+     "label": "Cassandra（swipes）",
+     "x": 5,
+     "y": 1,
+     "n": 18,
+     "cap": 2500,
+     "max": 30,
+     "cost": 250,
+     "capNote": "每次滑动走 LWT（Paxos 多轮往返），每节点约 2,500/s；而且 A→B、B→A 在不同分区，LWT 包不住",
+     "cost0": 800,
+     "svc": "kv.node",
+     "costG": 560
+    }
    ],
    "upgrades": [
     {
      "id": "es",
      "label": "候选查询改用 Elasticsearch 地理索引",
      "desc": "CDC 同步用户数据，geo_distance + 偏好过滤实时查",
-     "set": {"geo": {"label": "Elasticsearch（geo 索引）", "type": "search", "cap": 1000, "capNote": "geo_distance + 年龄/性别过滤，每节点约 1000 次/s"}},
-     "excl": ["precompute", "combo"]
+     "set": {
+      "geo": {
+       "label": "Elasticsearch（geo 索引）",
+       "type": "search",
+       "cap": 1000,
+       "capNote": "geo_distance + 年龄/性别过滤，每节点约 1000 次/s"
+      }
+     },
+     "excl": [
+      "precompute",
+      "combo"
+     ],
+     "cost0": 0
     },
     {
      "id": "precompute",
      "label": "只做预计算候选栈",
      "desc": "后台定期生成候选栈，打开就读；刷完了回 Postgres 现场查",
-     "on": ["fcache"],
-     "set": {"feed": {"cap": 3000}},
-     "cost": 2000,
+     "on": [
+      "fcache"
+     ],
+     "set": {
+      "feed": {
+       "cap": 3000
+      }
+     },
+     "cost": 1280,
      "risk": "活跃用户刷完缓存就要等 Postgres 慢查询，首屏之后延迟失控；候选会过期",
-     "excl": ["es", "combo"]
+     "excl": [
+      "es",
+      "combo"
+     ],
+     "cost0": 2000,
+     "costG": 1470
     },
     {
      "id": "combo",
      "label": "预计算候选栈 + ES 实时补齐",
      "desc": "活跃用户打开即有；快刷完时用 ES 地理索引实时补一批",
-     "on": ["fcache"],
-     "set": {"feed": {"cap": 3000}, "geo": {"label": "Elasticsearch（geo 索引）", "type": "search", "cap": 1000, "capNote": "只处理缓存未命中的补齐请求，每节点约 1000 次/s"}},
-     "cost": 2000,
-     "excl": ["es", "precompute"]
+     "on": [
+      "fcache"
+     ],
+     "set": {
+      "feed": {
+       "cap": 3000
+      },
+      "geo": {
+       "label": "Elasticsearch（geo 索引）",
+       "type": "search",
+       "cap": 1000,
+       "capNote": "只处理缓存未命中的补齐请求，每节点约 1000 次/s"
+      }
+     },
+     "cost": 960,
+     "excl": [
+      "es",
+      "precompute"
+     ],
+     "cost0": 2000,
+     "costG": 1040
     },
     {
      "id": "redis",
      "label": "Redis 配对 key + Lua 原子检测",
      "desc": "A→B 和 B→A 落在同一个 key，原子写+查；Cassandra 只做普通批量写入",
-     "on": ["rswipe"],
-     "set": {"cass": {"cap": 15000, "capNote": "不再走 LWT，普通写入 + 读，每节点约 1.5 万/s"}},
-     "excl": ["pairkey"]
+     "on": [
+      "rswipe"
+     ],
+     "set": {
+      "cass": {
+       "cap": 15000,
+       "capNote": "不再走 LWT，普通写入 + 读，每节点约 1.5 万/s"
+      }
+     },
+     "excl": [
+      "pairkey"
+     ],
+     "cost0": 0
     },
     {
      "id": "pairkey",
      "label": "Cassandra 改 user_pair 分区 + 单分区 LWT",
      "desc": "两人的滑动在同一个分区，LWT 能保证原子；仍要走 Paxos",
-     "set": {"cass": {"cap": 5000, "capNote": "单分区 LWT，比跨分区强但仍有 Paxos 往返，每节点约 5000/s"}},
-     "excl": ["redis"]
+     "set": {
+      "cass": {
+       "cap": 5000,
+       "capNote": "单分区 LWT，比跨分区强但仍有 Paxos 往返，每节点约 5000/s"
+      }
+     },
+     "excl": [
+      "redis"
+     ],
+     "cost0": 0
     },
     {
      "id": "bloom",
      "label": "客户端最近滑动缓存 + 布隆过滤器",
      "desc": "去重不再每次整段读 Cassandra 里的滑动历史",
-     "on": ["bf"]
+     "on": [
+      "bf"
+     ],
+     "cost0": 0
     }
    ],
    "rubric": {
-    "answer": "×5 时：候选栈 1 万/s，Postgres 每副本 400/s 要 25 个副本，超过 16 的上限，必须换地理索引；只上 ES 要 10 个节点、Feed Builder 10 台，超预算；预计算 + ES 补齐后 80% 直接从缓存读，ES 只剩 2000/s、2 个节点，Feed Builder 4 台。只做预计算不做 ES，刷完的人还是要打 Postgres 慢查询（风险）。滑动 10 万/s：LWT 每节点 2500/s 要 40 个节点，超过 30 的上限，而且跨分区的 LWT 根本保证不了不漏匹配；改成按排好序的 user pair 做 key、Redis Lua 原子写+查，Redis 2 个分片，Cassandra 只做普通写入每节点 1.5 万/s。去重读历史 ×5 是 10 万次读/s：加客户端缓存 + 布隆过滤器后只剩 1 万，Cassandra 合计约 11 万/s、8 个节点；不加要 14 个节点、超预算。Swipe Service 20 台、网关 3 台，缓存和过滤器各至少 2 个实例避免单点。合计约 $18K，在 $20K 以内。",
+    "answer": "×5 时：候选栈 1 万/s，Postgres 每副本 400/s 要 25 个副本，超过 16 的上限，必须换地理索引；只上 ES 要 10 个节点、Feed Builder 10 台，整套约 $10.7K（GCP 约 $14.2K），都略超 $8.9K（AWS 价）/ $13K（GCP 价）的预算；预计算 + ES 补齐后 80% 直接从缓存读，ES 只剩 2000/s、2 个节点，Feed Builder 4 台。只做预计算不做 ES，刷完的人还是要打 Postgres 慢查询（风险）。滑动 10 万/s：LWT 每节点 2500/s 要 40 个节点，超过 30 的上限，而且跨分区的 LWT 根本保证不了不漏匹配；改成按排好序的 user pair 做 key、Redis Lua 原子写+查，Redis 2 个分片，Cassandra 只做普通写入每节点 1.5 万/s。去重读历史 ×5 是 10 万次读/s：加客户端缓存 + 布隆过滤器后只剩 1 万，Cassandra 合计约 11 万/s、8 个节点；不加要 14 个节点（Cassandra i4i.xlarge × $250），整套约 $9.3K（GCP 约 $14.8K），超预算。Swipe Service 20 台、网关 3 台，缓存和过滤器各至少 2 个实例避免单点。合计约 $8.0K（GCP 约 $11.7K），在 $8.9K（AWS 价）/ $13K（GCP 价）以内，其中 Swipe Service 20 台 × $128 ≈ $2.6K、8 个 Cassandra 节点 × $250 = $2K。",
     "must": [
      "算出候选查询 ×5 需要约 25 个 Postgres 副本、超上限，改地理索引，并说明为什么预计算 + ES 补齐比单用其中一个好（带实例数或成本）",
      "指出 LWT 跨分区保证不了匹配不漏、且 ×5 要约 40 个节点，改成 user pair key + Redis Lua 原子写查",
@@ -524,7 +736,9 @@
      "把 Cassandra 和 Postgres 拉到上限想硬扛",
      "以为调高 Cassandra 一致性级别就能防止漏匹配"
     ]
-   }
+   },
+   "budget0": 20000,
+   "budgetG": 13000
   }
  ]
 }

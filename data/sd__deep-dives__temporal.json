@@ -1,375 +1,730 @@
 {
-  "key": "sd__deep-dives__temporal",
-  "section": "sd",
-  "group": "deep-dives",
-  "title": "Temporal",
-  "title_zh": "Temporal 持久化执行",
-  "level": "medium",
-  "brief": "Temporal 把「多步流程 + 崩溃恢复 + 长时间等待」变成普通代码：外部调用放 Activity、结果记进 Event History，崩溃后靠重放恢复，所以 Workflow 必须确定、Activity 必须幂等。判断力在于：单个异步任务用队列就够，自己开始写状态机、重试和定时器时才值得上 Temporal；扩容时 worker 跟着「就绪的工作」走，状态推进的瓶颈在 History 和它的数据库。",
-  "challenges": [
+ "key": "sd__deep-dives__temporal",
+ "section": "sd",
+ "group": "deep-dives",
+ "title": "Temporal",
+ "title_zh": "Temporal 持久化执行",
+ "level": "medium",
+ "brief": "Temporal 把「多步流程 + 崩溃恢复 + 长时间等待」变成普通代码：外部调用放 Activity、结果记进 Event History，崩溃后靠重放恢复，所以 Workflow 必须确定、Activity 必须幂等。判断力在于：单个异步任务用队列就够，自己开始写状态机、重试和定时器时才值得上 Temporal；扩容时 worker 跟着「就绪的工作」走，状态推进的瓶颈在 History 和它的数据库。",
+ "challenges": [
+  {
+   "id": "tmpr-01",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：下单流程是：扣款 → 锁库存 → 叫快递 → 等包裹送达（1 到 7 天不等）→ 发评价邮件。任何一步之后服务器都可能崩溃，扣款绝不能扣两次。你怎么实现这个流程？",
+   "ask": "选一个方案，并说清它为什么胜过其它几个。",
+   "options": [
     {
-      "id": "tmpr-01",
-      "kind": "pick",
-      "stage": "concept",
-      "scene": "面试官：下单流程是：扣款 → 锁库存 → 叫快递 → 等包裹送达（1 到 7 天不等）→ 发评价邮件。任何一步之后服务器都可能崩溃，扣款绝不能扣两次。你怎么实现这个流程？",
-      "ask": "选一个方案，并说清它为什么胜过其它几个。",
-      "options": [
-        {"id": "a", "text": "一个服务函数顺序调用各步骤，等送达时每 5 分钟轮询一次快递接口，进程一直挂着", "tier": "bad", "why": "进程崩溃就丢了进度，不知道扣款是否已发生；几百万个在途订单各占一个进程/线程等好几天"},
-        {"id": "b", "text": "每步完成后把状态写进订单表，用队列串起下一步，再写个 cron 扫描超时和等待中的订单", "tier": "good", "why": "能做对，但你在手写一个工作流引擎：状态机、重试、定时器、崩溃恢复都要自己维护和测试"},
-        {"id": "c", "text": "写成 Temporal Workflow：每步是一个 Activity，送达用承运商 webhook 发 Signal 唤醒", "tier": "great", "why": "结果记在 Event History 里，崩溃后重放跳过已完成的步骤；等待期间不占 worker；代价是要接受确定性和幂等的约束"},
-        {"id": "d", "text": "把整个流程放进一个 Kafka consumer，处理完一步就 commit offset", "tier": "bad", "why": "Kafka 适合流式处理，不适合一条消息要「挂起」好几天等外部事件，也没有定时器和每个流程的状态"}
-      ],
-      "correct": "c",
-      "answer": "选 Temporal Workflow。扣款、锁库存、叫快递都是 Activity，完成后结果写进持久化的 Event History；worker 崩了，另一台 worker 从头重放 Workflow，已完成的 Activity 直接返回记录下的结果，不会再扣一次。等送达不需要进程挂着：Workflow 停在 waitUntilDelivered，承运商 webhook 发 Signal 写进历史再唤醒它。方案 b 也能做对，但等于自己造状态机、重试和定时器；Temporal 的代价是 Workflow 代码必须确定、Activity 仍要幂等，以及多运维一套集群。",
-      "must": [
-        "说明崩溃恢复靠 Event History + 重放，已完成的 Activity 不会重新执行",
-        "说明长时间等待不占 worker（Signal/持久定时器），而不是进程挂着轮询",
-        "指出自建方案的问题是在手写工作流引擎，并说出 Temporal 的代价（确定性、幂等、运维）"
-      ],
-      "bonus": [
-        "提到 Activity 仍然要幂等，因为「执行成功但没来得及记录」时会被重试"
-      ],
-      "traps": [
-        "说用了 Temporal 就保证 exactly-once，不需要幂等",
-        "认为等待送达期间 worker 要一直开着"
-      ],
-      "pushback": "如果面试官说「不许用 Temporal，你自己设计这套东西」，你会拆成哪几个组件？",
-      "diff": 2
+     "id": "a",
+     "text": "一个服务函数顺序调用各步骤，等送达时每 5 分钟轮询一次快递接口，进程一直挂着",
+     "tier": "bad",
+     "why": "进程崩溃就丢了进度，不知道扣款是否已发生；几百万个在途订单各占一个进程/线程等好几天"
     },
     {
-      "id": "tmpr-02",
-      "kind": "flaw",
-      "stage": "concept",
-      "scene": "候选人的 Workflow 代码：\nfunction processOrder(order):\n  chargeCustomer(order)\n  if System.currentTime() < 17:00: requestSameDayPickup(order)\n  else: requestNextDayPickup(order)\n  stock = db.query(\"select qty from inventory ...\")\n  if stock < 10: notifyRestock()",
-      "ask": "指出这段 Workflow 代码的坑，说清会在什么时候出事、出什么事，怎么改。",
-      "answer": "Workflow 会被重放，所以必须确定。①直接读机器时钟：16:59 第一次执行走了当日取件，崩溃后 17:03 重放时走了次日分支，和历史里记录的「当日取件已完成」对不上，重放失败（非确定性错误）。要用 SDK 提供的 Workflow 时间（记录在历史里，重放时返回同一个值）。②在 Workflow 里直接查数据库：重放时库存已经变了，分支又会不同，而且这是外部调用。应该把查询放进 Activity，结果记进历史，重放时返回同一个结果。",
-      "must": [
-        "指出 Workflow 会被重放，代码必须确定",
-        "说明读系统时钟在重放时会走不同分支，与历史不符",
-        "说明数据库查询/外部调用要放进 Activity，时间用 SDK 的 Workflow 时间"
-      ],
-      "bonus": [
-        "举出其它非确定来源：随机数、UUID、遍历无序 map、直接读环境变量"
-      ],
-      "traps": [
-        "说只要加锁或重试就能解决",
-        "认为重放时会重新执行 Activity 所以不影响"
-      ],
-      "pushback": "Workflow 已经上线跑着几十万个实例，你要改它的分支逻辑，怎么不让老实例重放出错？",
-      "diff": 2
+     "id": "b",
+     "text": "每步完成后把状态写进订单表，用队列串起下一步，再写个 cron 扫描超时和等待中的订单",
+     "tier": "good",
+     "why": "能做对，但你在手写一个工作流引擎：状态机、重试、定时器、崩溃恢复都要自己维护和测试"
     },
     {
-      "id": "tmpr-03",
-      "kind": "flaw",
-      "stage": "concept",
-      "scene": "候选人说：「chargeCustomer 是一个 Activity，Temporal 会记录它的结果，重放时不会再调 Stripe，所以扣款天然只发生一次，不需要额外处理。」",
-      "ask": "这句话哪里不对？说出具体会出事的时刻、后果和修法。",
-      "answer": "重放不会重复执行「已记录完成」的 Activity，但存在一个窗口：Stripe 扣款成功了，worker 在把完成结果上报给 Temporal 之前崩溃（或者网络超时）。Temporal 没看到完成事件，会按重试策略再执行一次 Activity，Stripe 就被调了两次——重复扣款。修法是让 Activity 幂等：调用 Stripe 时带上幂等键（比如 orderId + 步骤名），重试时 Stripe 返回第一次的结果；写自家数据库的 Activity 也用唯一约束或「已处理」记录来去重。",
-      "must": [
-        "指出「外部调用成功但完成结果没来得及记录」的窗口，Temporal 会重试 Activity",
-        "后果：外部副作用执行两次（重复扣款）",
-        "修法：Activity 幂等，例如带幂等键调用支付"
-      ],
-      "bonus": [
-        "说明 Temporal 提供的是 at-least-once 的 Activity 执行"
-      ],
-      "traps": [
-        "说把 Activity 的重试次数设成 0 就安全了（失败就丢了，问题没解决）"
-      ],
-      "pushback": "如果下游接口不支持幂等键，你在 Activity 里怎么自己做去重？",
-      "diff": 2
+     "id": "c",
+     "text": "写成 Temporal Workflow：每步是一个 Activity，送达用承运商 webhook 发 Signal 唤醒",
+     "tier": "great",
+     "why": "结果记在 Event History 里，崩溃后重放跳过已完成的步骤；等待期间不占 worker；代价是要接受确定性和幂等的约束"
     },
     {
-      "id": "tmpr-04",
-      "kind": "calc",
-      "stage": "concept",
-      "scene": "面试官：平台每天 100 万单，平均运输 3 天。现在的实现是：每个在途订单的 Workflow 每 30 分钟起一个 checkDelivered Activity 去查快递接口。承运商给的接口配额是 2,000 次/s。另一种方案是承运商送达时发 webhook，我们给 Workflow 发 Signal。",
-      "ask": "先复述，再算：①同时在途的 Workflow 有多少？②轮询方案每秒调多少次快递接口？③改成 Signal 后每秒多少个 Signal？说这些数字怎么改变设计。",
-      "answer": "①在途数 ≈ 每天 100 万单 × 3 天 = 300 万个 Workflow。②轮询：300 万 ÷ 1,800 秒 ≈ 1,700 次/s，已经吃掉配额的 85%，大促订单翻几倍就直接超配额；而且每次轮询都是一次定时器触发 + 一次 Activity，约 3 次状态推进，History 那边要多扛约 5,000 次/s 的写。③Signal：送达事件 = 每天 100 万次，平均约 12 次/s，峰值按 3 倍也才约 35 次/s，比轮询少约 50 倍。结论：用 Signal，负载跟「真正发生的事件」成正比，而不是跟在途订单数成正比；300 万个等待中的 Workflow 只占数据库空间，不占 worker。可以再加一个很长的定时器（比如 10 天）作为超时兜底。",
-      "must": [
-        "算出在途约 300 万个 Workflow",
-        "算出轮询约 1,700 次/s，并指出接近/超过配额、还额外放大 History 写入",
-        "算出 Signal 约十几到几十次/s，结论是负载与事件数成正比而不是与在途数成正比"
-      ],
-      "bonus": [
-        "提出 Signal + 长定时器做超时兜底",
-        "指出等待中的 Workflow 只占存储、不占 worker"
-      ],
-      "traps": [
-        "以为 300 万个等待的 Workflow 需要 300 万个 worker 线程",
-        "只说「轮询很浪费」不给数字"
-      ],
-      "pushback": "如果承运商的 webhook 偶尔会丢，你怎么在 Signal 方案里兜底？",
-      "diff": 2,
-      "num": {
-        "value": 1700,
-        "unit": "次/s（轮询调快递接口）",
-        "tol": 0.3,
-        "facts": ["每天 100 万单，平均运输 3 天", "每个在途订单每 30 分钟查一次"]
-      }
-    },
-    {
-      "id": "tmpr-05",
-      "kind": "calc",
-      "stage": "concept",
-      "scene": "面试官：大促后一周，承运商集中派送，峰值每秒 2,000 个包裹送达，每个送达都会 Signal 对应的 Workflow，然后执行一个 sendReviewEmail Activity，平均耗时 200 ms。每个 Activity worker 进程配置 100 个并发 Activity 槽。系统里同时有 300 万个还在等送达的 Workflow。",
-      "ask": "先算峰值时最少需要多少个 email Activity worker，再说 300 万个等待中的 Workflow 需要多少 worker、为什么。",
-      "answer": "按 Little 定律，同时在执行的 Activity 数 = 到达速率 × 耗时 = 2,000/s × 0.2 s = 400 个；每个 worker 100 槽，最少 4 个 worker，留 1.5–2 倍余量（邮件服务商抖动、worker 重启）准备 6–8 个。300 万个等待中的 Workflow 不需要 worker：它们停在等待点，状态在 History 的数据库里，只有事件到来时才产生 Workflow Task。所以 worker 数由就绪工作的速率决定，与在途 Workflow 数无关；后者决定的是数据库存储。另外如果邮件服务商有配额，要在 email 任务队列上限速，让多出来的任务排队，而不是加 worker。",
-      "must": [
-        "用速率 × 耗时算出约 400 个并发，得到最少约 4 个 worker 并留余量",
-        "说明等待中的 Workflow 不占 worker，只占存储",
-        "结论：worker 数跟就绪工作速率走，不跟在途数走"
-      ],
-      "bonus": [
-        "提到下游配额时用任务队列限速而不是加 worker",
-        "提到 email 用独立任务队列和 worker 池，不和支付抢资源"
-      ],
-      "traps": [
-        "按 300 万个 Workflow 去算 worker 数",
-        "忘了乘耗时，算成 2,000 ÷ 100 = 20 个 worker"
-      ],
-      "pushback": "邮件服务商突然变慢到每封 2 秒，你的 worker 数和队列会怎么变？",
-      "diff": 2,
-      "num": {
-        "value": 4,
-        "unit": "个 worker（最少）",
-        "tol": 0.3,
-        "facts": ["峰值 2,000 个送达/s，每个触发一个 Activity", "Activity 平均耗时 200 ms", "每个 worker 100 个并发槽"]
-      }
-    },
-    {
-      "id": "tmpr-06",
-      "kind": "calc",
-      "stage": "concept",
-      "scene": "面试官：大促峰值每秒新下 1,000 单。每个订单 Workflow 在下单后的头一分钟里大约有 8 次状态推进（Workflow Task 完成、Activity 调度/完成等，每次在 History 里是一个多行事务）。自建 Temporal 用一台 Postgres 做持久化，压测约 2,500 次状态推进/s。同事提议把 Activity worker 从 20 台加到 100 台。每个 Workflow 的 Event History 大约 20 KB，平均存活 4 天。",
-      "ask": "先复述，再算：①峰值每秒多少次状态推进？②Postgres 差多少？③加 worker 有没有用？④在途 Workflow 的历史大约占多少存储？",
-      "answer": "①1,000 单/s × 8 = 8,000 次状态推进/s。②单台 Postgres 2,500/s，差 3 倍多，延迟会飙升、任务积压。③加 worker 没用：worker 只是执行代码，每次状态推进都要由 History 服务写进持久化层，瓶颈在 History 和它的数据库；要扩 History 实例（它们分摊固定数量的 History Shard），并把持久化换成可水平扩的 Cassandra（或用托管服务）。④在途数 ≈ 平均每秒新单 × 4 天；按全天平均约 300 单/s 算 ≈ 300 × 86,400 × 4 ≈ 1 亿个，× 20 KB ≈ 2 TB 量级（关闭后的历史还要按保留期另算）。数量级比精确值重要。",
-      "must": [
-        "算出约 8,000 次状态推进/s，并指出单台 Postgres 差约 3 倍",
-        "明确说加 worker 没用，瓶颈在 History/持久化层",
-        "给出扩法：加 History 实例 + 可水平扩展的持久化（Cassandra/托管）",
-        "估出在途历史的存储在 TB 量级并说明依据"
-      ],
-      "bonus": [
-        "提到 History Shard 数在建集群时定死，实例可以加但分片数要预留",
-        "提到关闭 Workflow 的历史保留期也影响存储"
-      ],
-      "traps": [
-        "以为加 worker 能解决状态推进慢",
-        "存储按峰值 1,000 单/s × 4 天算，夸大三倍还不说明假设"
-      ],
-      "pushback": "如果换 Cassandra 也不想运维，还有什么选项？各自代价是什么？",
-      "diff": 3,
-      "num": {
-        "value": 8000,
-        "unit": "次状态推进/s",
-        "tol": 0.25,
-        "facts": ["峰值每秒新下 1,000 单", "每单头一分钟约 8 次状态推进"]
-      }
-    },
-    {
-      "id": "tmpr-07",
-      "kind": "pick",
-      "stage": "concept",
-      "scene": "面试官：订单 Workflow 走到「等包裹送达」这一步。送达可能是明天，也可能是一周后，偶尔包裹会丢、永远等不到。这一步你怎么写？",
-      "ask": "选一个方案，并说清它为什么胜过其它几个。",
-      "options": [
-        {"id": "a", "text": "Workflow 里 sleep 固定 5 天，醒来就当作已送达，发评价邮件", "tier": "good", "why": "持久定时器不占 worker，但送达时间不固定，早到的要多等、晚到的会在没送达时就发邮件"},
-        {"id": "b", "text": "写一个 Activity，在里面阻塞等待承运商的 webhook 回调，等到为止", "tier": "bad", "why": "Activity 一挂就是好几天，长期占住 worker 的并发槽；worker 重启这个 Activity 就要重来"},
-        {"id": "c", "text": "等承运商 webhook 发来的 Signal，同时挂一个 14 天的定时器；先到哪个走哪条分支", "tier": "great", "why": "送达即唤醒、不占 worker；定时器兜底处理丢件和 webhook 丢失，超时走人工/补查分支"},
-        {"id": "d", "text": "Workflow 里每分钟调一次查询 Activity，循环直到送达", "tier": "bad", "why": "每单每分钟一次 Activity，几百万在途订单就是几万次/s 的外部调用和状态推进，历史也会无限变长"}
-      ],
-      "correct": "c",
-      "answer": "等 Signal + 超时定时器。承运商 webhook 把送达事件作为 Signal 写进历史并唤醒 Workflow，等待期间没有任何进程挂着；同时挂一个持久定时器（比如 14 天），如果先到期说明丢件或 webhook 丢了，走补查快递接口或人工处理的分支。固定 sleep 不准，阻塞式 Activity 占槽位，短间隔轮询把负载放大到和在途订单数成正比。",
-      "must": [
-        "说明 Signal 让外部事件唤醒 Workflow，等待期间不占 worker",
-        "说明定时器做超时兜底，处理永远等不到的情况",
-        "说出至少一个其它方案的具体问题（固定 sleep 不准 / Activity 长期占槽 / 轮询负载随在途数增长）"
-      ],
-      "bonus": [
-        "提到长时间循环会让 Event History 变长，需要 continue-as-new 之类的手段"
-      ],
-      "traps": [
-        "认为定时器到期前 worker 要一直开着"
-      ],
-      "pushback": "如果 Signal 在 Workflow 走到等待点之前就到了，会丢吗？",
-      "diff": 2
-    },
-    {
-      "id": "tmpr-08",
-      "kind": "why",
-      "stage": "concept",
-      "scene": "面试官：worker A 执行订单 Workflow，扣款和锁库存都完成了，正准备叫快递时机器断电。worker B 接手。B 内存里什么都没有，它凭什么知道前两步做过了？为什么不会再扣一次款？",
-      "ask": "解释恢复的机制，并说出这个机制成立的前提。",
-      "answer": "B 不恢复 A 的进程，而是从头重放 Workflow 代码。每遇到一次 Activity 调用，框架先查 Event History：ChargeCustomerCompleted、ReserveInventoryCompleted 已经在里面，就直接返回当时记录的结果（paymentId、reservationId），不会真的调用 Stripe；走到 requestShipment 时历史里没有完成记录，才真正执行并记录结果。前提有两个：Workflow 代码确定，同样的历史一定走同样的分支；Activity 幂等，因为「执行成功但没来得及记录」时仍会被重试。平时 Temporal 会把 Workflow 缓存在原 worker 上（sticky execution）避免每次全量重放，但缓存只是性能优化，正确性靠历史。",
-      "must": [
-        "说清重放：从头执行 Workflow，已记录完成的 Activity 直接返回历史结果",
-        "前提一：Workflow 代码必须确定",
-        "前提二：Activity 仍需幂等（完成未记录时会重试）"
-      ],
-      "bonus": [
-        "提到 sticky execution / Workflow 缓存只是优化，丢了可以从历史重建"
-      ],
-      "traps": [
-        "说 Temporal 会保存进程内存快照并恢复",
-        "说重放时会把所有 Activity 再执行一遍"
-      ],
-      "pushback": "一个 Workflow 跑了一年、历史有几十万个事件，重放会很慢，怎么办？",
-      "diff": 1
-    },
-    {
-      "id": "tmpr-09",
-      "kind": "quiz",
-      "stage": "concept",
-      "scene": "面试官：Activity 完成后，History 服务把 Event History、Mutable State 和一个 Transfer Task 放在同一个事务里提交，之后由后台处理器把 Transfer Task 发给 Matching 服务。这本质上是哪种模式？",
-      "ask": "选出正确答案，并用一句话说明它防住了什么故障。",
-      "options": [
-        {"id": "a", "text": "两阶段提交（2PC）", "tier": "bad", "why": "没有跨多个参与者的协调者投票，只是单库事务"},
-        {"id": "b", "text": "事务性发件箱（transactional outbox）", "tier": "great", "why": "状态和「要发出去的任务」在同一个事务里落盘，崩溃后后台处理器仍能把任务发出去"},
-        {"id": "c", "text": "Saga 补偿", "tier": "bad", "why": "Saga 是业务层多步操作失败后的补偿，不是这里的内部派发机制"},
-        {"id": "d", "text": "读写分离", "tier": "bad", "why": "和读副本无关"}
-      ],
-      "correct": "b",
-      "answer": "事务性发件箱。如果先更新状态、再直接调 Matching 派发任务，两步之间崩溃就会出现「状态说要跑下一步，但任务永远没发出去」；把 Transfer Task 和状态写进同一个事务，提交了就一定有一条待派发记录，后台处理器重启后会把它发出去（可能重复，所以下游要能容忍）。持久定时器也是同一套机制（Timer Task）。",
-      "must": [
-        "选事务性发件箱",
-        "说明它防的是「状态已提交但下一步任务没派发出去」的崩溃窗口"
-      ],
-      "bonus": [
-        "提到派发可能重复，所以是 at-least-once"
-      ],
-      "traps": [
-        "选 2PC"
-      ],
-      "pushback": "你自己设计订单服务时，在哪一步也该用这个模式？",
-      "diff": 2
-    },
-    {
-      "id": "tmpr-10",
-      "kind": "why",
-      "stage": "concept",
-      "scene": "面试官：你在设计通知系统（发推送、短信、邮件，失败要重试）。既然 Temporal 有重试和持久化，为什么不直接用 Temporal 来发每一条通知？",
-      "ask": "给出你的判断，以及什么情况下你会改主意。",
-      "answer": "每条通知基本是一个独立的单步任务：发出去、失败重试、超过次数进死信。一个队列（SQS/Kafka）+ worker 就能做，而且这道题考的恰恰是投递、重试、限流和死信这些机制，把它们藏进一个 Temporal 方框等于跳过了题目的核心。Temporal 的价值在多步、有依赖、要长时间等待或需要从中途恢复的流程。如果需求变成「先发推送，24 小时没打开再发短信，再没反应转人工」这种多步带等待的流程，就值得上 Temporal。另外要提醒：不是每个面试官都允许直接用 Temporal。",
-      "must": [
-        "指出单步独立任务用队列 + worker 就够，Temporal 是过度设计",
-        "指出这道题考的就是投递/重试机制，用 Temporal 会把核心藏起来",
-        "给出改主意的条件：多步、有依赖、长时间等待、要中途恢复"
-      ],
-      "bonus": [
-        "举出具体的多步升级例子（推送 → 等 24 小时 → 短信）"
-      ],
-      "traps": [
-        "说 Temporal 可以替代 Kafka 做高吞吐事件流"
-      ],
-      "pushback": "每秒 50 万条点击事件要实时聚合，能用 Temporal 吗？",
-      "diff": 2
-    },
-    {
-      "id": "tmpr-11",
-      "kind": "pick",
-      "stage": "concept",
-      "scene": "面试官：视频平台的处理流程里有三类 Activity：调用支付扣费（要跑在隔离的合规环境里）、GPU 转码（每段几分钟）、发通知邮件（量大但很轻）。Workflow 和这些 Activity 怎么部署？",
-      "ask": "选一个方案，并说清它为什么胜过其它几个。",
-      "options": [
-        {"id": "a", "text": "所有 Workflow 和 Activity 都注册在同一个 worker 进程里，用同一个任务队列", "tier": "good", "why": "简单场景完全可以，但这里 GPU 机器会被邮件占满、支付代码要跑在每台机器上，隔离和扩容都做不到"},
-        {"id": "b", "text": "每类 Activity 用自己的任务队列和 worker 池：payments 在隔离环境，transcode 在 GPU 机器，email 在普通小机器", "tier": "great", "why": "Matching 只按队列名派活，各池按自己的负载独立扩缩，支付隔离满足合规"},
-        {"id": "c", "text": "每类 Activity 各部署一套独立的 Temporal 集群", "tier": "bad", "why": "一个 Workflow 要跨集群协调，多三套集群的运维成本，隔离用任务队列就够"},
-        {"id": "d", "text": "Workflow 用 Temporal，Activity 改成往 Kafka 发消息由各服务自己消费", "tier": "bad", "why": "丢掉了 Activity 的结果记录、超时和重试，Workflow 又得自己追踪每步有没有完成"}
-      ],
-      "correct": "b",
-      "answer": "按 Activity 类型拆任务队列和 worker 池。任务队列只是一个名字，Matching 把任务交给轮询这个名字的 worker，并不关心它们部署在哪。这样 GPU 转码只在 GPU 机器上跑、按转码积压扩容；支付 Activity 只部署在隔离的合规环境；邮件用便宜的小机器按量扩。代价是要管理多个 worker 部署；如果没有这些差异，一个进程同时跑 Workflow 和 Activity 也完全可以。",
-      "must": [
-        "说明任务队列按名字派活，不同 Activity 可以由不同 worker 池执行",
-        "说出拆分的具体收益：GPU/合规隔离、各池按自己的负载独立扩缩",
-        "承认没有差异时单进程即可，拆分有运维代价"
-      ],
-      "bonus": [
-        "提到热门任务队列可以在 Matching 里分区提高吞吐"
-      ],
-      "traps": [
-        "认为 Temporal 服务端会执行 Activity 代码"
-      ],
-      "pushback": "转码积压了 10 万段，但支付队列很空，你的扩容信号从哪来？",
-      "diff": 2
-    },
-    {
-      "id": "tmpr-12",
-      "kind": "write",
-      "stage": "concept",
-      "scene": "面试官：你说要用 Temporal。说说你会在哪些情况下明确不用它？",
-      "ask": "写出 3 条不该用 Temporal（或要格外小心）的情况，每条说清用什么替代或要补什么。",
-      "answer": "①单个独立的后台任务（发一封邮件、生成一张缩略图）：队列 + worker 更简单。②高吞吐的流式处理（点击流聚合、日志管道）：用 Kafka/Flink 这类流处理系统，Temporal 不是事件流平台。③面试题本身就是让你设计编排/工作流引擎时：直接放一个 Temporal 方框会跳过题目核心，要自己讲清状态持久化、定时器、重试和恢复。另外即使用了，外部副作用仍然要幂等，Workflow 代码不能直接做数据库查询和外部调用。",
-      "must": [
-        "单步独立任务 → 队列",
-        "高吞吐流处理 → Kafka/流处理系统",
-        "题目要你设计编排本身时不能直接用一个方框带过",
-        "提到用了也要幂等/确定性约束（任意一条即可）"
-      ],
-      "bonus": [
-        "提到判断信号：自己开始写状态机、重试和恢复逻辑时才上 Temporal"
-      ],
-      "traps": [
-        "说 Temporal 什么异步场景都适合"
-      ],
-      "pushback": "你怎么跟面试官确认这道题允许用 Temporal？",
-      "diff": 1
+     "id": "d",
+     "text": "把整个流程放进一个 Kafka consumer，处理完一步就 commit offset",
+     "tier": "bad",
+     "why": "Kafka 适合流式处理，不适合一条消息要「挂起」好几天等外部事件，也没有定时器和每个流程的状态"
     }
-  ],
-  "sandboxes": [
+   ],
+   "correct": "c",
+   "answer": "选 Temporal Workflow。扣款、锁库存、叫快递都是 Activity，完成后结果写进持久化的 Event History；worker 崩了，另一台 worker 从头重放 Workflow，已完成的 Activity 直接返回记录下的结果，不会再扣一次。等送达不需要进程挂着：Workflow 停在 waitUntilDelivered，承运商 webhook 发 Signal 写进历史再唤醒它。方案 b 也能做对，但等于自己造状态机、重试和定时器；Temporal 的代价是 Workflow 代码必须确定、Activity 仍要幂等，以及多运维一套集群。",
+   "must": [
+    "说明崩溃恢复靠 Event History + 重放，已完成的 Activity 不会重新执行",
+    "说明长时间等待不占 worker（Signal/持久定时器），而不是进程挂着轮询",
+    "指出自建方案的问题是在手写工作流引擎，并说出 Temporal 的代价（确定性、幂等、运维）"
+   ],
+   "bonus": [
+    "提到 Activity 仍然要幂等，因为「执行成功但没来得及记录」时会被重试"
+   ],
+   "traps": [
+    "说用了 Temporal 就保证 exactly-once，不需要幂等",
+    "认为等待送达期间 worker 要一直开着"
+   ],
+   "pushback": "如果面试官说「不许用 Temporal，你自己设计这套东西」，你会拆成哪几个组件？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-02",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人的 Workflow 代码：\nfunction processOrder(order):\n  chargeCustomer(order)\n  if System.currentTime() < 17:00: requestSameDayPickup(order)\n  else: requestNextDayPickup(order)\n  stock = db.query(\"select qty from inventory ...\")\n  if stock < 10: notifyRestock()",
+   "ask": "指出这段 Workflow 代码的坑，说清会在什么时候出事、出什么事，怎么改。",
+   "answer": "Workflow 会被重放，所以必须确定。①直接读机器时钟：16:59 第一次执行走了当日取件，崩溃后 17:03 重放时走了次日分支，和历史里记录的「当日取件已完成」对不上，重放失败（非确定性错误）。要用 SDK 提供的 Workflow 时间（记录在历史里，重放时返回同一个值）。②在 Workflow 里直接查数据库：重放时库存已经变了，分支又会不同，而且这是外部调用。应该把查询放进 Activity，结果记进历史，重放时返回同一个结果。",
+   "must": [
+    "指出 Workflow 会被重放，代码必须确定",
+    "说明读系统时钟在重放时会走不同分支，与历史不符",
+    "说明数据库查询/外部调用要放进 Activity，时间用 SDK 的 Workflow 时间"
+   ],
+   "bonus": [
+    "举出其它非确定来源：随机数、UUID、遍历无序 map、直接读环境变量"
+   ],
+   "traps": [
+    "说只要加锁或重试就能解决",
+    "认为重放时会重新执行 Activity 所以不影响"
+   ],
+   "pushback": "Workflow 已经上线跑着几十万个实例，你要改它的分支逻辑，怎么不让老实例重放出错？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-03",
+   "kind": "flaw",
+   "stage": "concept",
+   "scene": "候选人说：「chargeCustomer 是一个 Activity，Temporal 会记录它的结果，重放时不会再调 Stripe，所以扣款天然只发生一次，不需要额外处理。」",
+   "ask": "这句话哪里不对？说出具体会出事的时刻、后果和修法。",
+   "answer": "重放不会重复执行「已记录完成」的 Activity，但存在一个窗口：Stripe 扣款成功了，worker 在把完成结果上报给 Temporal 之前崩溃（或者网络超时）。Temporal 没看到完成事件，会按重试策略再执行一次 Activity，Stripe 就被调了两次——重复扣款。修法是让 Activity 幂等：调用 Stripe 时带上幂等键（比如 orderId + 步骤名），重试时 Stripe 返回第一次的结果；写自家数据库的 Activity 也用唯一约束或「已处理」记录来去重。",
+   "must": [
+    "指出「外部调用成功但完成结果没来得及记录」的窗口，Temporal 会重试 Activity",
+    "后果：外部副作用执行两次（重复扣款）",
+    "修法：Activity 幂等，例如带幂等键调用支付"
+   ],
+   "bonus": [
+    "说明 Temporal 提供的是 at-least-once 的 Activity 执行"
+   ],
+   "traps": [
+    "说把 Activity 的重试次数设成 0 就安全了（失败就丢了，问题没解决）"
+   ],
+   "pushback": "如果下游接口不支持幂等键，你在 Activity 里怎么自己做去重？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-04",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：平台每天 100 万单，平均运输 3 天。现在的实现是：每个在途订单的 Workflow 每 30 分钟起一个 checkDelivered Activity 去查快递接口。承运商给的接口配额是 2,000 次/s。另一种方案是承运商送达时发 webhook，我们给 Workflow 发 Signal。",
+   "ask": "先复述，再算：①同时在途的 Workflow 有多少？②轮询方案每秒调多少次快递接口？③改成 Signal 后每秒多少个 Signal？说这些数字怎么改变设计。",
+   "answer": "①在途数 ≈ 每天 100 万单 × 3 天 = 300 万个 Workflow。②轮询：300 万 ÷ 1,800 秒 ≈ 1,700 次/s，已经吃掉配额的 85%，大促订单翻几倍就直接超配额；而且每次轮询都是一次定时器触发 + 一次 Activity，约 3 次状态推进，History 那边要多扛约 5,000 次/s 的写。③Signal：送达事件 = 每天 100 万次，平均约 12 次/s，峰值按 3 倍也才约 35 次/s，比轮询少约 50 倍。结论：用 Signal，负载跟「真正发生的事件」成正比，而不是跟在途订单数成正比；300 万个等待中的 Workflow 只占数据库空间，不占 worker。可以再加一个很长的定时器（比如 10 天）作为超时兜底。",
+   "must": [
+    "算出在途约 300 万个 Workflow",
+    "算出轮询约 1,700 次/s，并指出接近/超过配额、还额外放大 History 写入",
+    "算出 Signal 约十几到几十次/s，结论是负载与事件数成正比而不是与在途数成正比"
+   ],
+   "bonus": [
+    "提出 Signal + 长定时器做超时兜底",
+    "指出等待中的 Workflow 只占存储、不占 worker"
+   ],
+   "traps": [
+    "以为 300 万个等待的 Workflow 需要 300 万个 worker 线程",
+    "只说「轮询很浪费」不给数字"
+   ],
+   "pushback": "如果承运商的 webhook 偶尔会丢，你怎么在 Signal 方案里兜底？",
+   "diff": 2,
+   "num": {
+    "value": 1700,
+    "unit": "次/s（轮询调快递接口）",
+    "tol": 0.3,
+    "facts": [
+     "每天 100 万单，平均运输 3 天",
+     "每个在途订单每 30 分钟查一次"
+    ]
+   }
+  },
+  {
+   "id": "tmpr-05",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：大促后一周，承运商集中派送，峰值每秒 2,000 个包裹送达，每个送达都会 Signal 对应的 Workflow，然后执行一个 sendReviewEmail Activity，平均耗时 200 ms。每个 Activity worker 进程配置 100 个并发 Activity 槽。系统里同时有 300 万个还在等送达的 Workflow。",
+   "ask": "先算峰值时最少需要多少个 email Activity worker，再说 300 万个等待中的 Workflow 需要多少 worker、为什么。",
+   "answer": "按 Little 定律，同时在执行的 Activity 数 = 到达速率 × 耗时 = 2,000/s × 0.2 s = 400 个；每个 worker 100 槽，最少 4 个 worker，留 1.5–2 倍余量（邮件服务商抖动、worker 重启）准备 6–8 个。300 万个等待中的 Workflow 不需要 worker：它们停在等待点，状态在 History 的数据库里，只有事件到来时才产生 Workflow Task。所以 worker 数由就绪工作的速率决定，与在途 Workflow 数无关；后者决定的是数据库存储。另外如果邮件服务商有配额，要在 email 任务队列上限速，让多出来的任务排队，而不是加 worker。",
+   "must": [
+    "用速率 × 耗时算出约 400 个并发，得到最少约 4 个 worker 并留余量",
+    "说明等待中的 Workflow 不占 worker，只占存储",
+    "结论：worker 数跟就绪工作速率走，不跟在途数走"
+   ],
+   "bonus": [
+    "提到下游配额时用任务队列限速而不是加 worker",
+    "提到 email 用独立任务队列和 worker 池，不和支付抢资源"
+   ],
+   "traps": [
+    "按 300 万个 Workflow 去算 worker 数",
+    "忘了乘耗时，算成 2,000 ÷ 100 = 20 个 worker"
+   ],
+   "pushback": "邮件服务商突然变慢到每封 2 秒，你的 worker 数和队列会怎么变？",
+   "diff": 2,
+   "num": {
+    "value": 4,
+    "unit": "个 worker（最少）",
+    "tol": 0.3,
+    "facts": [
+     "峰值 2,000 个送达/s，每个触发一个 Activity",
+     "Activity 平均耗时 200 ms",
+     "每个 worker 100 个并发槽"
+    ]
+   }
+  },
+  {
+   "id": "tmpr-06",
+   "kind": "calc",
+   "stage": "concept",
+   "scene": "面试官：大促峰值每秒新下 1,000 单。每个订单 Workflow 在下单后的头一分钟里大约有 8 次状态推进（Workflow Task 完成、Activity 调度/完成等，每次在 History 里是一个多行事务）。自建 Temporal 用一台 Postgres 做持久化，压测约 2,500 次状态推进/s。同事提议把 Activity worker 从 20 台加到 100 台。每个 Workflow 的 Event History 大约 20 KB，平均存活 4 天。",
+   "ask": "先复述，再算：①峰值每秒多少次状态推进？②Postgres 差多少？③加 worker 有没有用？④在途 Workflow 的历史大约占多少存储？",
+   "answer": "①1,000 单/s × 8 = 8,000 次状态推进/s。②单台 Postgres 2,500/s，差 3 倍多，延迟会飙升、任务积压。③加 worker 没用：worker 只是执行代码，每次状态推进都要由 History 服务写进持久化层，瓶颈在 History 和它的数据库；要扩 History 实例（它们分摊固定数量的 History Shard），并把持久化换成可水平扩的 Cassandra（或用托管服务）。④在途数 ≈ 平均每秒新单 × 4 天；按全天平均约 300 单/s 算 ≈ 300 × 86,400 × 4 ≈ 1 亿个，× 20 KB ≈ 2 TB 量级（关闭后的历史还要按保留期另算）。数量级比精确值重要。",
+   "must": [
+    "算出约 8,000 次状态推进/s，并指出单台 Postgres 差约 3 倍",
+    "明确说加 worker 没用，瓶颈在 History/持久化层",
+    "给出扩法：加 History 实例 + 可水平扩展的持久化（Cassandra/托管）",
+    "估出在途历史的存储在 TB 量级并说明依据"
+   ],
+   "bonus": [
+    "提到 History Shard 数在建集群时定死，实例可以加但分片数要预留",
+    "提到关闭 Workflow 的历史保留期也影响存储"
+   ],
+   "traps": [
+    "以为加 worker 能解决状态推进慢",
+    "存储按峰值 1,000 单/s × 4 天算，夸大三倍还不说明假设"
+   ],
+   "pushback": "如果换 Cassandra 也不想运维，还有什么选项？各自代价是什么？",
+   "diff": 3,
+   "num": {
+    "value": 8000,
+    "unit": "次状态推进/s",
+    "tol": 0.25,
+    "facts": [
+     "峰值每秒新下 1,000 单",
+     "每单头一分钟约 8 次状态推进"
+    ]
+   }
+  },
+  {
+   "id": "tmpr-07",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：订单 Workflow 走到「等包裹送达」这一步。送达可能是明天，也可能是一周后，偶尔包裹会丢、永远等不到。这一步你怎么写？",
+   "ask": "选一个方案，并说清它为什么胜过其它几个。",
+   "options": [
     {
-      "id": "tmpr-sb1",
-      "kind": "flow",
-      "title": "大促后的送达洪峰",
-      "brief": "订单流程跑在自建 Temporal 上：承运商 webhook 把送达事件 Signal 给 Workflow，Workflow 再调 sendReviewEmail。持久化是一台 Postgres。大促后一周送达量和订单流程推进都是平时的 10 倍。同事的第一反应是多加 worker。把系统改到能扛住 ×10，不超预算、没有单点故障。",
-      "facts": [
-        "平时：送达 Signal 200/s，Workflow Task 400/s，其余状态推进 800/s，评价邮件 200 封/s",
-        "大促 ×10；同时在途约 300 万个 Workflow（只占存储）",
-        "单台 Postgres 约 2,000 次状态推进/s；每个 History 实例约 2,500/s",
-        "邮件服务商配额 1,000 封/s；评价邮件晚几分钟发没关系",
-        "月预算 $12K"
-      ],
-      "target": 10,
-      "budget": 12000,
-      "classes": [
-        {"id": "signal", "label": "送达 Signal", "rate": 200, "path": ["carriers", "gw", "fe", "hist", "pg", "cass"]},
-        {"id": "wft", "label": "Workflow Task", "rate": 400, "path": ["fe", "match", "wf", "hist", "pg", "cass"]},
-        {"id": "other", "label": "其余状态推进", "rate": 800, "path": ["fe", "hist", "pg", "cass"]},
-        {"id": "email", "label": "评价邮件 Activity", "rate": 200, "path": ["fe", "match", "rl", "actw", "ses"]}
-      ],
-      "nodes": [
-        {"id": "carriers", "type": "client", "label": "承运商 webhook", "x": 0, "y": 1},
-        {"id": "gw", "type": "lb", "label": "Webhook 入口", "x": 1, "y": 1, "n": 2, "cap": 20000, "max": 10, "cost": 200, "note": "收 webhook、验签后调用 SignalWorkflow"},
-        {"id": "fe", "type": "service", "label": "Temporal Frontend", "x": 2, "y": 1, "n": 2, "cap": 10000, "max": 10, "cost": 300, "note": "无状态入口，客户端和 worker 都连它"},
-        {"id": "hist", "type": "service", "label": "History 服务", "x": 3, "y": 0, "n": 2, "cap": 2500, "max": 16, "cost": 400, "capNote": "每个实例约 2,500 次状态推进/s", "note": "History Shard 数建集群时定死（比如 512），实例可以加，分片在实例间迁移"},
-        {"id": "pg", "type": "db", "label": "Postgres 持久化", "x": 5, "y": 0, "n": 1, "cap": 2000, "max": 1, "cost": 3000, "capNote": "每次状态推进 = Event History + Mutable State + 内部任务一起提交的多行事务，单主约 2,000 次/s，不能水平扩"},
-        {"id": "cass", "type": "db", "label": "Cassandra 持久化", "x": 6, "y": 0, "off": true, "n": 3, "cap": 3000, "max": 12, "cost": 700, "capNote": "每个节点约 3,000 次状态推进/s，可以水平扩"},
-        {"id": "match", "type": "service", "label": "Matching（任务队列）", "x": 3, "y": 2, "n": 2, "cap": 4000, "max": 10, "cost": 300, "note": "任务队列可以分区，分摊到多个实例"},
-        {"id": "wf", "type": "service", "label": "Workflow worker", "x": 4, "y": 1, "n": 2, "cap": 500, "max": 40, "cost": 150, "note": "sticky 缓存命中时每台约 500 个 Workflow Task/s"},
-        {"id": "rl", "type": "gate", "label": "email 队列限速", "x": 4, "y": 2, "off": true, "n": 2, "cap": 100000, "max": 2, "admit": 900, "cost": 0, "note": "Matching 按任务队列限速，超出的任务在队列里排队，邮件晚几分钟发"},
-        {"id": "actw", "type": "service", "label": "Email Activity worker", "x": 5, "y": 2, "n": 2, "cap": 250, "max": 40, "cost": 150, "capNote": "每台 50 个并发槽 × 每封 200 ms ≈ 250 封/s"},
-        {"id": "ses", "type": "service", "label": "邮件服务商", "x": 6, "y": 2, "n": 1, "cap": 1000, "max": 1, "ha": true, "cost": 0, "capNote": "外部配额 1,000 封/s，超出直接被拒"}
-      ],
-      "upgrades": [
-        {"id": "cass", "label": "持久化换成 Cassandra 集群", "desc": "Temporal 支持的可水平扩展存储，按节点加容量", "on": ["cass"], "off": ["pg"], "cost": 1000, "excl": ["bigpg", "pgha"]},
-        {"id": "bigpg", "label": "Postgres 换最大规格机器", "desc": "纵向扩容，单机状态推进提到约 4,000 次/s", "set": {"pg": {"cap": 4000}}, "cost": 3000, "excl": ["cass"]},
-        {"id": "pgha", "label": "Postgres 主备自动切换", "desc": "主库挂了几秒内切到备库", "set": {"pg": {"ha": true}}, "cost": 3000, "excl": ["cass"]},
-        {"id": "rl", "label": "email 任务队列限速 900/s", "desc": "让邮件在队列里排队，不超服务商配额", "on": ["rl"]},
-        {"id": "quota", "label": "向邮件服务商买 3 倍配额", "desc": "配额提到 3,000 封/s", "set": {"ses": {"cap": 3000}}, "cost": 5000}
-      ],
-      "rubric": {
-        "answer": "先按 ×10 看状态推进：Signal 2,000 + Workflow Task 4,000 + 其余 8,000 = 1.4 万次/s，单台 Postgres 只有 2,000，差 7 倍；它不能水平扩，换最大机器也只到 4,000，所以把持久化换成 Cassandra，1.4 万 ÷ 3,000 ≈ 5 个节点。History 实例 1.4 万 ÷ 2,500 ≈ 6 台。加 worker 解决不了这里——worker 只执行代码，状态推进全落在 History 和数据库上。worker 按就绪工作算：Workflow Task 4,000/s ÷ 500 = 8 台；300 万个在途 Workflow 不占 worker。邮件 ×10 是 2,000 封/s，超过服务商 1,000 的配额，评价邮件可以晚发，所以在 email 任务队列上限速 900/s，email worker 只要 900 ÷ 250 ≈ 4 台，比买配额便宜。Frontend 1.6 万/s 两台够，Matching 6,000/s 两台够。总成本约 $10K。",
-        "must": [
-          "算出 ×10 状态推进约 1.4 万次/s，远超单台 Postgres 2,000，指出纵向扩容到顶也不够，要换可水平扩展的持久化并算出节点数",
-          "明确说加 worker 解决不了状态推进瓶颈，要扩 History 实例（约 6 台）",
-          "按就绪工作算 worker 数（Workflow Task 4,000/s ÷ 500 ≈ 8），并指出在途的 300 万个 Workflow 不占 worker",
-          "邮件 2,000/s 超配额：用任务队列限速让邮件排队（或说明买配额的代价），并据此算 email worker 数"
-        ],
-        "traps": [
-          "把 Workflow worker 和 Email worker 加到几十台，以为能解决延迟",
-          "以为 Postgres 换大机器就能扛住 10 倍"
-        ]
-      }
+     "id": "a",
+     "text": "Workflow 里 sleep 固定 5 天，醒来就当作已送达，发评价邮件",
+     "tier": "good",
+     "why": "持久定时器不占 worker，但送达时间不固定，早到的要多等、晚到的会在没送达时就发邮件"
+    },
+    {
+     "id": "b",
+     "text": "写一个 Activity，在里面阻塞等待承运商的 webhook 回调，等到为止",
+     "tier": "bad",
+     "why": "Activity 一挂就是好几天，长期占住 worker 的并发槽；worker 重启这个 Activity 就要重来"
+    },
+    {
+     "id": "c",
+     "text": "等承运商 webhook 发来的 Signal，同时挂一个 14 天的定时器；先到哪个走哪条分支",
+     "tier": "great",
+     "why": "送达即唤醒、不占 worker；定时器兜底处理丢件和 webhook 丢失，超时走人工/补查分支"
+    },
+    {
+     "id": "d",
+     "text": "Workflow 里每分钟调一次查询 Activity，循环直到送达",
+     "tier": "bad",
+     "why": "每单每分钟一次 Activity，几百万在途订单就是几万次/s 的外部调用和状态推进，历史也会无限变长"
     }
-  ]
+   ],
+   "correct": "c",
+   "answer": "等 Signal + 超时定时器。承运商 webhook 把送达事件作为 Signal 写进历史并唤醒 Workflow，等待期间没有任何进程挂着；同时挂一个持久定时器（比如 14 天），如果先到期说明丢件或 webhook 丢了，走补查快递接口或人工处理的分支。固定 sleep 不准，阻塞式 Activity 占槽位，短间隔轮询把负载放大到和在途订单数成正比。",
+   "must": [
+    "说明 Signal 让外部事件唤醒 Workflow，等待期间不占 worker",
+    "说明定时器做超时兜底，处理永远等不到的情况",
+    "说出至少一个其它方案的具体问题（固定 sleep 不准 / Activity 长期占槽 / 轮询负载随在途数增长）"
+   ],
+   "bonus": [
+    "提到长时间循环会让 Event History 变长，需要 continue-as-new 之类的手段"
+   ],
+   "traps": [
+    "认为定时器到期前 worker 要一直开着"
+   ],
+   "pushback": "如果 Signal 在 Workflow 走到等待点之前就到了，会丢吗？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-08",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：worker A 执行订单 Workflow，扣款和锁库存都完成了，正准备叫快递时机器断电。worker B 接手。B 内存里什么都没有，它凭什么知道前两步做过了？为什么不会再扣一次款？",
+   "ask": "解释恢复的机制，并说出这个机制成立的前提。",
+   "answer": "B 不恢复 A 的进程，而是从头重放 Workflow 代码。每遇到一次 Activity 调用，框架先查 Event History：ChargeCustomerCompleted、ReserveInventoryCompleted 已经在里面，就直接返回当时记录的结果（paymentId、reservationId），不会真的调用 Stripe；走到 requestShipment 时历史里没有完成记录，才真正执行并记录结果。前提有两个：Workflow 代码确定，同样的历史一定走同样的分支；Activity 幂等，因为「执行成功但没来得及记录」时仍会被重试。平时 Temporal 会把 Workflow 缓存在原 worker 上（sticky execution）避免每次全量重放，但缓存只是性能优化，正确性靠历史。",
+   "must": [
+    "说清重放：从头执行 Workflow，已记录完成的 Activity 直接返回历史结果",
+    "前提一：Workflow 代码必须确定",
+    "前提二：Activity 仍需幂等（完成未记录时会重试）"
+   ],
+   "bonus": [
+    "提到 sticky execution / Workflow 缓存只是优化，丢了可以从历史重建"
+   ],
+   "traps": [
+    "说 Temporal 会保存进程内存快照并恢复",
+    "说重放时会把所有 Activity 再执行一遍"
+   ],
+   "pushback": "一个 Workflow 跑了一年、历史有几十万个事件，重放会很慢，怎么办？",
+   "diff": 1
+  },
+  {
+   "id": "tmpr-09",
+   "kind": "quiz",
+   "stage": "concept",
+   "scene": "面试官：Activity 完成后，History 服务把 Event History、Mutable State 和一个 Transfer Task 放在同一个事务里提交，之后由后台处理器把 Transfer Task 发给 Matching 服务。这本质上是哪种模式？",
+   "ask": "选出正确答案，并用一句话说明它防住了什么故障。",
+   "options": [
+    {
+     "id": "a",
+     "text": "两阶段提交（2PC）",
+     "tier": "bad",
+     "why": "没有跨多个参与者的协调者投票，只是单库事务"
+    },
+    {
+     "id": "b",
+     "text": "事务性发件箱（transactional outbox）",
+     "tier": "great",
+     "why": "状态和「要发出去的任务」在同一个事务里落盘，崩溃后后台处理器仍能把任务发出去"
+    },
+    {
+     "id": "c",
+     "text": "Saga 补偿",
+     "tier": "bad",
+     "why": "Saga 是业务层多步操作失败后的补偿，不是这里的内部派发机制"
+    },
+    {
+     "id": "d",
+     "text": "读写分离",
+     "tier": "bad",
+     "why": "和读副本无关"
+    }
+   ],
+   "correct": "b",
+   "answer": "事务性发件箱。如果先更新状态、再直接调 Matching 派发任务，两步之间崩溃就会出现「状态说要跑下一步，但任务永远没发出去」；把 Transfer Task 和状态写进同一个事务，提交了就一定有一条待派发记录，后台处理器重启后会把它发出去（可能重复，所以下游要能容忍）。持久定时器也是同一套机制（Timer Task）。",
+   "must": [
+    "选事务性发件箱",
+    "说明它防的是「状态已提交但下一步任务没派发出去」的崩溃窗口"
+   ],
+   "bonus": [
+    "提到派发可能重复，所以是 at-least-once"
+   ],
+   "traps": [
+    "选 2PC"
+   ],
+   "pushback": "你自己设计订单服务时，在哪一步也该用这个模式？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-10",
+   "kind": "why",
+   "stage": "concept",
+   "scene": "面试官：你在设计通知系统（发推送、短信、邮件，失败要重试）。既然 Temporal 有重试和持久化，为什么不直接用 Temporal 来发每一条通知？",
+   "ask": "给出你的判断，以及什么情况下你会改主意。",
+   "answer": "每条通知基本是一个独立的单步任务：发出去、失败重试、超过次数进死信。一个队列（SQS/Kafka）+ worker 就能做，而且这道题考的恰恰是投递、重试、限流和死信这些机制，把它们藏进一个 Temporal 方框等于跳过了题目的核心。Temporal 的价值在多步、有依赖、要长时间等待或需要从中途恢复的流程。如果需求变成「先发推送，24 小时没打开再发短信，再没反应转人工」这种多步带等待的流程，就值得上 Temporal。另外要提醒：不是每个面试官都允许直接用 Temporal。",
+   "must": [
+    "指出单步独立任务用队列 + worker 就够，Temporal 是过度设计",
+    "指出这道题考的就是投递/重试机制，用 Temporal 会把核心藏起来",
+    "给出改主意的条件：多步、有依赖、长时间等待、要中途恢复"
+   ],
+   "bonus": [
+    "举出具体的多步升级例子（推送 → 等 24 小时 → 短信）"
+   ],
+   "traps": [
+    "说 Temporal 可以替代 Kafka 做高吞吐事件流"
+   ],
+   "pushback": "每秒 50 万条点击事件要实时聚合，能用 Temporal 吗？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-11",
+   "kind": "pick",
+   "stage": "concept",
+   "scene": "面试官：视频平台的处理流程里有三类 Activity：调用支付扣费（要跑在隔离的合规环境里）、GPU 转码（每段几分钟）、发通知邮件（量大但很轻）。Workflow 和这些 Activity 怎么部署？",
+   "ask": "选一个方案，并说清它为什么胜过其它几个。",
+   "options": [
+    {
+     "id": "a",
+     "text": "所有 Workflow 和 Activity 都注册在同一个 worker 进程里，用同一个任务队列",
+     "tier": "good",
+     "why": "简单场景完全可以，但这里 GPU 机器会被邮件占满、支付代码要跑在每台机器上，隔离和扩容都做不到"
+    },
+    {
+     "id": "b",
+     "text": "每类 Activity 用自己的任务队列和 worker 池：payments 在隔离环境，transcode 在 GPU 机器，email 在普通小机器",
+     "tier": "great",
+     "why": "Matching 只按队列名派活，各池按自己的负载独立扩缩，支付隔离满足合规"
+    },
+    {
+     "id": "c",
+     "text": "每类 Activity 各部署一套独立的 Temporal 集群",
+     "tier": "bad",
+     "why": "一个 Workflow 要跨集群协调，多三套集群的运维成本，隔离用任务队列就够"
+    },
+    {
+     "id": "d",
+     "text": "Workflow 用 Temporal，Activity 改成往 Kafka 发消息由各服务自己消费",
+     "tier": "bad",
+     "why": "丢掉了 Activity 的结果记录、超时和重试，Workflow 又得自己追踪每步有没有完成"
+    }
+   ],
+   "correct": "b",
+   "answer": "按 Activity 类型拆任务队列和 worker 池。任务队列只是一个名字，Matching 把任务交给轮询这个名字的 worker，并不关心它们部署在哪。这样 GPU 转码只在 GPU 机器上跑、按转码积压扩容；支付 Activity 只部署在隔离的合规环境；邮件用便宜的小机器按量扩。代价是要管理多个 worker 部署；如果没有这些差异，一个进程同时跑 Workflow 和 Activity 也完全可以。",
+   "must": [
+    "说明任务队列按名字派活，不同 Activity 可以由不同 worker 池执行",
+    "说出拆分的具体收益：GPU/合规隔离、各池按自己的负载独立扩缩",
+    "承认没有差异时单进程即可，拆分有运维代价"
+   ],
+   "bonus": [
+    "提到热门任务队列可以在 Matching 里分区提高吞吐"
+   ],
+   "traps": [
+    "认为 Temporal 服务端会执行 Activity 代码"
+   ],
+   "pushback": "转码积压了 10 万段，但支付队列很空，你的扩容信号从哪来？",
+   "diff": 2
+  },
+  {
+   "id": "tmpr-12",
+   "kind": "write",
+   "stage": "concept",
+   "scene": "面试官：你说要用 Temporal。说说你会在哪些情况下明确不用它？",
+   "ask": "写出 3 条不该用 Temporal（或要格外小心）的情况，每条说清用什么替代或要补什么。",
+   "answer": "①单个独立的后台任务（发一封邮件、生成一张缩略图）：队列 + worker 更简单。②高吞吐的流式处理（点击流聚合、日志管道）：用 Kafka/Flink 这类流处理系统，Temporal 不是事件流平台。③面试题本身就是让你设计编排/工作流引擎时：直接放一个 Temporal 方框会跳过题目核心，要自己讲清状态持久化、定时器、重试和恢复。另外即使用了，外部副作用仍然要幂等，Workflow 代码不能直接做数据库查询和外部调用。",
+   "must": [
+    "单步独立任务 → 队列",
+    "高吞吐流处理 → Kafka/流处理系统",
+    "题目要你设计编排本身时不能直接用一个方框带过",
+    "提到用了也要幂等/确定性约束（任意一条即可）"
+   ],
+   "bonus": [
+    "提到判断信号：自己开始写状态机、重试和恢复逻辑时才上 Temporal"
+   ],
+   "traps": [
+    "说 Temporal 什么异步场景都适合"
+   ],
+   "pushback": "你怎么跟面试官确认这道题允许用 Temporal？",
+   "diff": 1
+  }
+ ],
+ "sandboxes": [
+  {
+   "id": "tmpr-sb1",
+   "kind": "flow",
+   "title": "大促后的送达洪峰",
+   "brief": "订单流程跑在自建 Temporal 上：承运商 webhook 把送达事件 Signal 给 Workflow，Workflow 再调 sendReviewEmail。持久化是一台 Postgres。大促后一周送达量和订单流程推进都是平时的 10 倍。同事的第一反应是多加 worker。把系统改到能扛住 ×10，不超预算、没有单点故障。",
+   "facts": [
+    "平时：送达 Signal 200/s，Workflow Task 400/s，其余状态推进 800/s，评价邮件 200 封/s",
+    "大促 ×10；同时在途约 300 万个 Workflow（只占存储）",
+    "单台 Postgres 约 2,000 次状态推进/s；每个 History 实例约 2,500/s",
+    "邮件服务商配额 1,000 封/s；评价邮件晚几分钟发没关系",
+    "月预算 $6.9K（AWS 价）/ $10K（GCP 价）"
+   ],
+   "target": 10,
+   "budget": 6900,
+   "classes": [
+    {
+     "id": "signal",
+     "label": "送达 Signal",
+     "rate": 200,
+     "path": [
+      "carriers",
+      "gw",
+      "fe",
+      "hist",
+      "pg",
+      "cass"
+     ]
+    },
+    {
+     "id": "wft",
+     "label": "Workflow Task",
+     "rate": 400,
+     "path": [
+      "fe",
+      "match",
+      "wf",
+      "hist",
+      "pg",
+      "cass"
+     ]
+    },
+    {
+     "id": "other",
+     "label": "其余状态推进",
+     "rate": 800,
+     "path": [
+      "fe",
+      "hist",
+      "pg",
+      "cass"
+     ]
+    },
+    {
+     "id": "email",
+     "label": "评价邮件 Activity",
+     "rate": 200,
+     "path": [
+      "fe",
+      "match",
+      "rl",
+      "actw",
+      "ses"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "carriers",
+     "type": "client",
+     "label": "承运商 webhook",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "Webhook 入口",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 20000,
+     "max": 10,
+     "cost": 128,
+     "note": "收 webhook、验签后调用 SignalWorkflow",
+     "cost0": 200,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "fe",
+     "type": "service",
+     "label": "Temporal Frontend",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 10000,
+     "max": 10,
+     "cost": 252,
+     "note": "无状态入口，客户端和 worker 都连它",
+     "cost0": 300,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "hist",
+     "type": "service",
+     "label": "History 服务",
+     "x": 3,
+     "y": 0,
+     "n": 2,
+     "cap": 2500,
+     "max": 16,
+     "cost": 252,
+     "capNote": "每个实例约 2,500 次状态推进/s",
+     "note": "History Shard 数建集群时定死（比如 512），实例可以加，分片在实例间迁移",
+     "cost0": 400,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "pg",
+     "type": "db",
+     "label": "Postgres 持久化",
+     "x": 5,
+     "y": 0,
+     "n": 1,
+     "cap": 2000,
+     "max": 1,
+     "cost": 770,
+     "capNote": "每次状态推进 = Event History + Mutable State + 内部任务一起提交的多行事务，单主约 2,000 次/s，不能水平扩",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "cass",
+     "type": "db",
+     "label": "Cassandra 持久化",
+     "x": 6,
+     "y": 0,
+     "off": true,
+     "n": 3,
+     "cap": 3000,
+     "max": 12,
+     "cost": 250,
+     "capNote": "每个节点约 3,000 次状态推进/s，可以水平扩",
+     "cost0": 700,
+     "svc": "kv.node",
+     "costG": 560
+    },
+    {
+     "id": "match",
+     "type": "service",
+     "label": "Matching（任务队列）",
+     "x": 3,
+     "y": 2,
+     "n": 2,
+     "cap": 4000,
+     "max": 10,
+     "cost": 252,
+     "note": "任务队列可以分区，分摊到多个实例",
+     "cost0": 300,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "wf",
+     "type": "service",
+     "label": "Workflow worker",
+     "x": 4,
+     "y": 1,
+     "n": 2,
+     "cap": 500,
+     "max": 40,
+     "cost": 128,
+     "note": "sticky 缓存命中时每台约 500 个 Workflow Task/s",
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "rl",
+     "type": "gate",
+     "label": "email 队列限速",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "cap": 100000,
+     "max": 2,
+     "admit": 900,
+     "cost": 0,
+     "note": "Matching 按任务队列限速，超出的任务在队列里排队，邮件晚几分钟发",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "actw",
+     "type": "service",
+     "label": "Email Activity worker",
+     "x": 5,
+     "y": 2,
+     "n": 2,
+     "cap": 250,
+     "max": 40,
+     "cost": 128,
+     "capNote": "每台 50 个并发槽 × 每封 200 ms ≈ 250 封/s",
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "ses",
+     "type": "service",
+     "label": "邮件服务商",
+     "x": 6,
+     "y": 2,
+     "n": 1,
+     "cap": 1000,
+     "max": 1,
+     "ha": true,
+     "cost": 0,
+     "capNote": "外部配额 1,000 封/s，超出直接被拒",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "cass",
+     "label": "持久化换成 Cassandra 集群",
+     "desc": "Temporal 支持的可水平扩展存储，按节点加容量",
+     "on": [
+      "cass"
+     ],
+     "off": [
+      "pg"
+     ],
+     "cost": 360,
+     "excl": [
+      "bigpg",
+      "pgha"
+     ],
+     "cost0": 1000,
+     "costG": 800
+    },
+    {
+     "id": "bigpg",
+     "label": "Postgres 换最大规格机器",
+     "desc": "纵向扩容，单机状态推进提到约 4,000 次/s",
+     "set": {
+      "pg": {
+       "cap": 4000
+      }
+     },
+     "cost": 770,
+     "excl": [
+      "cass"
+     ],
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "pgha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "pg": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "excl": [
+      "cass"
+     ],
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "rl",
+     "label": "email 任务队列限速 900/s",
+     "desc": "让邮件在队列里排队，不超服务商配额",
+     "on": [
+      "rl"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "quota",
+     "label": "向邮件服务商买 3 倍配额",
+     "desc": "配额提到 3,000 封/s",
+     "set": {
+      "ses": {
+       "cap": 3000
+      }
+     },
+     "cost": 5000,
+     "cost0": 5000,
+     "costG": 5000
+    }
+   ],
+   "rubric": {
+    "answer": "先按 ×10 看状态推进：Signal 2,000 + Workflow Task 4,000 + 其余 8,000 = 1.4 万次/s，单台 Postgres 只有 2,000，差 7 倍；它不能水平扩，换最大机器也只到 4,000，所以把持久化换成 Cassandra，1.4 万 ÷ 3,000 ≈ 5 个节点。History 实例 1.4 万 ÷ 2,500 ≈ 6 台。加 worker 解决不了这里——worker 只执行代码，状态推进全落在 History 和数据库上。worker 按就绪工作算：Workflow Task 4,000/s ÷ 500 = 8 台；300 万个在途 Workflow 不占 worker。邮件 ×10 是 2,000 封/s，超过服务商 1,000 的配额，评价邮件可以晚发，所以在 email 任务队列上限速 900/s，email worker 只要 900 ÷ 250 ≈ 4 台（4 台 × $128 ≈ $512），比买 3 倍配额的 $5,000 便宜。Frontend 1.6 万/s 两台够，Matching 6,000/s 两台够。总成本约 $5.9K（GCP 约 $8.5K，含换 Cassandra 的迁移费 $360 / GCP $800），在预算 $6.9K（AWS 价）/ $10K（GCP 价）以内。",
+    "must": [
+     "算出 ×10 状态推进约 1.4 万次/s，远超单台 Postgres 2,000，指出纵向扩容到顶也不够，要换可水平扩展的持久化并算出节点数",
+     "明确说加 worker 解决不了状态推进瓶颈，要扩 History 实例（约 6 台）",
+     "按就绪工作算 worker 数（Workflow Task 4,000/s ÷ 500 ≈ 8），并指出在途的 300 万个 Workflow 不占 worker",
+     "邮件 2,000/s 超配额：用任务队列限速让邮件排队（或说明买配额的代价），并据此算 email worker 数"
+    ],
+    "traps": [
+     "把 Workflow worker 和 Email worker 加到几十台，以为能解决延迟",
+     "以为 Postgres 换大机器就能扛住 10 倍"
+    ]
+   },
+   "budget0": 12000,
+   "budgetG": 10000
+  }
+ ]
 }

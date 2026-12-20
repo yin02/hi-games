@@ -431,43 +431,242 @@
     "一台 8 vCPU 判题机约 8 份提交/s",
     "高峰持续十几秒，约 1 万份提交",
     "排行榜现算：GROUP BY 整场比赛的提交，库每秒只扛约 2,000 次",
-    "月预算 $20K"
+    "月预算 $11K（AWS 价）/ $13K（GCP 价）"
    ],
    "target": 100,
-   "budget": 20000,
+   "budget": 11000,
    "classes": [
     {
      "id": "submit",
      "label": "提交代码",
      "rate": 10,
-     "path": ["users", "lb", "api", "queue", "inproc", "workers", "db"]
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "queue",
+      "inproc",
+      "workers",
+      "db"
+     ]
     },
     {
      "id": "board",
      "label": "刷新排行榜",
      "rate": 200,
-     "path": ["users", "lb", "api", "zset", "db"]
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "zset",
+      "db"
+     ]
     }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "参赛者", "x": 0, "y": 1},
-    {"id": "lb", "type": "lb", "label": "负载均衡", "x": 1, "y": 1, "n": 2, "cap": 50000, "max": 20, "cost": 200},
-    {"id": "api", "type": "service", "label": "API Server", "x": 2, "y": 1, "n": 2, "cap": 5000, "max": 40, "cost": 300, "note": "只处理轻量请求，无状态，可以水平扩"},
-    {"id": "queue", "type": "queue", "label": "SQS 判题队列", "x": 3, "y": 0, "off": true, "n": 1, "ha": true, "admit": 400, "cap": 1000000, "max": 1, "cost": 100, "note": "托管、多可用区；按 worker 池的消费速度放行，超出的提交在队列里排队，不报错"},
-    {"id": "inproc", "type": "service", "label": "API Server 进程内跑代码", "x": 4, "y": 0, "n": 3, "cap": 5, "max": 30, "cost": 300, "capNote": "和 API 抢 CPU，每台只能腾出约 5 份/s；和 API 同机，最多跟到 30 台", "note": "没有隔离：死循环、恶意代码会直接拖垮 API Server"},
-    {"id": "workers", "type": "service", "label": "判题 Worker 池", "x": 5, "y": 0, "off": true, "n": 4, "cap": 8, "max": 200, "cost": 250, "capNote": "8 vCPU，每份提交约 1 CPU·秒"},
-    {"id": "zset", "type": "cache", "label": "Redis 排行榜", "x": 4, "y": 2, "off": true, "n": 1, "hit": 0.999, "cap": 100000, "max": 6, "cost": 400},
-    {"id": "db", "type": "db", "label": "提交库", "x": 6, "y": 1, "n": 1, "ha": true, "cap": 2000, "max": 1, "cost": 1500, "capNote": "托管、多可用区。排行榜现算要扫整场比赛的提交，每秒约 2,000 次就到顶，加机器没用"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "参赛者",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 20,
+     "cost": 104,
+     "cost0": 200,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "API Server",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 5000,
+     "max": 40,
+     "cost": 252,
+     "note": "只处理轻量请求，无状态，可以水平扩",
+     "cost0": 300,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "queue",
+     "type": "queue",
+     "label": "SQS 判题队列",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 1,
+     "ha": true,
+     "admit": 400,
+     "cap": 1000000,
+     "max": 1,
+     "cost": 100,
+     "note": "托管、多可用区；按 worker 池的消费速度放行，超出的提交在队列里排队，不报错",
+     "cost0": 100,
+     "svc": "queue.m",
+     "costG": 100
+    },
+    {
+     "id": "inproc",
+     "type": "service",
+     "label": "API Server 进程内跑代码",
+     "x": 4,
+     "y": 0,
+     "n": 3,
+     "cap": 5,
+     "max": 30,
+     "cost": 252,
+     "capNote": "和 API 抢 CPU，每台只能腾出约 5 份/s；和 API 同机，最多跟到 30 台",
+     "note": "没有隔离：死循环、恶意代码会直接拖垮 API Server",
+     "cost0": 300,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "workers",
+     "type": "service",
+     "label": "判题 Worker 池",
+     "x": 5,
+     "y": 0,
+     "off": true,
+     "n": 4,
+     "cap": 8,
+     "max": 200,
+     "cost": 128,
+     "capNote": "8 vCPU，每份提交约 1 CPU·秒",
+     "cost0": 250,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "zset",
+     "type": "cache",
+     "label": "Redis 排行榜",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "n": 1,
+     "hit": 0.999,
+     "cap": 100000,
+     "max": 6,
+     "cost": 160,
+     "cost0": 400,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "提交库",
+     "x": 6,
+     "y": 1,
+     "n": 1,
+     "ha": true,
+     "cap": 2000,
+     "max": 1,
+     "cost": 385,
+     "capNote": "托管、多可用区。排行榜现算要扫整场比赛的提交，每秒约 2,000 次就到顶，加机器没用",
+     "cost0": 1500,
+     "svc": "pg.m",
+     "costG": 369
+    }
    ],
    "upgrades": [
-    {"id": "vm", "label": "判题挪到独立机器：每次提交起一台 VM", "desc": "隔离强，但每次都要开机，资源重", "off": ["inproc"], "on": ["workers"], "set": {"workers": {"cap": 3, "capNote": "每份提交都要启动一台 VM，单机约 3 份/s"}}, "excl": ["container"]},
-    {"id": "container", "label": "判题挪到独立机器：每种语言一个容器镜像，复用容器", "desc": "只读文件系统、禁网、CPU/内存上限、超时", "off": ["inproc"], "on": ["workers"], "set": {"workers": {"cap": 8}}, "excl": ["vm"]},
-    {"id": "queue", "label": "提交先进 SQS 队列，客户端轮询 /check/:id", "desc": "按 worker 消费速度放行，尖峰排队不丢；失败可重试", "on": ["queue"]},
-    {"id": "zset", "label": "判题完成时 ZADD 到 Redis sorted set", "desc": "排行榜读 ZRANGE 取 Top N，不再现算", "on": ["zset"], "excl": ["snap"]},
-    {"id": "snap", "label": "每 30 秒把排行榜快照写进 Redis", "desc": "读快照，数据库每 30 秒算一次", "on": ["zset"], "set": {"zset": {"label": "Redis 排行榜快照"}}, "risk": "排行榜最多 30 秒旧，刚 AC 的人看不到自己上榜", "excl": ["zset"]}
+    {
+     "id": "vm",
+     "label": "判题挪到独立机器：每次提交起一台 VM",
+     "desc": "隔离强，但每次都要开机，资源重",
+     "off": [
+      "inproc"
+     ],
+     "on": [
+      "workers"
+     ],
+     "set": {
+      "workers": {
+       "cap": 3,
+       "capNote": "每份提交都要启动一台 VM，单机约 3 份/s"
+      }
+     },
+     "excl": [
+      "container"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "container",
+     "label": "判题挪到独立机器：每种语言一个容器镜像，复用容器",
+     "desc": "只读文件系统、禁网、CPU/内存上限、超时",
+     "off": [
+      "inproc"
+     ],
+     "on": [
+      "workers"
+     ],
+     "set": {
+      "workers": {
+       "cap": 8
+      }
+     },
+     "excl": [
+      "vm"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "queue",
+     "label": "提交先进 SQS 队列，客户端轮询 /check/:id",
+     "desc": "按 worker 消费速度放行，尖峰排队不丢；失败可重试",
+     "on": [
+      "queue"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "zset",
+     "label": "判题完成时 ZADD 到 Redis sorted set",
+     "desc": "排行榜读 ZRANGE 取 Top N，不再现算",
+     "on": [
+      "zset"
+     ],
+     "excl": [
+      "snap"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "snap",
+     "label": "每 30 秒把排行榜快照写进 Redis",
+     "desc": "读快照，数据库每 30 秒算一次",
+     "on": [
+      "zset"
+     ],
+     "set": {
+      "zset": {
+       "label": "Redis 排行榜快照"
+      }
+     },
+     "risk": "排行榜最多 30 秒旧，刚 AC 的人看不到自己上榜",
+     "excl": [
+      "zset"
+     ],
+     "cost0": 0
+    }
    ],
    "rubric": {
-    "answer": "按 ×100 看：提交 1,000/s，排行榜 20,000/s。进程内判题每台最多 5 份/s、最多 30 台也只有 150/s，而且没有隔离，所以先把判题挪到容器 worker 池（单机 8 份/s；VM 每次开机只有约 3 份/s，同样的量要多两倍多机器）。不加队列就要按峰值 1,000/s 配 125 台、每月 $31K，超预算，而且高峰只有十几秒，大部分时间闲着；加 SQS 队列按 400/s 放行，worker 只要 400 ÷ 8 = 50 台（$12.5K），1 万份提交 25 秒左右消化完，代价是高峰时结果从 5 秒变成二三十秒，客户端轮询 /check/:id。排行榜 2 万次/s 现算会压垮只扛 2,000/s 的提交库，改成判题时 ZADD、读时 ZRANGE，Redis 单实例就够，开 2 个避免单点。API Server 承接 21,000/s 轻请求要 5 台。总成本约 $16.8K。",
+    "answer": "按 ×100 看：提交 1,000/s，排行榜 20,000/s。进程内判题每台最多 5 份/s、最多 30 台也只有 150/s，而且没有隔离，所以先把判题挪到容器 worker 池（单机 8 份/s；VM 每次开机只有约 3 份/s，同样的量要多两倍多机器）。不加队列就要按峰值 1,000/s 配 125 台 EC2 c6i.xlarge × $128 ≈ $16K，整套约 $18.2K（GCP 约 $21.3K），超预算，而且高峰只有十几秒，大部分时间闲着；加 SQS 队列按 400/s 放行，worker 只要 400 ÷ 8 = 50 台（≈ $6.4K），1 万份提交 25 秒左右消化完，代价是高峰时结果从 5 秒变成二三十秒，客户端轮询 /check/:id。排行榜 2 万次/s 现算会压垮只扛 2,000/s 的提交库，改成判题时 ZADD、读时 ZRANGE，Redis 单实例就够，开 2 个避免单点。API Server 承接 21,000/s 轻请求要 5 台。总成本约 $8.7K（GCP 约 $10.3K），在 $11K（AWS 价）/ $13K（GCP 价）预算内。",
     "must": [
      "算出提交峰值 1,000/s、每台 8 份/s，并对比不加队列（约 125 台）和加队列按 400/s 放行（约 50 台）的成本",
      "说出队列的代价：高峰结果延迟到几十秒、变成轮询；并算出 1 万份积压约 25 秒消化完",
@@ -478,7 +677,9 @@
      "不加队列，硬把 worker 堆到 100 多台",
      "排行榜用 WebSocket 推给 10 万人"
     ]
-   }
+   },
+   "budget0": 20000,
+   "budgetG": 13000
   }
  ]
 }

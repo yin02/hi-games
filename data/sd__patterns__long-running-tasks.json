@@ -411,46 +411,190 @@
    "id": "lrtk-sb1",
    "kind": "flow",
    "title": "大促的图片处理",
-   "brief": "面试官：用户上传图片后，API 服务器在请求里同步做缩放、缩略图和内容识别，每张约 10 秒。平时还能扛住，但大促时上传量是平时的 3 倍，API 机器的核被图片处理吃光，连浏览请求都开始超时。把它改到能扛住 ×3，月预算 $14K，不能有单点故障。",
+   "brief": "面试官：用户上传图片后，API 服务器在请求里同步做缩放、缩略图和内容识别，每张约 10 秒。平时还能扛住，但大促时上传量是平时的 3 倍，API 机器的核被图片处理吃光，连浏览请求都开始超时。把它改到能扛住 ×3，月预算 $11K（AWS 价）/ $12K（GCP 价），不能有单点故障。",
    "facts": [
     "平时：每天 100 万张图（约 12 张/s），浏览类请求 2,000/s",
     "每张图约 10 秒、占满 1 个核；8 vCPU 机器同时跑 8 张 → 每台 0.8 张/s",
     "大促峰值 ×3",
     "API 机器同步跑重活，还要留核给普通请求，最多 40 台",
-    "月预算 $14K"
+    "月预算 $11K（AWS 价）/ $12K（GCP 价）"
    ],
    "target": 3,
-   "budget": 14000,
+   "budget": 11000,
    "classes": [
     {
      "id": "browse",
      "label": "浏览请求",
      "rate": 2000,
-     "path": ["users", "lb", "api", "db"]
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "db"
+     ]
     },
     {
      "id": "img",
      "label": "图片处理任务（张/s）",
      "rate": 12,
-     "path": ["users", "lb", "api", "apisync", "queue", "workers", "blob"]
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "apisync",
+      "queue",
+      "workers",
+      "blob"
+     ]
     }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "lb", "type": "lb", "label": "负载均衡", "x": 1, "y": 1, "n": 2, "cap": 50000, "max": 10, "cost": 250, "note": "空闲超时 30 秒"},
-    {"id": "api", "type": "service", "label": "API 服务（接请求）", "x": 2, "y": 1, "n": 3, "cap": 1500, "max": 40, "cost": 150, "note": "普通请求约 100 ms；异步模式下提交图片只是写一行 job + 入队，也是轻请求"},
-    {"id": "apisync", "type": "service", "label": "API 机器同步处理图片", "x": 3, "y": 2, "n": 16, "cap": 0.8, "max": 40, "cost": 300, "capNote": "单位是张/s：8 vCPU，每张 10 秒占 1 个核 → 每台 0.8 张/s。处理期间核被占满，同机的普通请求跟着排队", "note": "要按最重的活配机型，并且得常驻在 LB 后面"},
-    {"id": "db", "type": "db", "label": "Postgres（业务 + job 状态）", "x": 4, "y": 0, "n": 1, "cap": 10000, "max": 1, "cost": 2000},
-    {"id": "queue", "type": "queue", "label": "任务队列", "x": 4, "y": 2, "off": true, "n": 2, "cap": 10000, "max": 6, "cost": 300, "note": "持久化保存 job ID；worker 心跳超时自动重投，失败 3 次进死信队列"},
-    {"id": "workers", "type": "worker", "label": "Worker 池", "x": 5, "y": 2, "off": true, "n": 4, "cap": 0.8, "max": 80, "cost": 150, "capNote": "单位是张/s：计算型 8 vCPU，每台同时 8 张 → 0.8 张/s", "note": "按队列深度自动扩缩，平时只开一部分，月均成本较低"},
-    {"id": "blob", "type": "blob", "label": "S3（处理结果）", "x": 6, "y": 1, "n": 1, "max": 1, "cap": 1000000000, "ha": true, "cost": 500}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 10,
+     "cost": 104,
+     "note": "空闲超时 30 秒",
+     "cost0": 250,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "API 服务（接请求）",
+     "x": 2,
+     "y": 1,
+     "n": 3,
+     "cap": 1500,
+     "max": 40,
+     "cost": 128,
+     "note": "普通请求约 100 ms；异步模式下提交图片只是写一行 job + 入队，也是轻请求",
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "apisync",
+     "type": "service",
+     "label": "API 机器同步处理图片",
+     "x": 3,
+     "y": 2,
+     "n": 16,
+     "cap": 0.8,
+     "max": 40,
+     "cost": 252,
+     "capNote": "单位是张/s：8 vCPU，每张 10 秒占 1 个核 → 每台 0.8 张/s。处理期间核被占满，同机的普通请求跟着排队",
+     "note": "要按最重的活配机型，并且得常驻在 LB 后面",
+     "cost0": 300,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres（业务 + job 状态）",
+     "x": 4,
+     "y": 0,
+     "n": 1,
+     "cap": 10000,
+     "max": 1,
+     "cost": 770,
+     "cost0": 2000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "queue",
+     "type": "queue",
+     "label": "任务队列",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "cap": 10000,
+     "max": 6,
+     "cost": 300,
+     "note": "持久化保存 job ID；worker 心跳超时自动重投，失败 3 次进死信队列",
+     "cost0": 300,
+     "svc": "queue.m",
+     "costG": 300
+    },
+    {
+     "id": "workers",
+     "type": "worker",
+     "label": "Worker 池",
+     "x": 5,
+     "y": 2,
+     "off": true,
+     "n": 4,
+     "cap": 0.8,
+     "max": 80,
+     "cost": 128,
+     "capNote": "单位是张/s：计算型 8 vCPU，每台同时 8 张 → 0.8 张/s",
+     "note": "按队列深度自动扩缩，平时只开一部分，月均成本较低",
+     "cost0": 150,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "blob",
+     "type": "blob",
+     "label": "S3（处理结果）",
+     "x": 6,
+     "y": 1,
+     "n": 1,
+     "max": 1,
+     "cap": 1000000000,
+     "ha": true,
+     "cost": 500,
+     "cost0": 500,
+     "svc": "blob",
+     "costG": 500
+    }
    ],
    "upgrades": [
-    {"id": "async", "label": "改异步：API 写 job + 入队，立刻返回 job ID", "desc": "图片处理交给独立的 worker 池，API 只做轻量的接收和状态查询", "on": ["queue", "workers"], "off": ["apisync"]},
-    {"id": "dbha", "label": "Postgres 加同步备库自动切换", "desc": "主库挂了几秒内切到备库", "set": {"db": {"ha": true}}, "cost": 2000}
+    {
+     "id": "async",
+     "label": "改异步：API 写 job + 入队，立刻返回 job ID",
+     "desc": "图片处理交给独立的 worker 池，API 只做轻量的接收和状态查询",
+     "on": [
+      "queue",
+      "workers"
+     ],
+     "off": [
+      "apisync"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "dbha",
+     "label": "Postgres 加同步备库自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 2000,
+     "costG": 740
+    }
    ],
    "rubric": {
-    "answer": "先算：大促 12 × 3 = 36 张/s，每张 10 秒，同时有约 360 张在处理，也就是 360 个核满载；每台 8 vCPU 跑 0.8 张/s，需要 45 台。同步方案要把 45 台重型机器挂在 API 后面，超过 40 台上限，而且重活和浏览请求抢同一批核，浏览也会超时。改异步：API 只写 job 记录、入队、返回 job ID，浏览 6,000/s + 提交 36/s ÷ 每台 1,500/s，API 从 3 台加到 5 台即可；worker 池 36 ÷ 0.8 = 45 台（按队列深度扩缩，留余量）；队列 2 个节点做高可用；Postgres 6,000/s 在 1 万以内，但单主要加备库。总成本约 $13K。代价：结果是最终一致的，要提供 job 状态查询/通知，处理重试、死信和幂等。",
+    "answer": "先算：大促 12 × 3 = 36 张/s，每张 10 秒，同时有约 360 张在处理，也就是 360 个核满载；每台 8 vCPU 跑 0.8 张/s，需要 45 台。同步方案要把 45 台重型机器挂在 API 后面，超过 40 台上限，而且重活和浏览请求抢同一批核，浏览也会超时。改异步：API 只写 job 记录、入队、返回 job ID，浏览 6,000/s + 提交 36/s ÷ 每台 1,500/s，API 从 3 台加到 5 台即可；worker 池 36 ÷ 0.8 = 45 台（45 × $128 ≈ $5.8K，按队列深度扩缩，留余量）；队列 2 个节点做高可用；Postgres 6,000/s 在 1 万以内，但单主要加备库。总成本约 $9.2K（GCP 约 $10.1K），在预算 $11K（AWS 价）/ $12K（GCP 价）以内。代价：结果是最终一致的，要提供 job 状态查询/通知，处理重试、死信和幂等。",
     "must": [
      "用 到达速率 × 单张耗时 算出大促时约 360 个并发、worker 约 45 台（每台 0.8 张/s）",
      "说明同步处理让重活和普通请求抢同一批 API 机器的核，必须把图片处理移到队列 + 独立 worker 池",
@@ -461,7 +605,9 @@
      "给 API 机器硬加到 40 台想同步扛住",
      "加了队列但 worker 只开几台，不按吞吐算，队列无限积压"
     ]
-   }
+   },
+   "budget0": 14000,
+   "budgetG": 12000
   }
  ]
 }

@@ -397,55 +397,220 @@
    "id": "blob-sb1",
    "kind": "flow",
    "title": "零点的视频上传潮",
-   "brief": "面试官：我们的短视频 app 现在上传和下载的字节都经过应用服务器转发，平时还行。跨年夜所有人同时上传、互相看视频，字节流量会到平时的 10 倍。应用服务器的网卡会先被打满，而且出口带宽配额只批到每类最多 16 台。把设计改到能扛住 ×10，月预算 $15K，不能有单点故障。",
+   "brief": "面试官：我们的短视频 app 现在上传和下载的字节都经过应用服务器转发，平时还行。跨年夜所有人同时上传、互相看视频，字节流量会到平时的 10 倍。应用服务器的网卡会先被打满，而且出口带宽配额只批到每类最多 16 台。把设计改到能扛住 ×10，月预算 $9.4K（AWS 价）/ $9.3K（GCP 价），不能有单点故障。",
    "facts": [
     "平时：上传 1,000 MB/s（约 50 个/s × 20 MB），下载 1,200 MB/s，API 请求 800/s",
     "跨年夜峰值 ×10",
     "一台应用服务器 10 Gbps 网卡，扣掉 TLS 和收发双向转发，约 500 MB/s",
     "转发字节的应用服务器每类最多 16 台（出口带宽配额）",
     "CDN 命中率约 92%",
-    "月预算 $15K（只算组件，不算出网流量）"
+    "月预算 $9.4K（AWS 价）/ $9.3K（GCP 价）（只算组件，不算出网流量）"
    ],
    "target": 10,
-   "budget": 15000,
+   "budget": 9400,
    "classes": [
     {
      "id": "meta",
      "label": "API 请求（签 URL、元数据）",
      "rate": 800,
-     "path": ["users", "lb", "api", "db"]
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "db"
+     ]
     },
     {
      "id": "up",
      "label": "上传字节（MB/s）",
      "rate": 1000,
-     "path": ["users", "upproxy", "blob"]
+     "path": [
+      "users",
+      "upproxy",
+      "blob"
+     ]
     },
     {
      "id": "down",
      "label": "下载字节（MB/s）",
      "rate": 1200,
-     "path": ["users", "cdn", "downproxy", "blob"]
+     "path": [
+      "users",
+      "cdn",
+      "downproxy",
+      "blob"
+     ]
     }
    ],
    "nodes": [
-    {"id": "users", "type": "client", "label": "用户", "x": 0, "y": 1},
-    {"id": "lb", "type": "lb", "label": "负载均衡", "x": 1, "y": 0, "n": 2, "cap": 50000, "max": 10, "cost": 250},
-    {"id": "api", "type": "service", "label": "API 服务", "x": 2, "y": 0, "n": 2, "cap": 3000, "max": 40, "cost": 200, "note": "鉴权、查配额、签预签名 URL（内存里算 HMAC）、读写元数据"},
-    {"id": "db", "type": "db", "label": "元数据库 Postgres", "x": 3, "y": 0, "n": 1, "cap": 10000, "max": 1, "cost": 3000},
-    {"id": "upproxy", "type": "service", "label": "应用服务器转发上传", "x": 2, "y": 1, "n": 3, "cap": 500, "max": 16, "cost": 400, "capNote": "单位是 MB/s：10 Gbps 网卡，要收客户端的字节再发给 S3，约 500 MB/s", "note": "对字节没有任何加工，只是当管道"},
-    {"id": "cdn", "type": "cdn", "label": "CDN（签名 URL）", "x": 1, "y": 2, "off": true, "hit": 0.92, "cap": 1000000000, "n": 1, "cost": 4000, "note": "边缘节点用公钥校验签名，不回调我们的服务器；支持 Range 请求"},
-    {"id": "downproxy", "type": "service", "label": "应用服务器转发下载", "x": 2, "y": 2, "n": 4, "cap": 500, "max": 16, "cost": 400, "capNote": "单位是 MB/s：从 S3 读出来再发给用户，约 500 MB/s"},
-    {"id": "blob", "type": "blob", "label": "S3 对象存储", "x": 4, "y": 1, "n": 1, "max": 1, "cap": 1000000000, "ha": true, "cost": 2000, "note": "多可用区、11 个 9 的持久性，带宽按需扩展"}
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 0,
+     "n": 2,
+     "cap": 50000,
+     "max": 10,
+     "cost": 104,
+     "cost0": 250,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "API 服务",
+     "x": 2,
+     "y": 0,
+     "n": 2,
+     "cap": 3000,
+     "max": 40,
+     "cost": 128,
+     "note": "鉴权、查配额、签预签名 URL（内存里算 HMAC）、读写元数据",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "元数据库 Postgres",
+     "x": 3,
+     "y": 0,
+     "n": 1,
+     "cap": 10000,
+     "max": 1,
+     "cost": 770,
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "upproxy",
+     "type": "service",
+     "label": "应用服务器转发上传",
+     "x": 2,
+     "y": 1,
+     "n": 3,
+     "cap": 500,
+     "max": 16,
+     "cost": 252,
+     "capNote": "单位是 MB/s：10 Gbps 网卡，要收客户端的字节再发给 S3，约 500 MB/s",
+     "note": "对字节没有任何加工，只是当管道",
+     "cost0": 400,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "cdn",
+     "type": "cdn",
+     "label": "CDN（签名 URL）",
+     "x": 1,
+     "y": 2,
+     "off": true,
+     "hit": 0.92,
+     "cap": 1000000000,
+     "n": 1,
+     "cost": 4000,
+     "note": "边缘节点用公钥校验签名，不回调我们的服务器；支持 Range 请求",
+     "cost0": 4000,
+     "svc": "cdn",
+     "costG": 4000
+    },
+    {
+     "id": "downproxy",
+     "type": "service",
+     "label": "应用服务器转发下载",
+     "x": 2,
+     "y": 2,
+     "n": 4,
+     "cap": 500,
+     "max": 16,
+     "cost": 252,
+     "capNote": "单位是 MB/s：从 S3 读出来再发给用户，约 500 MB/s",
+     "cost0": 400,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "blob",
+     "type": "blob",
+     "label": "S3 对象存储",
+     "x": 4,
+     "y": 1,
+     "n": 1,
+     "max": 1,
+     "cap": 1000000000,
+     "ha": true,
+     "cost": 2000,
+     "note": "多可用区、11 个 9 的持久性，带宽按需扩展",
+     "cost0": 2000,
+     "svc": "blob",
+     "costG": 2000
+    }
    ],
    "upgrades": [
-    {"id": "presign", "label": "上传改成预签名 URL 直传 S3", "desc": "API 只签一个限时、限大小的 PUT URL，字节由客户端直接传到 S3（大文件用 multipart）", "off": ["upproxy"]},
-    {"id": "cdn", "label": "下载走 CDN 签名 URL，源站直接是 S3", "desc": "热门视频在边缘命中，未命中才回源 S3，应用服务器不再转发下载", "on": ["cdn"], "off": ["downproxy"], "excl": ["s3direct"]},
-    {"id": "s3direct", "label": "下载改成 S3 预签名 URL 直连", "desc": "应用服务器不再转发下载，但全球用户都直接回弗吉尼亚的 S3", "off": ["downproxy"], "risk": "远方用户每个请求约 200 ms，热门视频反复从源站出网，出网费比 CDN 高", "excl": ["cdn"]},
-    {"id": "dbha", "label": "元数据库加同步备库自动切换", "desc": "主库挂了几秒内切到备库", "set": {"db": {"ha": true}}, "cost": 3000}
+    {
+     "id": "presign",
+     "label": "上传改成预签名 URL 直传 S3",
+     "desc": "API 只签一个限时、限大小的 PUT URL，字节由客户端直接传到 S3（大文件用 multipart）",
+     "off": [
+      "upproxy"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "cdn",
+     "label": "下载走 CDN 签名 URL，源站直接是 S3",
+     "desc": "热门视频在边缘命中，未命中才回源 S3，应用服务器不再转发下载",
+     "on": [
+      "cdn"
+     ],
+     "off": [
+      "downproxy"
+     ],
+     "excl": [
+      "s3direct"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "s3direct",
+     "label": "下载改成 S3 预签名 URL 直连",
+     "desc": "应用服务器不再转发下载，但全球用户都直接回弗吉尼亚的 S3",
+     "off": [
+      "downproxy"
+     ],
+     "risk": "远方用户每个请求约 200 ms，热门视频反复从源站出网，出网费比 CDN 高",
+     "excl": [
+      "cdn"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "dbha",
+     "label": "元数据库加同步备库自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    }
    ],
    "rubric": {
-    "answer": "先按 ×10 算：上传 1 万 MB/s ÷ 每台 500 MB/s = 20 台，下载 1.2 万 MB/s 要 24 台，都超过 16 台的配额，而且这些机器只是哑管道。上传改预签名 URL 直传：API 只多处理签名请求，字节 1 万 MB/s 直接进 S3，转发上传的服务器全部下掉。下载走 CDN 签名 URL：92% 命中边缘，只有约 960 MB/s 回源 S3，转发下载的服务器也下掉。剩下的 API 请求 ×10 = 8,000/s，每台 3,000/s，API 要从 2 台加到 3 台；元数据库 8,000/s 在 1 万/s 以内，但它是单点，要加同步备库。总成本约 $13K，在预算内；而硬扛需要 44 台转发服务器，超配额也超预算。",
+    "answer": "先按 ×10 算：上传 1 万 MB/s ÷ 每台 500 MB/s = 20 台，下载 1.2 万 MB/s 要 24 台，都超过 16 台的配额，而且这些机器只是哑管道。上传改预签名 URL 直传：API 只多处理签名请求，字节 1 万 MB/s 直接进 S3，转发上传的服务器全部下掉。下载走 CDN 签名 URL：92% 命中边缘，只有约 960 MB/s 回源 S3，转发下载的服务器也下掉。剩下的 API 请求 ×10 = 8,000/s，每台 3,000/s，API 要从 2 台加到 3 台；元数据库 8,000/s 在 1 万/s 以内，但它是单点，要加同步备库。总成本约 $8.1K（GCP 约 $8.1K），在预算 $9.4K（AWS 价）/ $9.3K（GCP 价）以内；而硬扛需要 44 台转发服务器（44 × $252 ≈ $1.1 万），整体约 $1.5 万（GCP 约 $1.7 万），超配额也超预算。",
     "must": [
      "算出 ×10 时上传/下载分别需要约 20/24 台转发服务器，超过配额，指出服务器不该碰字节",
      "上传用预签名 URL 直传 S3、下载用 CDN 签名 URL，并说明签名在内存/边缘完成",
@@ -456,7 +621,9 @@
      "只给转发服务器加机器硬扛",
      "下载直连 S3 却不提远方用户的延迟和出网成本"
     ]
-   }
+   },
+   "budget0": 15000,
+   "budgetG": 9300
   }
  ]
 }
