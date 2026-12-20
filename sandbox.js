@@ -9,9 +9,14 @@ const LETTER=s=>s>=95?'S':s>=85?'A':s>=70?'B':s>=55?'C':s>=40?'D':'F';
 const clone=o=>JSON.parse(JSON.stringify(o));
 
 /* ---------- flow ---------- */
+/* 连线：S.edges=[[a,b]...] 是画布上的线。每类请求从 path[0] 出发，沿 path 的顺序找下一个开着的组件：
+   有 cur→x 的线就走过去；x 是辅助组件（缓存/CDN/候车室/队列）没连就跳过（等于没用上）；主干组件没连就断在这里。
+   按标准接法连（canonEdges）时结果和老的「按 path 走」完全一样。 */
+const SKIP=new Set(['cache','cdn','gate','queue']);
+function canonEdges(sb,nodes){const o=new Set();for(const c of sb.classes){let prev=null;for(const id of c.path){if(!nodes[id]||!nodes[id].on)continue;if(prev&&prev!==id)o.add(prev+'>'+id);prev=id}}return [...o].map(k=>k.split('>'))}
 function flowState(sb){
   const nodes={};for(const n of sb.nodes)nodes[n.id]={...n,n:n.n??1,on:!n.off};
-  return {nodes,up:{},m:1,crash:false,chaos:{}};
+  return {nodes,up:{},m:1,crash:false,chaos:{},edges:canonEdges(sb,nodes)};
 }
 function applyUps(sb,S){
   const nodes=clone(S.nodes);
@@ -22,40 +27,63 @@ function applyUps(sb,S){
   }
   return nodes;
 }
-function flowLoad(sb,nodes,m){
-  const load={},edge={},queued={};
-  for(const c of sb.classes){
+function routes(sb,nodes,edges){
+  const E=edges?new Set(edges.map(e=>e[0]+'>'+e[1])):null;
+  return sb.classes.map(c=>{
+    const on=c.path.filter(id=>nodes[id]&&nodes[id].on);const sink=on[on.length-1];
+    if(!E)return {route:on,reached:true,sink};
+    const P=c.path;let i=P.findIndex(id=>nodes[id]&&nodes[id].on);if(i<0)return {route:[],reached:true,sink};
+    const route=[P[i]];let miss=null;
+    while(true){let nx=-1;
+      for(let j=i+1;j<P.length;j++){const x=P[j];if(!nodes[x]||!nodes[x].on||x===P[i])continue;
+        if(E.has(P[i]+'>'+x)){nx=j;break}
+        if(SKIP.has(nodes[x].type))continue;
+        miss=[P[i],x];break}
+      if(nx<0)break;route.push(P[nx]);i=nx}
+    if(!miss&&route[route.length-1]!==sink){const lst=route[route.length-1];miss=[lst,sink]}
+    return {route,reached:route[route.length-1]===sink,sink,miss};
+  });
+}
+function flowLoad(sb,nodes,m,edges){
+  const load={},edge={},queued={};let unr=0;const RT=routes(sb,nodes,edges);
+  sb.classes.forEach((c,ci)=>{
     let r=c.rate*m,prev=null;
-    for(const id of c.path){
-      const n=nodes[id];if(!n||!n.on)continue;
+    for(const id of RT[ci].route){
+      const n=nodes[id];
       if(prev){const k=prev+'>'+id;edge[k]=(edge[k]||0)+r}
       if(n.type!=='client')load[id]=(load[id]||0)+r;
       if(n.type==='cache'||n.type==='cdn')r*=1-(n.hit??0);
       if(n.type==='gate'||n.type==='queue'){const a=(n.admit??Infinity);if(r>a){queued[id]=(queued[id]||0)+r-a;r=a}}
       prev=id;
     }
-  }
+    if(!RT[ci].reached)unr+=r;
+  });
   const util={};
   for(const id in load){const n=nodes[id];util[id]=n.cap?load[id]/(n.cap*n.n):0}
-  return {load,edge,util,queued};
+  return {load,edge,util,queued,unr,RT};
 }
 function flowEval(sb,S){
-  const nodes=applyUps(sb,S);
-  const okAt=m=>{const u=flowLoad(sb,nodes,m).util;return Object.values(u).every(x=>x<=1+1e-9)};
+  const nodes=applyUps(sb,S);const E=S.edges||null;
+  const okAt=m=>{const L=flowLoad(sb,nodes,m,E);return L.unr<=1e-9&&Object.values(L.util).every(x=>x<=1+1e-9)};
   let best=0;for(const m of STEPS){if(okAt(m))best=m;else break}
   if(!best){let lo=0,hi=1;for(let i=0;i<12;i++){const mid=(lo+hi)/2;if(okAt(mid))lo=mid;else hi=mid}best=+lo.toFixed(2)}
-  const used=new Set();for(const c of sb.classes)for(const id of c.path)if(nodes[id]&&nodes[id].on)used.add(id);
+  const L1=flowLoad(sb,nodes,1,E);
+  const used=new Set();for(const t of L1.RT)for(const id of t.route)used.add(id);
   const spof=[...used].filter(id=>{const n=nodes[id];return n.type!=='client'&&n.type!=='cdn'&&n.n<=1&&!n.ha});
-  let cost=0;for(const id of used){const n=nodes[id];cost+=(n.cost||0)*(n.type==='client'?0:n.n)}
+  let cost=0;for(const id in nodes){const n=nodes[id];if(n.on&&n.type!=='client')cost+=(n.cost||0)*n.n}
   for(const u of sb.upgrades||[])if(S.up[u.id])cost+=u.cost||0;
   const risks=(sb.upgrades||[]).filter(u=>S.up[u.id]&&u.risk).map(u=>u.risk);
+  const broken=sb.classes.map((c,i)=>({c,t:L1.RT[i]})).filter(x=>!x.t.reached).map(x=>({label:x.c.label,miss:x.t.miss,sink:x.t.sink}));
+  const idle=Object.values(nodes).filter(n=>n.on&&n.type!=='client'&&!used.has(n.id)).map(n=>n.id);
   const T=sb.target||10;
   let score=Math.round(55*Math.min(1,Math.log(Math.max(best,1))/Math.log(T)));
   if(best>=T)score+=5;
   score+=spof.length?Math.max(0,15-spof.length*8):20;
   score+=cost<=(sb.budget||Infinity)?20:Math.max(0,Math.round(20-20*(cost/sb.budget-1)));
-  score-=risks.length*8;if(risks.length)score=Math.min(score,79);if(best<T)score=Math.min(score,65);if(sb.budget&&cost>sb.budget)score=Math.min(score,cost>sb.budget*1.5?65:79);score=Math.max(0,Math.min(100,score));
-  return {nodes,best,spof,cost,risks,score,letter:LETTER(score),target:T};
+  score-=risks.length*8;if(risks.length)score=Math.min(score,79);if(best<T)score=Math.min(score,65);if(sb.budget&&cost>sb.budget)score=Math.min(score,cost>sb.budget*1.5?65:79);
+  if(broken.length)score=Math.min(score,10);
+  score=Math.max(0,Math.min(100,score));
+  return {nodes,best,spof,cost,risks,score,letter:LETTER(score),target:T,broken,idle,used};
 }
 
 /* 实时指标：p99 延迟、错误率（只用于展示和混沌演练，不参与评级） */
@@ -68,12 +96,12 @@ function chaosNodes(nodes,chaos){
     if(c.slow)n.slowX=5;}
   return o;
 }
-function flowMetrics(sb,nodes,m,chaos){
-  const E=chaosNodes(nodes,chaos);const L=flowLoad(sb,E,m);
+function flowMetrics(sb,nodes,m,chaos,edges){
+  const E=chaosNodes(nodes,chaos);const L=flowLoad(sb,E,m,edges);
   let tot=0,err=0,qd=0;const seg=[];
-  for(const c of sb.classes){
+  sb.classes.forEach((c,ci)=>{
     const r=c.rate*m;tot+=r;let alive=1,lat=0;
-    for(const id of c.path){const n=E[id];if(!n||!n.on||n.type==='client')continue;
+    for(const id of L.RT[ci].route){const n=E[id];if(!n||!n.on||n.type==='client')continue;
       const u=n.cap?(n.n>0?L.util[id]||0:Infinity):0;const base=(n.lat??LAT[n.type]??5)*(n.slowX||1);
       if(u>1){const keep=isFinite(u)?1/u:0;err+=r*alive*(1-keep);alive*=keep;lat+=base*25}
       else lat+=base/(1-Math.min(u,0.95));
@@ -81,8 +109,8 @@ function flowMetrics(sb,nodes,m,chaos){
         qd+=r*alive*qf;alive*=1-qf}
       if(n.type==='cache'||n.type==='cdn'){const h=n.hit??0;seg.push({lat,w:r*alive*h});alive*=1-h}
     }
-    seg.push({lat,w:r*alive});
-  }
+    if(L.RT[ci].reached)seg.push({lat,w:r*alive});else err+=r*alive;
+  });
   const ok=seg.reduce((a,x)=>a+x.w,0);const mean=ok?seg.reduce((a,x)=>a+x.w*x.lat,0)/ok:0;
   seg.sort((a,b)=>b.lat-a.lat);let acc=0,p99=0;for(const x of seg){acc+=x.w;if(acc>=ok*0.01){p99=x.lat;break}}
   return {L,E,p99:p99*1.6,mean,errRate:tot?err/tot:0,queuedRate:tot?qd/tot:0,tot};
@@ -145,6 +173,13 @@ const SBF_CSS=`.sb-canvas{padding:12px 12px 6px}
 #sbf-toast{color:#f7e463;font-weight:700}
 .sbf-ups{display:grid;gap:8px}.sbf-ups .up{min-height:0}
 .sbf-drag{font-style:normal;font-size:12px;color:var(--teal)}
+.sbf-svg .be.idle{stroke:#4a5896;stroke-dasharray:4 6}.sbf-svg .elab.dim{fill:#6f7aae;font-weight:500}
+.sbf-svg .be-hit{cursor:pointer}.sbf-svg .be-hit:hover+*{opacity:1}
+.sbf-svg .bn.idle rect.box{opacity:.55;stroke-dasharray:6 5}
+.sbf-svg .bn.tgt rect.box{stroke:#f7e463!important;stroke-width:4}
+.sbf-svg .bn .port{fill:#0b1433;stroke:#eef1ff;stroke-width:2.5;cursor:crosshair;transition:r .1s}.sbf-svg .bn .port:hover{fill:#f7e463;r:11}
+.sb.flow .sb-side .big1{font:800 18px var(--hd);margin:6px 0}
+.sbf-aw{margin-top:6px;font-size:14px}
 .sb.flow .sb-grid{grid-template-columns:minmax(0,1fr);position:relative}
 .sb.flow .sb-side{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,.9fr);gap:18px;border-color:#2a3874;padding:16px 18px}
 .sb.flow .sb-side:empty{display:none}
@@ -159,8 +194,8 @@ function render(el,sb,hooks){
   if(window.Builder&&window.Builder.injectCss)window.Builder.injectCss();injectSbf();
   const S=sb.kind==='batch'?batchState(sb):flowState(sb);
   if(hooks.saved)Object.assign(S,hooks.saved);
-  if(sb.kind!=='batch'){S.chaos=S.chaos||{};}
-  const INIT=sb.kind==='batch'?null:flowEval(sb,flowState(sb));
+  if(sb.kind!=='batch'){S.chaos=S.chaos||{};if(!Array.isArray(S.edges))S.edges=canonEdges(sb,applyUps(sb,S));}
+  const INIT=sb.kind==='batch'?null:flowEval(sb,flowState(sb));const INIT_E=sb.kind==='batch'?null:flowState(sb).edges;
   let play=null;
   el.innerHTML=`<div class="sb${sb.kind==='batch'?'':' flow'}">
    <div class="sb-head"><h2>${esc(sb.title)}</h2><p>${esc(sb.brief)}</p><div class="facts">${(sb.facts||[]).map(f=>`<span>${esc(f)}</span>`).join('')}</div></div>
@@ -190,12 +225,16 @@ function render(el,sb,hooks){
   const geom=(a,b)=>{const x1=a.x+NW,y1=a.y+NH/2,x2=b.x,y2=b.y+NH/2;const back=x2<x1+30;const dx=Math.max(50,Math.abs(x2-x1)/2);
     return back?[x1,y1,x1+70,y1+(y2>y1?60:-60),x2-70,y2+(y2>y1?-60:60),x2,y2]:[x1,y1,x1+dx,y1,x2-dx,y2,x2,y2]};
   const bez=(g,t)=>{const u=1-t;return {x:u*u*u*g[0]+3*u*u*t*g[2]+3*u*t*t*g[4]+t*t*t*g[6],y:u*u*u*g[1]+3*u*u*t*g[3]+3*u*t*t*g[5]+t*t*t*g[7]}};
-  let drag=null,vb=null,parts=[],raf=0,toast='';
+  let drag=null,vb=null,parts=[],raf=0,toast='',selEdge=null,connect=false,cfrom=null;
+  const lab=id=>((S.nodes[id]||sb.nodes.find(n=>n.id===id)||{}).label||id);
+  function addEdge(a,b){if(!a||!b||a===b||(S.nodes[b]&&S.nodes[b].type==='client'))return false;if(S.edges.some(e=>e[0]===a&&e[1]===b))return false;S.edges.push([a,b]);toast=`连上了：${lab(a)} → ${lab(b)}`;return true}
+  function delEdge(k){const [a,b]=k.split('>');S.edges=S.edges.filter(e=>!(e[0]===a&&e[1]===b));toast=`删掉了：${lab(a)} → ${lab(b)}`;if(selEdge===k)selEdge=null}
+  function wantEdges(id,nodes){return canonEdges(sb,nodes).filter(e=>e[0]===id||e[1]===id)}
   function skeleton(){
     if($('sbf-svg'))return;
     $('sb-canvas').innerHTML=`<div id="sbf-bar"></div><div class="sbf-tray" id="sbf-tray" aria-label="可以加的组件"></div>
       <div class="sbf-scroll"><svg class="sbf-svg" id="sbf-svg" role="application" aria-label="系统组件图：拖动组件换位置，点组件调台数"></svg></div>
-      <div class="sbf-foot"><span><b class="sbf-swipe">← 左右滑动看全图 → · </b>先点「目标」看谁变红 · 点组件调台数、看能做的改动 · 拖组件换位置 · 托盘里的组件拖上画布就是加上，拖回托盘就撤掉</span><span id="sbf-toast"></span></div><div id="sb-day"></div>`;
+      <div class="sbf-foot"><span><b class="sbf-swipe">← 左右滑动看全图 → · </b>从组件右边的圆点拉线连到下一个组件（手机用「连线模式」点两下）· 点线可以删 · 点组件调台数 · 托盘里的组件拖上画布就是加上，拖回托盘就撤掉</span><span id="sbf-toast"></span></div><div id="sb-day"></div>`;
     bindCanvas();
   }
   function trayHtml(R){
@@ -212,26 +251,33 @@ function render(el,sb,hooks){
   }
   function drawFlow(){
     skeleton();
-    const R=flowEval(sb,S);const M=flowMetrics(sb,R.nodes,S.m,S.chaos);const nodes=M.E;const L=M.L;const MI=flowMetrics(sb,INIT.nodes,S.m,{});
+    const R=flowEval(sb,S);const M=flowMetrics(sb,R.nodes,S.m,S.chaos,S.edges);const nodes=M.E;const L=M.L;const MI=flowMetrics(sb,INIT.nodes,S.m,{},INIT_E);
+    if(selEdge){const [a,b]=selEdge.split('>');if(!nodes[a]||!nodes[b]||!nodes[a].on||!nodes[b].on||!S.edges.some(e=>e[0]===a&&e[1]===b))selEdge=null}
+    const brokenAt=new Set(R.broken.map(b=>b.miss&&b.miss[0]).filter(Boolean));
     const act=Object.values(nodes).filter(n=>n.on);
-    $('sbf-bar').innerHTML=`<div class="mchips" role="group" aria-label="流量倍数">${[1,10,100,R.target].filter((v,i,a)=>a.indexOf(v)===i).map(v=>`<button class="mc${S.m===v?' on':''}" data-m="${v}">×${v}${v===R.target?' 目标':''}</button>`).join('')}<button class="mc crash${S.crash?' on':''}" data-crash="1">宕机测试</button><button class="mc play${play?' on':''}" data-play="1">${play?'■ 停':'▶ 跑一天'}</button>${Object.keys(S.chaos).some(k=>S.chaos[k])?'<button class="mc" data-clearchaos="1">撤销混沌</button>':''}</div>`;
+    $('sbf-bar').innerHTML=`<div class="mchips" role="group" aria-label="流量倍数">${[1,10,100,R.target].filter((v,i,a)=>a.indexOf(v)===i).map(v=>`<button class="mc${S.m===v?' on':''}" data-m="${v}">×${v}${v===R.target?' 目标':''}</button>`).join('')}<button class="mc crash${S.crash?' on':''}" data-crash="1">宕机测试</button><button class="mc play${play?' on':''}" data-play="1">${play?'■ 停':'▶ 跑一天'}</button><button class="mc${connect?' on':''}" data-connect="1">${connect?(cfrom?'连线：再点终点':'连线：点起点'):'连线模式'}</button>${Object.keys(S.chaos).some(k=>S.chaos[k])?'<button class="mc" data-clearchaos="1">撤销混沌</button>':''}</div>`;
     if(!drag)$('sbf-tray').innerHTML=trayHtml(R);
     if(!drag||!vb)vb=fitVB(R);
     const svg=$('sbf-svg');svg.setAttribute('viewBox',`${Math.round(vb.x)} ${Math.round(vb.y)} ${Math.round(vb.w)} ${Math.round(vb.h)}`);svg.style.minWidth=Math.round(vb.w*0.56)+'px';
     let h='<defs><marker id="sbf-ar" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M0 0L10 5L0 10z" class="bd-arrow"/></marker></defs>';
-    const edges=[];
-    for(const k in L.edge){const [a,b]=k.split('>');if(!nodes[a]||!nodes[b])continue;const g=geom(posOf(a),posOf(b));const dead=nodes[b].cap&&nodes[b].n<1;const u=dead?2:(L.util[b]||0);edges.push({k,g,f:L.edge[k],u});
-      const d=`M${g[0]} ${g[1]} C${g[2]} ${g[3]},${g[4]} ${g[5]},${g[6]} ${g[7]}`;const w=Math.max(2,Math.min(6,1+Math.log10(L.edge[k]+1)*0.7));
-      h+=`<path d="${d}" class="be live${u>1?' hot':u>0.8?' warm':''}" style="stroke-width:${w.toFixed(1)}" marker-end="url(#sbf-ar)"/>`;
-      const mid=bez(g,0.5);h+=`<text x="${mid.x}" y="${mid.y-9}" class="elab">${fmt(L.edge[k])}/s</text>`}
+    const edges=[];const seenE=new Set();
+    for(const [a,b] of S.edges){const k=a+'>'+b;if(seenE.has(k))continue;seenE.add(k);if(!nodes[a]||!nodes[b]||!nodes[a].on||!nodes[b].on)continue;
+      const g=geom(posOf(a),posOf(b));const f=L.edge[k]||0;const dead=nodes[b].cap&&nodes[b].n<1;const u=dead?2:(L.util[b]||0);
+      const d=`M${g[0]} ${g[1]} C${g[2]} ${g[3]},${g[4]} ${g[5]},${g[6]} ${g[7]}`;
+      if(f>0){edges.push({k,g,f,u});const w=Math.max(2,Math.min(6,1+Math.log10(f+1)*0.7));
+        h+=`<path d="${d}" class="be live${u>1?' hot':u>0.8?' warm':''}${selEdge===k?' sel':''}" style="stroke-width:${w.toFixed(1)}" marker-end="url(#sbf-ar)"/>`;
+        const mid=bez(g,0.5);h+=`<text x="${mid.x}" y="${mid.y-9}" class="elab">${fmt(f)}/s</text>`}
+      else{h+=`<path d="${d}" class="be idle${selEdge===k?' sel':''}" marker-end="url(#sbf-ar)"/>`;const mid=bez(g,0.5);h+=`<text x="${mid.x}" y="${mid.y-9}" class="elab dim">没走流量</text>`}
+      h+=`<path d="${d}" class="be-hit" data-edge="${esc(k)}"><title>${esc(lab(a))} → ${esc(lab(b))}（点一下可删）</title></path>`}
     h+='<g id="sbf-parts"></g>';
     const total=sb.classes.reduce((a,c)=>a+c.rate,0)*S.m;
     for(const n of act){const p=posOf(n.id);const ch=S.chaos[n.id]||{};const dead=n.cap&&n.n<1;const u=dead?Infinity:L.util[n.id];const over=u>1;const sp=S.crash&&R.spof.includes(n.id);
       const col=COL[n.type]||'#aaa';const added=STRUCT.some(x=>S.up[x.id]&&x.on.includes(n.id));
+      const idle=R.idle.includes(n.id);const brk=brokenAt.has(n.id);
       const uTxt=n.type==='client'||!n.cap?'':dead?'宕机':(u||0)>9.99?'>999%':Math.round((u||0)*100)+'%';const uCol=over||dead?'#ff6b5a':u>0.8?'#f7b955':'#5ee0a0';
-      const line2=n.type==='client'?fmt(total)+'/s':`${n.cap?'×'+n.n+' · ':''}${fmt(L.load[n.id]||0)}/s${L.queued[n.id]?' · 排队 '+fmt(L.queued[n.id]):''}`;
-      const tag=ch.kill||ch.cold||ch.slow?(dead?'已宕机':[ch.kill?'少一台':'',ch.cold?'冷缓存':'',ch.slow?'变慢':''].filter(Boolean).join('·')):'';
-      h+=`<g class="bn${sel===n.id?' sel':''}${over||dead?' over':''}${sp?' spof':''}${dead?' dead':''}${drag&&drag.id===n.id&&drag.moved?' lift':''}" data-n="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)} ${esc(uTxt)}"><title>${esc(n.label)}</title>
+      const line2=n.type==='client'?fmt(total)+'/s':idle?`${n.cap?'×'+n.n+' · ':''}没接进流量`:`${n.cap?'×'+n.n+' · ':''}${fmt(L.load[n.id]||0)}/s`;
+      const tag=[ch.kill||ch.cold||ch.slow?(dead?'已宕机':[ch.kill?'少一台':'',ch.cold?'冷缓存':'',ch.slow?'变慢':''].filter(Boolean).join('·')):'',L.queued[n.id]?'排队 '+fmt(L.queued[n.id])+'/s':''].filter(Boolean).join(' · ');
+      h+=`<g class="bn${sel===n.id?' sel':''}${cfrom===n.id?' cfrom':''}${idle?' idle':''}${over||dead?' over':''}${sp?' spof':''}${dead?' dead':''}${drag&&drag.id===n.id&&drag.moved?' lift':''}" data-n="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)} ${esc(uTxt)}"><title>${esc(n.label)}</title>
         <rect class="box" x="${p.x}" y="${p.y}" width="${NW}" height="${NH}" rx="14" style="stroke:${col}"/>
         <circle cx="${p.x+26}" cy="${p.y+30}" r="17" fill="${col}"/><text class="bg" x="${p.x+26}" y="${p.y+33.5}" text-anchor="middle">${esc(SH[n.type]||'?')}</text>
         <text class="t1" x="${p.x+50}" y="${p.y+27}">${esc(clip(n.label,8.2))}</text><text class="t2" x="${p.x+50}" y="${p.y+47}">${esc(line2)}</text>
@@ -239,7 +285,9 @@ function render(el,sb,hooks){
         ${n.type!=='client'&&n.cap?`<rect x="${p.x+10}" y="${p.y+58}" width="${NW-20}" height="5" rx="2.5" class="ub"/><rect x="${p.x+10}" y="${p.y+58}" width="${Math.min(NW-20,(isFinite(u)?u||0:1)*(NW-20))}" height="5" rx="2.5" fill="${uCol}"/>`:''}
         ${added?`<text x="${p.x+NW-10}" y="${p.y-7}" class="sbf-new" text-anchor="end">新加</text>`:''}
         ${tag?`<text x="${p.x+8}" y="${p.y-7}" class="cht">${esc(tag)}</text>`:''}
-        ${sp?`<text x="${p.x+NW/2}" y="${p.y-7}" class="spt" text-anchor="middle">单点故障</text>`:''}</g>`}
+        ${sp?`<text x="${p.x+NW/2}" y="${p.y-7}" class="spt" text-anchor="middle">单点故障</text>`:''}
+        ${brk?`<text x="${p.x+NW+14}" y="${p.y+NH/2-14}" class="spt">请求断在这</text>`:''}
+        <circle class="port" cx="${p.x+NW}" cy="${p.y+NH/2}" r="9" data-port="${esc(n.id)}"><title>从这里拉线</title></circle></g>`}
     svg.innerHTML=h;
     parts=[];if(!RM)for(const e of edges){const k=Math.max(2,Math.min(8,Math.round(1+Math.log10(e.f+1)*1.3)));for(let i=0;i<k;i++)parts.push({g:e.g,t:i/k,v:0.22+Math.min(0.55,Math.log10(e.f+1)*0.06),red:e.u>1})}
     $('sbf-parts').innerHTML=parts.map((q,i)=>`<circle r="${q.red?3.6:3}" class="pt${q.red?' r':''}" id="sbfp${i}"/>`).join('');
@@ -248,6 +296,8 @@ function render(el,sb,hooks){
     const over=Object.entries(L.util).filter(([id,u])=>u>1||(nodes[id].cap&&nodes[id].n<1)).map(([id])=>nodes[id].label);const mf=v=>v>=100?Math.round(v):+(+v).toFixed(1);const mtag=play?`${String(play.h).padStart(2,'0')}:00 · ×${mf(S.m)}`:'×'+mf(S.m);
     if(!drag){
     $('sb-stats').innerHTML=stat(R.letter,'当前评级',`${R.score}/100`,R.letter)+stat('×'+R.best,'撑到',`目标 ×${R.target} · 初始 ×${INIT.best}`,R.best>=R.target?'ok':'bad')+stat(ms(M.p99),'p99 延迟 @'+mtag,`${M.queuedRate>0.001?'另有 '+pct(M.queuedRate)+' 在排队 · ':''}初始设计 ${ms(MI.p99)}`,M.p99<1000?'ok':'bad')+stat(pct(M.errRate),'错误率 @'+mtag,`初始设计 ${pct(MI.errRate)}`,M.errRate<0.001?'ok':'bad')+stat(money(R.cost),'月成本',sb.budget?`预算 ${money(sb.budget)}`:'',R.cost<=(sb.budget||Infinity)?'ok':'bad')+stat(R.spof.length,'单点故障',R.spof.length?R.spof.map(id=>nodes[id].label).join('、'):'无',R.spof.length?'bad':'ok')
+      +R.broken.map(b=>`<p class="warn">「${esc(b.label)}」请求断了：${b.miss?`${esc(lab(b.miss[0]))} 后面要接到 ${esc(lab(b.miss[1]))}（缺 ${esc(lab(b.miss[0]))} → ${esc(lab(b.miss[1]))} 这根线）`:`走不到 ${esc(lab(b.sink))}`}。有请求断了，评级只能是 F。</p>`).join('')
+      +(R.idle.length?`<p class="warn">没接进流量的组件（照样收钱）：${R.idle.map(id=>esc(lab(id))).join('、')} — 从上游组件右边的圆点拉线连到它。</p>`:'')
       +(over.length?`<p class="warn">${mtag} 时挂掉的：${over.map(esc).join('、')}</p>`:`<p class="okk">${mtag} 时所有组件都扛得住</p>`)+(R.risks.length?`<p class="warn">引入的风险：${R.risks.map(esc).join('；')}</p>`:'');
     side(nodes,L);
     ups();
@@ -264,7 +314,7 @@ function render(el,sb,hooks){
     S.up[u.id]=true;const dropped=[];for(const x of u.excl||[])if(S.up[x]){S.up[x]=false;dropped.push(((sb.upgrades||[]).find(y=>y.id===x)||{}).label||x)}
     S.pos=S.pos||{};u.on.forEach((id,i)=>{if(p)S.pos[id]={x:Math.round(p.x+i*30),y:Math.round(p.y+i*86)};});
     const gone=(u.off||[]).map(id=>(sb.nodes.find(n=>n.id===id)||{}).label).filter(Boolean);
-    toast=`加上了：${u.label}${gone.length?`（同时撤掉 ${gone.join('、')}）`:''}${dropped.length?`；和它互斥的「${dropped.join('、')}」已取消`:''}`;
+    toast=`加上了：${u.label}${gone.length?`（同时撤掉 ${gone.join('、')}）`:''}${dropped.length?`；和它互斥的「${dropped.join('、')}」已取消`:''} · 记得拉线把它接进去`;
     sel=u.on[0];
   }
   function unplace(id){const us=STRUCT.filter(x=>S.up[x.id]&&x.on.includes(id));if(!us.length)return false;for(const u of us)S.up[u.id]=false;toast=`撤掉了：${us.map(u=>u.label).join('、')}`;if(sel===id)sel=null;return true}
@@ -272,13 +322,22 @@ function render(el,sb,hooks){
     const svg=$('sbf-svg');
     const pt=e=>{const q=svg.createSVGPoint();q.x=e.clientX;q.y=e.clientY;const r=q.matrixTransform(svg.getScreenCTM().inverse());return {x:r.x,y:r.y}};
     const overTray=e=>{const r=$('sbf-tray').getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top-6&&e.clientY<=r.bottom+6};
-    svg.addEventListener('pointerdown',e=>{const g=e.target.closest('[data-n]');if(!g||play)return;e.preventDefault();try{svg.setPointerCapture(e.pointerId)}catch(_){}
+    const nodeAt=p=>{const R=applyUps(sb,S);let hit=null;for(const id in R){if(!R[id].on)continue;const q=posOf(id);if(p.x>=q.x-6&&p.x<=q.x+NW+6&&p.y>=q.y-6&&p.y<=q.y+NH+6)hit=id}return hit};
+    svg.addEventListener('pointerdown',e=>{if(play)return;const port=e.target.closest('[data-port]');const g=e.target.closest('[data-n]');const ed=e.target.closest('[data-edge]');
+      if(connect&&g){e.preventDefault();const id=g.dataset.n;if(!cfrom)cfrom=id;else{if(addEdge(cfrom,id)){}cfrom=null}return draw()}
+      if(port){e.preventDefault();try{svg.setPointerCapture(e.pointerId)}catch(_){}const a=port.dataset.port;const q=posOf(a);const p=pt(e);
+        const tmp=document.createElementNS('http://www.w3.org/2000/svg','line');tmp.setAttribute('x1',q.x+NW);tmp.setAttribute('y1',q.y+NH/2);tmp.setAttribute('x2',p.x);tmp.setAttribute('y2',p.y);tmp.setAttribute('class','bd-temp');svg.appendChild(tmp);
+        drag={kind:'link',from:a,tmp};return}
+      if(ed){selEdge=ed.dataset.edge;sel=null;return draw()}
+      if(!g)return;e.preventDefault();try{svg.setPointerCapture(e.pointerId)}catch(_){}
       const id=g.dataset.n;const p=pt(e);const q=posOf(id);drag={kind:'move',id,ox:p.x-q.x,oy:p.y-q.y,sx:e.clientX,sy:e.clientY,moved:false}});
-    svg.addEventListener('pointermove',e=>{if(!drag||drag.kind!=='move')return;if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<5)return;
+    svg.addEventListener('pointermove',e=>{if(drag&&drag.kind==='link'){const p=pt(e);drag.tmp.setAttribute('x2',p.x);drag.tmp.setAttribute('y2',p.y);const t=nodeAt(p);svg.querySelectorAll('.bn.tgt').forEach(x=>x.classList.remove('tgt'));if(t&&t!==drag.from){const gg=svg.querySelector(`[data-n="${t}"]`);if(gg)gg.classList.add('tgt')}return}
+      if(!drag||drag.kind!=='move')return;if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<5)return;
       drag.moved=true;const p=pt(e);S.pos=S.pos||{};S.pos[drag.id]={x:Math.round(p.x-drag.ox),y:Math.round(p.y-drag.oy)};
       $('sbf-tray').classList.toggle('drop',overTray(e)&&STRUCT.some(x=>S.up[x.id]&&x.on.includes(drag.id)));drawFlow()});
-    const end=e=>{if(!drag||drag.kind!=='move')return;const d=drag;drag=null;$('sbf-tray').classList.remove('drop');
-      if(!d.moved){sel=d.id;return draw()}
+    const end=e=>{if(drag&&drag.kind==='link'){const d=drag;drag=null;d.tmp.remove();const t=nodeAt(pt(e));if(t&&t!==d.from&&!addEdge(d.from,t)&&S.edges.some(x=>x[0]===d.from&&x[1]===t))toast='这根线已经有了';return draw()}
+      if(!drag||drag.kind!=='move')return;const d=drag;drag=null;$('sbf-tray').classList.remove('drop');
+      if(!d.moved){sel=d.id;selEdge=null;return draw()}
       if(overTray(e)&&unplace(d.id)){if(S.pos)delete S.pos[d.id]}
       draw()};
     svg.addEventListener('pointerup',end);svg.addEventListener('pointercancel',()=>{drag=null;draw()});
@@ -295,8 +354,12 @@ function render(el,sb,hooks){
     addEventListener('pointermove',mv);addEventListener('pointerup',up);
   }
   function side(nodes,L){
+    if(selEdge){const [a,b]=selEdge.split('>');const f=L.edge[selEdge]||0;const who=sb.classes.filter((c,i)=>{const r=L.RT[i].route;for(let j=1;j<r.length;j++)if(r[j-1]===a&&r[j]===b)return true;return false}).map(c=>c.label);
+      $('sb-side').innerHTML=`<div class="sbf-c1"><button class="sbf-x" data-desel="1" aria-label="关闭">×</button><h3>连线</h3><p class="big1">${esc(lab(a))} → ${esc(lab(b))}</p><p>${f>0?`现在流过 <b>${fmt(f)}/s</b>`:'现在<b>没有请求</b>走这根线：请求只会按它该走的顺序往下找组件。'}</p></div>
+        <div class="sbf-c2">${who.length?`<h4 class="chh">走这根线的请求</h4><p>${who.map(esc).join('、')}</p>`:''}</div>
+        <div class="sbf-c3"><button class="bd-del" data-deledge="${esc(selEdge)}">删掉这根线</button><p class="hint">也可以按 Delete 键。</p></div>`;return}
     const n=sel&&nodes[sel];
-    if(!n||n.type==='client'){if(innerWidth>900){$('sb-side').innerHTML='';return}$('sb-side').innerHTML=`<h3>怎么玩</h3><p class="hint">1. 点上面的「×${sb.target||10} 目标」，看哪个组件变红。</p><p class="hint">2. 点变红的组件，在这里加台数；不能加机器的，看它下面能做的改动。</p><p class="hint">3. 缺的组件（CDN、队列、候车室…）在画布上方的托盘里，拖上画布就加上了。</p><p class="hint">4. 组件都能拖着换位置，摆成你在白板上会画的样子。</p>`;return}
+    if(!n||n.type==='client'){if(innerWidth>900){$('sb-side').innerHTML='';return}$('sb-side').innerHTML=`<h3>怎么玩</h3><p class="hint">1. 点上面的「×${sb.target||10} 目标」，看哪个组件变红。</p><p class="hint">2. 点变红的组件，在这里加台数；不能加机器的，看它下面能做的改动。</p><p class="hint">3. 缺的组件（CDN、队列、候车室…）在画布上方的托盘里，拖上画布就加上了。</p><p class="hint">4. 连线自己拉：从组件右边的圆点拖到下一个组件；手机上先点「连线模式」，再依次点起点和终点。点一根线可以删掉。</p><p class="hint">5. 组件都能拖着换位置，摆成你在白板上会画的样子。</p>`;return}
     const base=S.nodes[n.id];
     const mine=(sb.upgrades||[]).filter(u=>!(u.on||[]).length&&Object.keys(u.set||{}).includes(n.id));
     const added=STRUCT.filter(x=>S.up[x.id]&&x.on.includes(n.id));
@@ -308,7 +371,9 @@ function render(el,sb,hooks){
      ${n.note?`<p class="hint">${esc(n.note)}</p>`:''}</div>
      <div class="sbf-c2">${mine.length?`<h4 class="chh">能对它做的改动</h4><div class="sbf-ups">${mine.map(u=>`<button class="up${S.up[u.id]?' on':''}" data-up="${esc(u.id)}" aria-pressed="${!!S.up[u.id]}"><b>${esc(u.label)}</b><span>${esc(u.desc||'')}</span>${u.cost?`<small>+${money(u.cost)}/月</small>`:''}</button>`).join('')}</div>`:''}
      ${added.length?`<button class="bd-del" data-unplace="${esc(n.id)}">从画布撤掉（${esc(added.map(u=>u.label).join('、'))}）</button>`:''}
-     ${!mine.length&&!added.length?`<h4 class="chh">能对它做的改动</h4><p class="hint">这个组件只能调台数。</p>`:''}</div>
+     ${!mine.length&&!added.length?`<h4 class="chh">能对它做的改动</h4><p class="hint">这个组件只能调台数。</p>`:''}
+     ${(()=>{const outs=S.edges.filter(e=>e[0]===n.id&&nodes[e[1]]&&nodes[e[1]].on);const ins=S.edges.filter(e=>e[1]===n.id&&nodes[e[0]]&&nodes[e[0]].on);const miss=wantEdges(n.id,nodes).filter(w=>!S.edges.some(e=>e[0]===w[0]&&e[1]===w[1]));
+       return `<h4 class="chh">连线</h4><p class="hint">${ins.length?'从 '+ins.map(e=>esc(lab(e[0]))).join('、')+' 进来':'还没有线连进来'} · ${outs.length?'连到 '+outs.map(e=>esc(lab(e[1]))).join('、'):'还没往外连'}</p>${miss.length?`<button class="ghost sbf-aw" data-autowire="${esc(n.id)}">按标准接法接上（${miss.length} 根）</button>`:''}`})()}</div>
      <div class="sbf-c3"><h4 class="chh">混沌演练</h4><div class="chb">${n.type!=='cdn'?`<button class="mc${(S.chaos[n.id]||{}).kill?' on':''}" data-chaos="kill">拔掉一台</button>`:''}${n.hit!=null?`<button class="mc${(S.chaos[n.id]||{}).cold?' on':''}" data-chaos="cold">缓存清空</button>`:''}<button class="mc${(S.chaos[n.id]||{}).slow?' on':''}" data-chaos="slow">变慢 ×5</button></div>
      <p class="hint">看 p99 和错误率怎么变：${n.ha?'有主备，拔掉主节点会切到备用。':n.n<=1&&n.type!=='cdn'?'只有 1 台，拔掉就整条链路断。':'还剩的实例要扛住全部流量。'}</p></div>`;
   }
@@ -327,7 +392,7 @@ function render(el,sb,hooks){
     const T=sb.target||10;const mn=Math.min(...DAY),mxx=Math.max(...DAY);const m0=S.m;
     play={h:0,rec:[],m0};
     const tick=()=>{if(!play)return;const h=play.h;S.m=+Math.pow(T,(DAY[h]-mn)/(mxx-mn)).toFixed(2);
-      const R=flowEval(sb,S);const M=flowMetrics(sb,R.nodes,S.m,S.chaos);
+      const R=flowEval(sb,S);const M=flowMetrics(sb,R.nodes,S.m,S.chaos,S.edges);
       play.rec.push({h,m:S.m,err:M.errRate,p99:M.p99,red:Object.entries(M.L.util).filter(([id,u])=>u>1||(M.E[id].cap&&M.E[id].n<1)).map(([id])=>M.E[id].label)});
       draw();play.h++;
       if(play.h>23){clearInterval(play.t);lastDay=play.rec;S.m=play.m0;play=null;draw()}};
@@ -363,7 +428,10 @@ function render(el,sb,hooks){
   el.addEventListener('click',e=>{
     const t=e.target.closest('button');if(!t||!el.contains(t))return;
     if(t.dataset.place)return;
-    if(t.dataset.desel){sel=null;return draw()}
+    if(t.dataset.desel){sel=null;selEdge=null;return draw()}
+    if(t.dataset.deledge){delEdge(t.dataset.deledge);return draw()}
+    if(t.dataset.connect){connect=!connect;cfrom=null;return draw()}
+    if(t.dataset.autowire){const R0=applyUps(sb,S);let k=0;for(const w of wantEdges(t.dataset.autowire,R0))if(!S.edges.some(e=>e[0]===w[0]&&e[1]===w[1])){S.edges.push(w);k++}toast=`按标准接法补了 ${k} 根线`;return draw()}
     if(t.dataset.unplace){unplace(t.dataset.unplace);return draw()}
     if(t.dataset.m){S.m=+t.dataset.m;return draw()}
     if(t.dataset.crash){S.crash=!S.crash;return draw()}
@@ -373,15 +441,18 @@ function render(el,sb,hooks){
     if(t.dataset.th){S.threads=+t.dataset.th;return draw()}
     if(t.dataset.up){const u=sb.upgrades.find(x=>x.id===t.dataset.up);S.up[u.id]=!S.up[u.id];if(S.up[u.id])for(const x of u.excl||[])S.up[x]=false;return draw()}
     if(t.dataset.dn&&sel){const b=S.nodes[sel];const v=t.dataset.dn==='x2'?b.n*2:b.n+(+t.dataset.dn);b.n=Math.max(1,Math.min(b.max||1,v));return draw()}
-    if(t.id==='sb-reset'){if(play){clearInterval(play.t);play=null}Object.assign(S,sb.kind==='batch'?batchState(sb):flowState(sb));if(sb.kind!=='batch'){S.pos={};toast=''}sel=null;lastDay=null;return draw()}
+    if(t.id==='sb-reset'){if(play){clearInterval(play.t);play=null}Object.assign(S,sb.kind==='batch'?batchState(sb):flowState(sb));if(sb.kind!=='batch'){S.pos={};toast='';selEdge=null;connect=false;cfrom=null}sel=null;lastDay=null;return draw()}
     if(t.id==='sb-submit')return submit();
   });
-  el.addEventListener('keydown',e=>{const g=e.target.closest&&e.target.closest('g.bn');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();sel=g.dataset.n;draw()}});
+  el.addEventListener('keydown',e=>{const g=e.target.closest&&e.target.closest('g.bn');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();sel=g.dataset.n;selEdge=null;draw()}
+    const tg=e.target.tagName;if(tg==='TEXTAREA'||tg==='INPUT'||tg==='SELECT')return;
+    if((e.key==='Delete'||e.key==='Backspace')&&selEdge){e.preventDefault();delEdge(selEdge);draw()}
+    if(e.key==='Escape'&&(connect||selEdge)){connect=false;cfrom=null;selEdge=null;draw()}});
   el.addEventListener('input',e=>{if(e.target.id==='sb-n'){S.n=+e.target.value;draw()}});
   el.addEventListener('change',e=>{if(e.target.id==='sb-mc'){S.machine=e.target.value;draw()}});
   function summary(){
     if(sb.kind==='batch'){const R=batchEval(sb,S);return {R,text:`worker ${S.n} 个，机型 ${R.mc.label}，每 worker ${S.threads} 线程；启用的改动：${(sb.upgrades||[]).filter(u=>S.up[u.id]).map(u=>u.label).join('、')||'无'}。模拟结果：${R.oom?'OOM，作业失败':`总耗时 ${hf(R.totalH)}（SLA ${hf(sb.slaH)}），主体 ${hf(R.evenH)}，热点拖尾 ${hf(R.hotH)}`}，每 worker 内存需要 ${R.memNeed.toFixed(1)}G/可用 ${R.memCap.toFixed(1)}G，花费 ${money(R.cost)}（预算 ${money(sb.budget)}），评级 ${R.letter}（${R.score}/100）。`}}
-    const R=flowEval(sb,S);return {R,text:`实例数：${Object.values(R.nodes).filter(n=>n.on&&n.type!=='client'&&n.cap).map(n=>n.label+'×'+n.n).join('，')}；启用的改动：${(sb.upgrades||[]).filter(u=>S.up[u.id]).map(u=>u.label).join('、')||'无'}。模拟结果：最多撑到 ×${R.best}（目标 ×${R.target}），月成本 ${money(R.cost)}（预算 ${money(sb.budget)}），单点故障：${R.spof.map(id=>R.nodes[id].label).join('、')||'无'}，目标流量下 p99 ${ms(flowMetrics(sb,R.nodes,R.target,{}).p99)}、错误率 ${pct(flowMetrics(sb,R.nodes,R.target,{}).errRate)}，评级 ${R.letter}（${R.score}/100）。`};
+    const R=flowEval(sb,S);return {R,text:`实例数：${Object.values(R.nodes).filter(n=>n.on&&n.type!=='client'&&n.cap).map(n=>n.label+'×'+n.n).join('，')}；启用的改动：${(sb.upgrades||[]).filter(u=>S.up[u.id]).map(u=>u.label).join('、')||'无'}。模拟结果：最多撑到 ×${R.best}（目标 ×${R.target}），月成本 ${money(R.cost)}（预算 ${money(sb.budget)}），单点故障：${R.spof.map(id=>R.nodes[id].label).join('、')||'无'}，目标流量下 p99 ${ms(flowMetrics(sb,R.nodes,R.target,{},S.edges).p99)}、错误率 ${pct(flowMetrics(sb,R.nodes,R.target,{},S.edges).errRate)}，连线：${R.broken.length?'有请求走不到终点（'+R.broken.map(b=>b.label).join('、')+'）':'所有请求都能走到终点'}${R.idle.length?'，没接进流量的组件：'+R.idle.map(id=>R.nodes[id].label).join('、'):''}，评级 ${R.letter}（${R.score}/100）。`};
   }
   async function submit(){
     const why=$('sb-why').value.trim();const {R,text}=summary();const out=$('sb-out');
@@ -420,5 +491,5 @@ function render(el,sb,hooks){
   function finish(pass,g,R){hooks.done&&hooks.done({pass,letter:R.letter,score:R.score,why:$('sb-why').value})}
   draw();
 }
-window.Sandbox={render,flowEval,batchEval,flowState,batchState,flowMetrics};
+window.Sandbox={render,flowEval,batchEval,flowState,batchState,flowMetrics,canonEdges,applyUps};
 })();
