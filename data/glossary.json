@@ -1087,5 +1087,337 @@
   "zh": "把一个热 key 拆成多个",
   "say": "fanout 读 FAN-out（凡-奥特）",
   "plain": "key 后面加 0–15 的分片号，各自累计，最后按原 key 合并；Beam 里 Combine 可以 withHotKeyFanout。"
+ },
+ {
+  "t": "EC2",
+  "m": [
+   "EC2",
+   "c6i.xlarge"
+  ],
+  "full": "Amazon Elastic Compute Cloud",
+  "zh": "AWS 的云服务器",
+  "say": "读 \"E-C-two\"（衣-西-兔）",
+  "plain": "按小时租的虚拟机。c6i.xlarge = 计算型（c）第 6 代 Intel（6i）、xlarge = 4 vCPU / 8 GiB，约 $0.17/小时。"
+ },
+ {
+  "t": "vCPU",
+  "m": [
+   "vCPU"
+  ],
+  "full": "Virtual CPU",
+  "zh": "虚拟 CPU",
+  "say": "读 \"V-C-P-U\"",
+  "plain": "云上卖的 CPU 单位，一般等于一个超线程；4 vCPU ≈ 2 个物理核。"
+ },
+ {
+  "t": "GiB",
+  "m": [
+   "GiB"
+  ],
+  "full": "Gibibyte",
+  "zh": "吉比字节",
+  "say": "读 \"gibby-byte\"（吉比-拜特）",
+  "plain": "2 的 30 次方字节，约 1.074 GB。AWS 内存按 GiB 标，GCP 按 GB 标。"
+ },
+ {
+  "t": "EBS",
+  "m": [
+   "EBS",
+   "gp3"
+  ],
+  "full": "Amazon Elastic Block Store",
+  "zh": "AWS 的云硬盘",
+  "say": "读字母 E-B-S",
+  "plain": "挂在 EC2 上的网络块存储，机器停了数据还在。gp3 是通用 SSD，$0.08/GB·月，默认 3,000 IOPS。"
+ },
+ {
+  "t": "xfs",
+  "m": [
+   "xfs",
+   "XFS"
+  ],
+  "full": "XFS file system",
+  "zh": "Linux 的一种文件系统",
+  "say": "读 \"X-F-S\"",
+  "plain": "Amazon Linux / RHEL 的默认文件系统，大文件和并发写入表现好；Kafka、Cassandra 官方都推荐数据盘用 xfs。"
+ },
+ {
+  "t": "ext4",
+  "m": [
+   "ext4"
+  ],
+  "full": "Fourth extended file system",
+  "zh": "Linux 最常见的文件系统",
+  "say": "读 \"E-X-T four\"（衣-埃克斯-踢-four）",
+  "plain": "Debian / Ubuntu 默认的文件系统，稳、通用；GCP 的 Debian 启动盘就是 ext4。"
+ },
+ {
+  "t": "NVMe",
+  "m": [
+   "NVMe",
+   "本地 NVMe",
+   "i4i.xlarge"
+  ],
+  "full": "Non-Volatile Memory Express",
+  "zh": "直连 PCIe 的固态盘",
+  "say": "读 \"N-V-M-E\"，口语常说 \"en-vee-me\"",
+  "plain": "i4i 这类实例自带的本地 SSD，延迟比 EBS 低很多；但实例停掉数据就没了，所以 Cassandra 要靠 3 副本。"
+ },
+ {
+  "t": "noatime",
+  "m": [
+   "noatime"
+  ],
+  "full": "No access-time updates",
+  "zh": "挂载参数：读文件不改访问时间",
+  "say": "读 \"no A-time\"",
+  "plain": "默认每次读文件都要写一次访问时间；数据库和 Kafka 的数据盘挂载时加 noatime，省掉这些多余的写。"
+ },
+ {
+  "t": "ElastiCache",
+  "m": [
+   "ElastiCache",
+   "cache.r7g.large"
+  ],
+  "full": "Amazon ElastiCache",
+  "zh": "AWS 托管 Redis / Memcached",
+  "say": "读 \"e-LAS-tick cache\"（伊-拉斯-踢克-凯许）",
+  "plain": "托管的 Redis：主备、打补丁、监控 AWS 管。cache.r7g.large（13 GiB）约 $0.22/小时。"
+ },
+ {
+  "t": "RDS",
+  "m": [
+   "RDS",
+   "db.r6g.xlarge"
+  ],
+  "full": "Amazon Relational Database Service",
+  "zh": "AWS 托管关系型数据库",
+  "say": "读字母 R-D-S",
+  "plain": "托管的 PostgreSQL / MySQL：备份、补丁、主备切换 AWS 管。db.r6g.xlarge（4 vCPU / 32 GiB）约 $0.45/小时。"
+ },
+ {
+  "t": "Multi-AZ",
+  "m": [
+   "Multi-AZ"
+  ],
+  "full": "Multiple Availability Zones",
+  "zh": "跨可用区主备",
+  "say": "读 \"multi A-Z\"（AZ 读字母）",
+  "plain": "在另一个机房放一个同步备库，主库挂了 1–2 分钟内自动切过去；价格翻倍。"
+ },
+ {
+  "t": "可用区",
+  "m": [
+   "可用区",
+   "AZ"
+  ],
+  "full": "Availability Zone (AZ)",
+  "zh": "同一地区里互相独立的机房",
+  "say": "AZ 读字母 \"A-Z\"",
+  "plain": "一个 region（比如 us-east-1）里有多个 AZ，各自独立供电和网络；跨 AZ 部署才扛得住一个机房出事。"
+ },
+ {
+  "t": "MSK",
+  "m": [
+   "MSK"
+  ],
+  "full": "Amazon Managed Streaming for Apache Kafka",
+  "zh": "AWS 托管 Kafka",
+  "say": "读字母 M-S-K",
+  "plain": "托管的 Kafka 集群，按 broker 小时 + 磁盘收费；kafka.m5.large 约 $0.21/小时。"
+ },
+ {
+  "t": "OpenSearch",
+  "m": [
+   "OpenSearch"
+  ],
+  "full": "Amazon OpenSearch Service",
+  "zh": "AWS 托管的搜索引擎（Elasticsearch 分支）",
+  "say": "读 \"open search\"",
+  "plain": "AWS 从 Elasticsearch 7.10 分出来的开源版本，托管服务按节点小时 + 磁盘收费。"
+ },
+ {
+  "t": "ALB",
+  "m": [
+   "ALB"
+  ],
+  "full": "Application Load Balancer",
+  "zh": "AWS 七层负载均衡",
+  "say": "读字母 A-L-B",
+  "plain": "按 HTTP 路径 / 主机名分流量，按小时 + LCU 收费。"
+ },
+ {
+  "t": "LCU",
+  "m": [
+   "LCU"
+  ],
+  "full": "Load Balancer Capacity Unit",
+  "zh": "负载均衡用量单位",
+  "say": "读字母 L-C-U",
+  "plain": "ALB 按 LCU 收费，大约每小时处理 1 GB 流量算 1 个 LCU，$0.008/LCU·小时。"
+ },
+ {
+  "t": "CloudFront",
+  "m": [
+   "CloudFront"
+  ],
+  "full": "Amazon CloudFront",
+  "zh": "AWS 的 CDN",
+  "say": "读 \"cloud front\"",
+  "plain": "全球边缘节点缓存图片视频；北美出流量 $0.085/GB 起，量越大越便宜；从 S3 回源不收传输费。"
+ },
+ {
+  "t": "WAF",
+  "m": [
+   "WAF"
+  ],
+  "full": "Web Application Firewall",
+  "zh": "Web 应用防火墙",
+  "say": "读 \"waff\"（瓦夫）或字母 W-A-F",
+  "plain": "挡恶意请求的规则层，限流（rate-based rule）也在这里配；AWS WAF $0.60/百万请求。"
+ },
+ {
+  "t": "API Gateway",
+  "m": [
+   "API Gateway"
+  ],
+  "full": "API Gateway",
+  "zh": "托管的 API 网关",
+  "say": "读 \"A-P-I gateway\"",
+  "plain": "统一入口：鉴权、限流、路由；按请求收费（AWS HTTP API $1/百万次）。量大时比自己跑 LB + 服务贵。"
+ },
+ {
+  "t": "Compute Engine",
+  "m": [
+   "Compute Engine",
+   "GCE",
+   "n2-standard-4"
+  ],
+  "full": "Google Compute Engine (GCE)",
+  "zh": "GCP 的云服务器",
+  "say": "GCE 读字母 G-C-E",
+  "plain": "按秒计费的虚拟机。n2-standard-4 = 4 vCPU / 16 GB，约 $0.19/小时。"
+ },
+ {
+  "t": "持久盘",
+  "m": [
+   "持久盘",
+   "pd-balanced",
+   "pd-ssd"
+  ],
+  "full": "Persistent Disk (pd-balanced / pd-ssd)",
+  "zh": "GCP 的云硬盘",
+  "say": "pd 读字母 P-D",
+  "plain": "GCP 版的 EBS。pd-balanced $0.10/GB·月够用，pd-ssd $0.17/GB·月给数据库和 Kafka 用。"
+ },
+ {
+  "t": "Memorystore",
+  "m": [
+   "Memorystore"
+  ],
+  "full": "Google Cloud Memorystore",
+  "zh": "GCP 托管 Redis",
+  "say": "读 \"memory store\"",
+  "plain": "GCP 版的 ElastiCache，按 GB·小时收费；Standard 层带一个同步副本。"
+ },
+ {
+  "t": "Cloud SQL",
+  "m": [
+   "Cloud SQL"
+  ],
+  "full": "Google Cloud SQL",
+  "zh": "GCP 托管关系型数据库",
+  "say": "读 \"cloud sequel\" 或 \"cloud S-Q-L\"",
+  "plain": "GCP 版的 RDS，按 vCPU 小时 + 内存 GB 小时 + 存储收费；开 HA（区域高可用）价格翻倍。"
+ },
+ {
+  "t": "Cloud CDN",
+  "m": [
+   "Cloud CDN"
+  ],
+  "full": "Google Cloud CDN",
+  "zh": "GCP 的 CDN",
+  "say": "读 \"cloud C-D-N\"",
+  "plain": "挂在 GCP 负载均衡前面的 CDN，北美出流量 $0.08/GB 起。"
+ },
+ {
+  "t": "Cloud Armor",
+  "m": [
+   "Cloud Armor"
+  ],
+  "full": "Google Cloud Armor",
+  "zh": "GCP 的 WAF",
+  "say": "读 \"cloud ARM-er\"（阿-么）",
+  "plain": "GCP 的 Web 防火墙和限流，按策略 + 规则 + 请求数收费。"
+ },
+ {
+  "t": "出流量",
+  "m": [
+   "出流量",
+   "egress",
+   "Egress"
+  ],
+  "full": "Egress",
+  "zh": "从云里流到公网的流量",
+  "say": "egress 读 EE-gress（衣-格瑞斯）",
+  "plain": "云厂商进流量免费、出流量收钱（AWS $0.09/GB 起）。图片视频站的账单大头往往是它，不是机器。"
+ },
+ {
+  "t": "按需",
+  "m": [
+   "按需",
+   "on-demand"
+  ],
+  "full": "On-demand pricing",
+  "zh": "按小时付、随时退",
+  "say": "on-demand 读 \"on de-MAND\"",
+  "plain": "游戏里的价格都是按需挂牌价；常开的机器买 1–3 年预留 / 承诺折扣能省 30–60%。"
+ },
+ {
+  "t": "Savings Plans",
+  "m": [
+   "Savings Plans",
+   "预留实例",
+   "CUD"
+  ],
+  "full": "AWS Savings Plans",
+  "zh": "AWS 的长期承诺折扣",
+  "say": "读 \"savings plans\"",
+  "plain": "承诺 1 或 3 年每小时花多少钱，换 EC2 等最多约 70% 折扣；GCP 对应的叫 CUD（承诺使用折扣）。"
+ },
+ {
+  "t": "生命周期规则",
+  "m": [
+   "生命周期规则",
+   "Standard-IA",
+   "Glacier",
+   "Nearline",
+   "Coldline"
+  ],
+  "full": "Object lifecycle policy",
+  "zh": "对象存储的自动降级 / 删除规则",
+  "say": "lifecycle 读 LIFE-cycle",
+  "plain": "比如上传 30 天后自动转 S3 Standard-IA / GCS Nearline，90 天后转 Glacier / Coldline，存储费降到几分之一。"
+ },
+ {
+  "t": "GeoDNS",
+  "m": [
+   "GeoDNS"
+  ],
+  "full": "Geographic DNS routing",
+  "zh": "按地理位置解析的 DNS",
+  "say": "读 \"geo D-N-S\"（吉欧）",
+  "plain": "同一个域名，北美用户解析到美国区域、欧洲用户解析到欧洲区域；单区域装不下时靠它把流量分到多个区域。"
+ },
+ {
+  "t": "us-east-1",
+  "m": [
+   "us-east-1",
+   "us-central1"
+  ],
+  "full": "AWS US East (N. Virginia) region",
+  "zh": "AWS 弗吉尼亚北部区域",
+  "say": "读 \"U-S east one\"",
+  "plain": "AWS 最大、通常最便宜的区域；GCP 对应常用的是 us-central1（爱荷华）。"
  }
 ]

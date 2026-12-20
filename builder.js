@@ -31,6 +31,86 @@ const CAT={
   blob:{nm:'S3',label:'对象存储 S3',sh:'S3',c:'#4fc1c6',cap:50000,cost:100,lat:30,managed:true,desc:'存图片、视频、大文件。托管服务；客户端可以拿预签名 URL 直接上传/下载，不经过你的服务器。'},
   search:{nm:'搜索',label:'Elasticsearch',sh:'ES',c:'#8f9bff',cap:3000,cost:700,lat:20,min:1,max:20,desc:'倒排索引，全文搜索一个节点约 3,000 次/秒。'},
 };
+/* ---------- 具体云服务：机型 / 系统和文件系统 / 单价（2025 年公开挂牌价，按需，AWS us-east-1、GCP us-central1，不含折扣；量级参考，实际以官网计算器为准） ---------- */
+const HRS=730,SEC=HRS*3600;
+const CLOUD={
+ aws:{name:'AWS',region:'us-east-1',
+  api:{svc:'EC2',spec:'c6i.xlarge · 4 vCPU / 8 GiB',os:'Amazon Linux 2023 · 根盘 EBS gp3 50 GB（xfs）',unit:0.17*HRS+50*0.08,how:'$0.17/小时 + 根盘 50 GB × $0.08'},
+  worker:{svc:'EC2',spec:'c6i.xlarge · 4 vCPU / 8 GiB',os:'Amazon Linux 2023 · 根盘 EBS gp3 50 GB（xfs）',unit:0.17*HRS+50*0.08,how:'$0.17/小时 + 根盘 50 GB × $0.08'},
+  cache:{svc:'ElastiCache for Redis',spec:'cache.r7g.large · 2 vCPU / 13 GiB',os:'托管：不用管系统盘',unit:0.219*HRS,how:'$0.219/小时/节点'},
+  db:{svc:'RDS for PostgreSQL',spec:'db.r6g.xlarge · 4 vCPU / 32 GiB · 存储 gp3 500 GB',os:'托管：存储是 EBS gp3（不用自己选文件系统）',unit:0.449*HRS+500*0.115,how:'实例 $0.449/小时 + 存储 500 GB × $0.115；副本同价；Multi-AZ 备用再加一份',ha:'Multi-AZ'},
+  nosql:{svc:'Apache Cassandra（自建）',spec:'EC2 i4i.xlarge · 4 vCPU / 32 GiB · 本地 NVMe 937 GB',os:'Ubuntu 22.04 · 数据盘本地 NVMe（xfs，noatime）',unit:0.343*HRS,how:'$0.343/小时，数据在实例自带的 NVMe 上（实例停了数据就没了，靠 3 副本）'},
+  queue:{svc:'Amazon MSK（Kafka）',spec:'kafka.m5.large · 2 vCPU / 8 GiB · 存储 1 TB',os:'托管：broker 存储是 EBS（Kafka 日志目录官方推荐 xfs）',unit:0.21*HRS+1000*0.10,how:'broker $0.21/小时 + 存储 1 TB × $0.10'},
+  search:{svc:'Amazon OpenSearch Service',spec:'r6g.large.search · 2 vCPU / 16 GiB · gp3 200 GB',os:'托管：数据盘 EBS gp3',unit:0.167*HRS+200*0.122,how:'$0.167/小时 + 存储 200 GB × $0.122'},
+  lb:{svc:'ALB（Application Load Balancer）',spec:'按小时 + LCU',unit:0.0225*HRS,how:'$0.0225/小时 + 处理流量约 $0.008/GB（1 LCU ≈ 每小时 1 GB）'},
+  gw:{svc:'Amazon API Gateway（HTTP API）',spec:'按请求',unit:0,how:'$1.00/百万请求'},
+  rl:{svc:'AWS WAF（限流规则）',spec:'1 个 Web ACL + 2 条规则',unit:5+2,how:'$5/ACL + $1/规则 + $0.60/百万请求'},
+  cdn:{svc:'CloudFront',spec:'按出流量 + 请求',unit:0,how:'北美出流量 $0.085/GB 起、量大降到 $0.02；HTTPS 请求 $0.01/万次；从 S3 回源免费'},
+  blob:{svc:'S3 Standard',spec:'按存储 + 请求',unit:0,how:'存储 $0.023/GB·月；PUT $0.005/千次；GET $0.0004/千次'},
+  egress:[[10240,0.09],[40960,0.085],[102400,0.07],[1e12,0.05]],cdnTier:[[10240,0.085],[40960,0.08],[102400,0.06],[358400,0.04],[536576,0.03],[4194304,0.025],[1e12,0.02]],
+  cdnReq:1.0,lbGB:0.008,gwReq:1.0,rlReq:0.6,blobGB:0.023,put:0.005,get:0.0004},
+ gcp:{name:'GCP',region:'us-central1',
+  api:{svc:'Compute Engine',spec:'n2-standard-4 · 4 vCPU / 16 GB',os:'Debian 12 · 启动盘 pd-balanced 50 GB（ext4）',unit:0.1942*HRS+50*0.10,how:'$0.1942/小时 + 启动盘 50 GB × $0.10'},
+  worker:{svc:'Compute Engine',spec:'n2-standard-4 · 4 vCPU / 16 GB',os:'Debian 12 · 启动盘 pd-balanced 50 GB（ext4）',unit:0.1942*HRS+50*0.10,how:'$0.1942/小时 + 启动盘 50 GB × $0.10'},
+  cache:{svc:'Memorystore for Redis',spec:'Standard 层 13 GB（主备）',os:'托管：不用管系统盘',unit:13*0.046*HRS,how:'约 $0.046/GB·小时 × 13 GB（Standard 层带副本；估算）'},
+  db:{svc:'Cloud SQL for PostgreSQL',spec:'4 vCPU / 32 GB · SSD 500 GB',os:'托管：存储是持久盘 SSD',unit:(4*0.0413+32*0.007)*HRS+500*0.17,how:'vCPU $0.0413 + 内存 $0.007/GB·小时，SSD 500 GB × $0.17；HA 备用再加一份',ha:'HA（区域高可用）'},
+  nosql:{svc:'Cloud Bigtable',spec:'SSD 节点 · 存储 500 GB',os:'托管：不用管磁盘',unit:0.65*HRS+500*0.17,how:'$0.65/节点·小时 + SSD 存储 500 GB × $0.17'},
+  queue:{svc:'Apache Kafka（自建 · GCE）',spec:'n2-standard-4 · pd-ssd 1 TB',os:'Debian 12 · 日志盘 pd-ssd（xfs，noatime）',unit:0.1942*HRS+1000*0.17,how:'$0.1942/小时 + pd-ssd 1 TB × $0.17（也可以换 Pub/Sub，按吞吐 $40/TiB）'},
+  search:{svc:'Elasticsearch（自建 · GCE）',spec:'n2-highmem-4 · 4 vCPU / 32 GB · pd-ssd 200 GB',os:'Debian 12 · 数据盘 pd-ssd（ext4）',unit:0.262*HRS+200*0.17,how:'$0.262/小时 + pd-ssd 200 GB × $0.17'},
+  lb:{svc:'Cloud Load Balancing',spec:'外部应用负载均衡',unit:0.025*HRS,how:'转发规则 $0.025/小时 + 处理流量 $0.008/GB'},
+  gw:{svc:'API Gateway',spec:'按请求',unit:0,how:'$3.00/百万请求'},
+  rl:{svc:'Cloud Armor（限流规则）',spec:'1 个策略 + 2 条规则',unit:5+2,how:'$5/策略 + $1/规则 + $0.75/百万请求'},
+  cdn:{svc:'Cloud CDN',spec:'按出流量 + 查找',unit:0,how:'北美出流量 $0.08/GB 起、量大降到 $0.02；缓存查找 $0.0075/万次'},
+  blob:{svc:'Cloud Storage（Standard）',spec:'按存储 + 操作',unit:0,how:'存储 $0.020/GB·月；A 类操作（写）$0.005/千次；B 类（读）$0.0004/千次'},
+  egress:[[1024,0.12],[9216,0.11],[1e12,0.08]],cdnTier:[[10240,0.08],[143360,0.055],[358400,0.03],[1e12,0.02]],
+  cdnReq:0.75,lbGB:0.008,gwReq:3.0,rlReq:0.75,blobGB:0.020,put:0.005,get:0.0004}};
+/* 每类请求的平均大小（估算假设） */
+const SHORT={aws:{api:'EC2 c6i.xlarge',worker:'EC2 c6i.xlarge',cache:'ElastiCache r7g.large',db:'RDS r6g.xlarge',nosql:'Cassandra · i4i.xlarge',queue:'MSK m5.large',search:'OpenSearch r6g.large',lb:'ALB',cdn:'CloudFront',blob:'S3',rl:'WAF',gw:'API Gateway'},
+ gcp:{api:'GCE n2-standard-4',worker:'GCE n2-standard-4',cache:'Memorystore 13 GB',db:'Cloud SQL 4C/32G',nosql:'Bigtable 节点',queue:'Kafka · GCE',search:'ES · n2-highmem-4',lb:'Cloud LB',cdn:'Cloud CDN',blob:'Cloud Storage',rl:'Cloud Armor',gw:'API Gateway'}};
+function billHtml(b,cl){const C=CLOUD[cl];
+  return `<h4 style="margin:12px 0 4px">账单明细 · ${C.name}（${C.region}，按需挂牌价）</h4><table class="bd-bill"><thead><tr><th>服务</th><th>配置 / 用量</th><th>每月</th></tr></thead><tbody>
+   ${b.m.map(([a,c,v])=>`<tr><td>${esc(a)}</td><td>${esc(c)}</td><td>${v?money(v):'按用量 ↓'}</td></tr>`).join('')}
+   <tr class="sub"><td colspan="2">机器小计（按台数全月算）</td><td>${money(b.machine)}</td></tr>
+   ${b.u.map(([a,c,v])=>`<tr><td>${esc(a)}</td><td>${esc(c)}</td><td>${money(v)}</td></tr>`).join('')}
+   <tr class="sub"><td colspan="2">用量小计（按平常日 ×1 流量算一个月）</td><td>${money(b.usage)}</td></tr>
+   <tr class="tot"><td colspan="2">合计</td><td>${money(b.total)}/月</td></tr></tbody></table>
+   <p class="hint">假设：读响应 10 KB、写 2 KB、图片视频 500 KB、上传 2 MB。没算预留实例 / 承诺折扣（一般能省 30–60%）、跨可用区流量和监控日志。价格是 2025 年公开价目表的量级，实际以官网计算器为准。</p>`}
+const GLK=h=>window.Gloss&&window.Gloss.link?window.Gloss.link(h):h;
+const BYTES={read:10e3,write:2e3,media:500e3,upload:2e6,search:20e3,job:1e3};
+const size=gb=>gb>=1048576?(gb/1048576).toFixed(1)+' PB':gb>=1024?fmt(gb/1024)+' TB':fmt(gb)+' GB';
+const tiered=(gb,tiers)=>{let c=0,left=gb;for(const [w,p] of tiers){const x=Math.min(left,w);c+=x*p;left-=x;if(left<=0)break}return c};
+/* 用量费：按 ×1（平常日）流量算一个月 */
+function usageCost(L,S,cl){
+  const C=CLOUD[cl];const G=graph(S);const has=t=>S.nodes.some(n=>n.type===t);
+  const rate=k=>L.classes.filter(c=>!c.bot&&c.kind===k&&!c.async).reduce((a,c)=>a+c.rate,0);
+  const r=rate('read'),w=rate('write'),me=rate('media'),q=rate('search'),up=rate('upload');
+  const jobs=L.classes.filter(c=>c.async).reduce((a,c)=>a+c.rate,0);
+  const GB=x=>x*SEC/1e9;const rows=[];
+  const dynOut=GB(r*BYTES.read+q*BYTES.search+(w+jobs)*1e3),dynIn=GB((w)*BYTES.write+jobs*BYTES.job);
+  const mediaOut=GB(me*BYTES.media);
+  const viaCDN=has('cdn');
+  if(viaCDN){const gb=dynOut+mediaOut;rows.push([C.cdn.svc+' 出流量',`${size(gb)}/月（动态响应 + 图片视频）`,tiered(gb,C.cdnTier)]);
+    const req=(r+q+w+me+up+jobs)*SEC/1e6;rows.push([C.cdn.svc+' 请求',`${fmt(req)} 百万次/月`,req*C.cdnReq])}
+  else{const gb=dynOut+mediaOut;if(gb>0)rows.push(['公网出流量',`${size(gb)}/月`,tiered(gb,C.egress)])}
+  if(has('lb')){const gb=dynOut+dynIn;rows.push([C.lb.svc+' 处理流量',`${size(gb)}/月`,gb*C.lbGB])}
+  if(has('gw')){const m=(r+q+w+jobs)*SEC/1e6;rows.push([C.gw.svc+' 请求',`${fmt(m)} 百万次/月`,m*C.gwReq])}
+  if(has('rl')){const m=(r+q+w+jobs+(viaCDN?0:me+up))*SEC/1e6;rows.push([C.rl.svc+' 请求',`${fmt(m)} 百万次/月`,m*C.rlReq])}
+  if(has('blob')){const puts=up*SEC,gets=(viaCDN?me*0.05:me)*SEC,stor=GB(up*BYTES.upload);
+    rows.push([C.blob.svc+' 存储',`当月新增 ${size(stor)}（上传按 2 MB/个）`,stor*C.blobGB]);
+    rows.push([C.blob.svc+' 请求',`写 ${fmt(puts/1e6)} 百万次 · 读 ${fmt(gets/1e6)} 百万次`,puts/1e3*C.put+gets/1e3*C.get]);
+    if(!viaCDN&&mediaOut>0){}}
+  return {rows,total:rows.reduce((a,x)=>a+x[2],0)};
+}
+/* 机器费明细：每个组件一行 */
+function machineRows(L,S,cl){
+  const C=CLOUD[cl];const rows=[];
+  for(const n of S.nodes){if(n.type==='client')continue;const c=C[n.type];if(!c)continue;const s=spec(L,n.type);
+    if(n.type==='db'){const sh=n.shards||1,rp=n.rep||0;const k=sh*(1+rp+(n.ha?1:0));rows.push([c.svc,`${c.spec} · ${sh} 片${rp?` × (1 主 + ${rp} 副本)`:''}${n.ha?` + ${c.ha}`:''}`,k*c.unit,k])}
+    else if(s.managed)rows.push([c.svc,c.spec,c.unit,1]);
+    else rows.push([c.svc,`${c.spec} × ${n.n||1}`,(n.n||1)*c.unit,n.n||1])}
+  return rows;
+}
+function cloudBill(L,S,cl){const m=machineRows(L,S,cl),u=usageCost(L,S,cl);const mt=m.reduce((a,x)=>a+x[2],0);return {m,u:u.rows,machine:mt,usage:u.total,total:mt+u.total}}
 const MENU=[['入口',['lb','gw','rl','cdn']],['计算',['api','worker']],['数据',['db','nosql','cache','blob','search']],['消息',['queue']]];
 const FREE_STRIP=['lb','api','cache','db','cdn','queue','worker','blob'];
 const FREE_SPEC={api:{max:6000},cache:{max:200},worker:{max:2000},search:{max:300},nosql:{max:600},db:{maxShards:64}};
@@ -74,7 +154,9 @@ const DEF_TRAFFIC={reads:2000,writes:200,media:0,hit:0.9,uploads:false,jobs:fals
 /* 生效的关卡：自由模式换成滑杆流量；全局混沌（缓存全冷 / 机器人刷量）改请求 */
 function eff(lvl,S,cg){
   let L=lvl;
-  if(lvl.free)L={...lvl,target:S.goal||10,classes:freeClasses({...DEF_TRAFFIC,...(S.traffic||{})}),spec:{...FREE_SPEC,...(lvl.spec||{})}};
+  if(lvl.free){const C=CLOUD[S.cloud||'aws'];const sp={...FREE_SPEC};
+    for(const t of Object.keys(CAT)){const c=C[t];if(!c)continue;const o={...(sp[t]||{}),cost:Math.round(c.unit)};if(t==='db')o.repCost=Math.round(c.unit);sp[t]=o}
+    L={...lvl,target:S.goal||10,cloud:S.cloud||'aws',classes:freeClasses({...DEF_TRAFFIC,...(S.traffic||{})}),spec:{...sp,...(lvl.spec||{})}}}
   if(cg&&(cg.cold||cg.bot)){
     let cls=L.classes.map(c=>cg.cold&&c.kind==='read'?{...c,hit:0}:c);
     if(cg.bot){const rr=L.classes.filter(c=>c.kind==='read').reduce((a,c)=>a+c.rate,0);cls=cls.concat([{id:'bot',label:'机器人刷量',kind:'read',rate:rr*4,bot:true,...(cg.cold?{hit:0}:{})}])}
@@ -187,7 +269,7 @@ function autoSize(L,S,m,H){
 const COLX={client:0,cdn:1,rl:2,lb:2,api:3,cache:4,queue:4,worker:5,db:6,nosql:6,search:6,blob:6};
 function recommend(lvl,S0,m){
   const tr={...DEF_TRAFFIC,...(S0.traffic||{})};
-  const base={nodes:[],edges:[],m:1,seq:100,traffic:clone(tr),goal:m};
+  const base={nodes:[],edges:[],m:1,seq:100,traffic:clone(tr),goal:m,cloud:S0.cloud||'aws'};
   const L=eff(lvl,base,null);
   const cls=L.classes,rate=k=>cls.filter(c=>c.kind===k&&!c.async).reduce((a,c)=>a+c.rate,0)*m;
   const reads=rate('read'),writes=rate('write'),media=rate('media'),srch=rate('search'),ups=rate('upload'),jobs=cls.filter(c=>c.async).reduce((a,c)=>a+c.rate,0)*m;
@@ -233,36 +315,46 @@ function recommendAny(lvl,S0,m){
 function recNotes(lvl,rec){
   const {S,m,L}=rec;const R=evalRaw(L,S,m);const ld=id=>(R.load.loadR[id]||0)+(R.load.loadW[id]||0);
   const by=t=>S.nodes.filter(n=>n.type===t);const sum=t=>by(t).reduce((a,n)=>a+ld(n.id),0);const cnt=t=>by(t).reduce((a,n)=>a+(n.n||1),0);
-  const tr=S.traffic,out=[];const g=t=>by(t).length>1?`（${by(t).length} 组并联：一组到上限了）`:'';
+  const tr=S.traffic,out=[];const C=CLOUD[L.cloud||'aws'],nm=t=>C[t].svc,sh=t=>SHORT[L.cloud||'aws'][t];const g=t=>by(t).length>1?`（${by(t).length} 组并联：一组到上限了）`:'';
   const total=L.classes.reduce((a,c)=>a+c.rate,0)*m;
-  if(rec.useCDN)out.push(['CDN',`最前面放 CDN：图片视频 ${fmt(rec.media)}/s 在边缘命中约 95%，只有约 ${fmt(rec.media*0.05)}/s 回源 S3；${rec.ups?`上传 ${fmt(rec.ups)}/s 用预签名 URL 直传 S3，不经过应用服务（一次上传按 50 个普通请求的代价算）。`:'动态请求原样转发给负载均衡。'}`]);
-  if(rec.useCDN){const b=by('blob').length;out.push(['对象存储 S3',`回源和上传一共 ${fmt(sum('blob'))}/s；S3 一个前缀约 5 万/s${b>1?`，所以按 key 前缀散到 ${b} 个（或多个桶）`:'，一个够'}。文件本体不进数据库，库里只存 key。`])}
-  const lbs=by('lb').length;out.push(['负载均衡',`${rec.useCDN?`CDN 之后还剩 ${fmt(sum('lb'))}/s 动态请求`:`总共 ${fmt(total)}/s 进来`}，单个 LB 约 100 万/s${lbs>1?`，所以开 ${lbs} 个（DNS 轮询分到各个 LB）`:'，一个够；托管服务自带高可用'}。`]);
-  out.push(['应用服务',`经过应用服务的是 ${fmt(sum('api'))}/s，单台 2,000/s、留 ${Math.round((1-(S._H||0.75))*100)}% 余量 → ${cnt('api')} 台${g('api')}。无状态，挂一台其余的接着扛。`]);
-  if(rec.useCache){const hit=tr.hit;out.push(['Redis 缓存',`读 ${fmt(rec.reads)}/s 先查缓存，命中 ${Math.round(hit*100)}% → 只有 ${fmt(rec.reads*(1-hit))}/s 漏到数据库；${cnt('cache')} 台（单台 8 万/s）${g('cache')}。`])}
+  if(rec.useCDN)out.push([`CDN · ${nm('cdn')}`,`最前面放 CDN：图片视频 ${fmt(rec.media)}/s 在边缘命中约 95%，只有约 ${fmt(rec.media*0.05)}/s 回源 ${nm('blob')}；${rec.ups?`上传 ${fmt(rec.ups)}/s 用预签名 URL 直传 ${nm('blob')}，不经过应用服务（一次上传按 50 个普通请求的代价算）。`:'动态请求原样转发给负载均衡。'}`]);
+  if(rec.useCDN){const b=by('blob').length;out.push([`对象存储 · ${nm('blob')}`,`回源和上传一共 ${fmt(sum('blob'))}/s；一个 key 前缀约 5 万/s${b>1?`，所以按 key 前缀散到 ${b} 个（或多个桶）`:'，一个够'}。文件本体不进数据库，库里只存 key。`])}
+  const lbs=by('lb').length;out.push([`负载均衡 · ${nm('lb')}`,`${rec.useCDN?`CDN 之后还剩 ${fmt(sum('lb'))}/s 动态请求`:`总共 ${fmt(total)}/s 进来`}，单个 LB 约 100 万/s${lbs>1?`，所以开 ${lbs} 个（DNS 轮询分到各个 LB）`:'，一个够；托管服务自带高可用'}。`]);
+  out.push([`应用服务 · ${sh('api')}`,`经过应用服务的是 ${fmt(sum('api'))}/s，单台 2,000/s、留 ${Math.round((1-(S._H||0.75))*100)}% 余量 → ${cnt('api')} 台${g('api')}。无状态，挂一台其余的接着扛。`]);
+  if(rec.useCache){const hit=tr.hit;out.push([`缓存 · ${nm('cache')}`,`读 ${fmt(rec.reads)}/s 先查缓存，命中 ${Math.round(hit*100)}% → 只有 ${fmt(rec.reads*(1-hit))}/s 漏到数据库；${cnt('cache')} 台（单台 8 万/s）${g('cache')}。`])}
   else if(rec.reads>0)out.push(['不加缓存',`读只有 ${fmt(rec.reads)}/s，数据库副本就扛得住，加缓存还要处理失效，不值。`]);
-  if(rec.useQ)out.push(['Kafka + Worker',`后台任务平均 ${fmt(rec.jobs)}/s、尖峰 ×3：Kafka 先收下立刻回 ack，${cnt('worker')} 台 Worker 按平均速率慢慢写，尖峰不会直接砸到库上。`]);
-  if(rec.useNoSQL){out.push(['Cassandra',`写 ${fmt(rec.writes+rec.jobs)}/s：SQL 一片约 1,000 写/s，要 ${Math.ceil((rec.writes+rec.jobs)/750)} 片以上，跨片查询和运维都很重 → 换宽列库，${cnt('nosql')} 个节点（每个 1 万/s）${g('nosql')}。代价：没有跨行事务，要按查询建表。`])}
+  if(rec.useQ)out.push([`队列 · ${nm('queue')} + Worker`,`后台任务平均 ${fmt(rec.jobs)}/s、尖峰 ×3：Kafka 先收下立刻回 ack，${cnt('worker')} 台 Worker 按平均速率慢慢写，尖峰不会直接砸到库上。`]);
+  if(rec.useNoSQL){out.push([`宽列库 · ${nm('nosql')}`,`写 ${fmt(rec.writes+rec.jobs)}/s：SQL 一片约 1,000 写/s，要 ${Math.ceil((rec.writes+rec.jobs)/750)} 片以上，跨片查询和运维都很重 → 换宽列库，${cnt('nosql')} 个节点（每个 1 万/s）${g('nosql')}。代价：没有跨行事务，要按查询建表。`])}
   else{const d=by('db');const sh=d.reduce((a,n)=>a+(n.shards||1),0),rp=d[0]?d[0].rep||0:0;const dr=d.reduce((a,n)=>a+(R.load.loadR[n.id]||0),0),dw=d.reduce((a,n)=>a+(R.load.loadW[n.id]||0),0);
-    out.push(['SQL 数据库',`写 ${fmt(dw)}/s ÷ 每片 1,000 → ${sh} 片${sh>1?'（按用户 id 哈希分片）':''}；读打到库的 ${fmt(dr)}/s ${rp?`÷ 每副本 5,000 → 每片 ${rp} 个只读副本`:'主库自己就扛得住，不用加只读副本'}；开主备，主库挂了自动切。`])}
+    out.push([`SQL · ${nm('db')}`,`写 ${fmt(dw)}/s ÷ 每片 1,000 → ${sh} 片${sh>1?'（按用户 id 哈希分片）':''}；读打到库的 ${fmt(dr)}/s ${rp?`÷ 每副本 5,000 → 每片 ${rp} 个只读副本`:'主库自己就扛得住，不用加只读副本'}；开 ${C.db.ha}，主库挂了自动切。`])}
   if(rec.regions>1)out.unshift(['多区域',`×${mx(rec.full)} 时总共 ${fmt(total*rec.regions)}/s，一个区域里装不下（负载均衡、分片、台数都会到上限）→ GeoDNS 把用户分到 ${rec.regions} 个区域，各扛 1/${rec.regions}。画布上是其中一个区域（扛 ×${mx(m)}）。要说清：用户数据归属哪个区域、跨区域复制是异步的。`]);
-  if(rec.useES)out.push(['Elasticsearch',`搜索 ${fmt(rec.srch)}/s 不该走 SQL 的 LIKE：倒排索引一个节点约 3,000/s → ${cnt('search')} 个节点。`]);
+  if(rec.useES)out.push([`搜索 · ${nm('search')}`,`搜索 ${fmt(rec.srch)}/s 不该走 SQL 的 LIKE：倒排索引一个节点约 3,000/s → ${cnt('search')} 个节点。`]);
   const ev=evaluate(lvl,S);
   const nxt=STEPS.find(x=>x>m*1.4)||m*2;const RB=evalRaw(L,S,nxt);const over=Object.entries(RB.util).filter(([,u])=>u>1).sort((a,b)=>b[1]-a[1]).map(([id])=>spec(L,S.nodes.find(n=>n.id===id).type).label);
-  return {out,ev,next:{m:nxt,over:[...new Set(over)].slice(0,3)}};
+  let tip='';const b=ev.bill;
+  if(b&&b.total>0){const all=[...b.m,...b.u].sort((x,y)=>y[2]-x[2]);const top=all[0];const share=top[2]/b.total;const k=top[0];
+    const how=/出流量/.test(k)?'压图片（WebP/AVIF）、按设备尺寸出图、视频按码率分档，再把 CDN 命中率往上提；量大了谈承诺用量折扣':
+      /存储/.test(k)?`加生命周期规则：30 天后转低频存储（${C.name==='AWS'?'S3 Standard-IA / Glacier':'Nearline / Coldline'}），重复文件按内容哈希去重`:
+      /请求/.test(k)?'小请求合并成批、静态内容拉长缓存时间（Cache-Control），减少回源':
+      /处理流量/.test(k)?'响应开 gzip/br 压缩、把大响应挪到 CDN':
+      `机器常开的买 1–3 年${C.name==='AWS'?' Savings Plans / 预留实例':'承诺使用折扣（CUD）'}（省 30–60%），Worker 这种能重试的用${C.name==='AWS'?' Spot':' Spot VM'}`;
+    tip=`钱的大头是「${k}」，占 ${Math.round(share*100)}%（${money(top[2])}/月）。降成本先从这里下手：${how}。`}
+  return {out,ev,tip,next:{m:nxt,over:[...new Set(over)].slice(0,3)}};
 }
 function evaluate(lvl,S){
   const L=eff(lvl,S,null);const T=L.target||1;
   let best=bestOf(L,S,lvl.free?1000:0);if(best<T&&okAtL(L,S,T))best=Math.max(best,T);
   const R1=evalRaw(L,S,1);
-  const {cost,spof}=costOf(L,S,R1.used);
+  const {cost:mcost,spof}=costOf(L,S,R1.used);let cost=mcost,bill=null;
+  if(lvl.free){bill=cloudBill(L,S,L.cloud);cost=mcost+bill.usage}
   const risks=R1.riskTx.map(l=>`「${l}」需要事务，Cassandra 给不了跨行事务`);
   let score=best<1?Math.round((T>1?20:55)*best):T>1?Math.round(20+35*Math.min(1,Math.log(best)/Math.log(T))):55;
   if(best>=T)score+=5;
   score+=spof.length?Math.max(0,15-spof.length*8):20;
   let waste=0;
   if(lvl.free){score+=R1.p99<=100?20:R1.p99<=200?10:0;
-    let ideal=0;for(const h of [0.75,0.6,0.5,0.4,0.33]){const A=autoSize(L,S,T,h).S;ideal=costOf(L,A,R1.used).cost;if(evalRaw(L,A,1).p99<=100)break}if(ideal>0&&cost>ideal*1.6){score-=10;waste=ideal}}
+    let ideal=0;for(const h of [0.75,0.6,0.5,0.4,0.33]){const A=autoSize(L,S,T,h).S;ideal=costOf(L,A,R1.used).cost;if(evalRaw(L,A,1).p99<=100)break}
+    ideal+=bill.usage;if(ideal>0&&cost>ideal*1.6){score-=10;waste=ideal}}
   else score+=cost<=(lvl.budget||Infinity)?20:Math.max(0,Math.round(20-20*(cost/lvl.budget-1)));
   score-=risks.length*8;if(risks.length)score=Math.min(score,79);
   if(best<T)score=Math.min(score,lvl.free?79:65);
@@ -270,7 +362,7 @@ function evaluate(lvl,S){
   if(R1.unrouted>1e-6)score=Math.min(score,35);
   if(!S.nodes.some(n=>STORE.has(n.type)))score=Math.min(score,20);
   score=Math.max(0,Math.min(100,score));
-  return {best,spof,cost,risks,score,letter:LETTER(score),target:T,R1,waste,L};
+  return {best,spof,cost,risks,score,letter:LETTER(score),target:T,R1,waste,L,bill};
 }
 /* 崩溃点 + 按优先级的修法 */
 function diagnose(lvl,S,ev){
@@ -385,6 +477,9 @@ const CSS=`.bd{max-width:1320px;margin:0 auto;padding:4px 18px 60px}
 .bd-rate .hd{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.bd-rate .L{font:800 64px var(--hd);line-height:1}
 .bd-rate.LS,.bd-rate.LA{border-color:var(--ok)}.bd-rate.LS .L,.bd-rate.LA .L{color:var(--ok)}.bd-rate.LB .L{color:var(--teal)}.bd-rate.LC .L,.bd-rate.LD .L{color:var(--warn)}.bd-rate.LF .L{color:var(--red)}
 .bd-rate h3{margin:0;font-size:24px}.bd-rate .brk{margin:12px 0;padding:10px 14px;border-radius:10px;background:#3a132033;border:1px solid var(--red)}
+.bd-bill{width:100%;border-collapse:collapse;font-size:13px;margin:4px 0}.bd-bill th,.bd-bill td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}.bd-bill td:last-child,.bd-bill th:last-child{text-align:right;white-space:nowrap}.bd-bill tr.sub td{color:var(--dim)}.bd-bill tr.tot td{font-weight:800;border-bottom:none}
+@media (max-width:640px){.bd-bill{font-size:12px}.bd-bill td{padding:4px 5px}}
+.bn .sv{fill:#8d97c7;font:11px var(--tx)}
 .bd-rec dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 14px;margin:12px 0}.bd-rec dt{font-weight:700;color:var(--ink)}.bd-rec dd{margin:0;color:var(--dim)}
 @media (max-width:640px){.bd-rec dl{grid-template-columns:1fr}.bd-rec dd{margin-bottom:6px}}
 .bd-recb{margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}.bd-recb h4{margin:0 0 4px!important}
@@ -481,7 +576,7 @@ function render(el,lvl,hooks){
       h+=`<g class="bn${sel===n.id?' sel':''}${cfrom===n.id?' cfrom':''}${over?' over':''}${spof?' spof':''}${dead?' dead':''}" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(s.label)} ${esc(uTxt)}">
         <rect class="box" x="${n.x}" y="${n.y}" width="${NW}" height="${NH}" rx="12" style="stroke:${s.c}"/>
         <circle cx="${n.x+24}" cy="${n.y+27}" r="15" fill="${s.c}"/><text class="bg" x="${n.x+24}" y="${n.y+30.5}" text-anchor="middle">${esc(s.sh)}</text>
-        <text class="t1" x="${n.x+46}" y="${n.y+24}">${esc(s.label)}</text><text class="t2" x="${n.x+46}" y="${n.y+43}">${esc(line2)}</text>
+        ${FREE&&SHORT[S.cloud||'aws'][n.type]?`<text class="t1" x="${n.x+46}" y="${n.y+20}">${esc(s.label)}</text><text class="sv" x="${n.x+46}" y="${n.y+35}">${esc(SHORT[S.cloud||'aws'][n.type])}</text><text class="t2" x="${n.x+46}" y="${n.y+49}">${esc(line2)}</text>`:`<text class="t1" x="${n.x+46}" y="${n.y+24}">${esc(s.label)}</text><text class="t2" x="${n.x+46}" y="${n.y+43}">${esc(line2)}</text>`}
         ${uTxt?`<text class="u" x="${n.x+NW-10}" y="${n.y+22}" text-anchor="end" fill="${uCol}">${uTxt}</text>`:''}
         ${n.type!=='client'?`<rect x="${n.x+10}" y="${n.y+53}" width="${NW-20}" height="5" rx="2.5" class="ub"/><rect x="${n.x+10}" y="${n.y+53}" width="${Math.min(NW-20,(isFinite(u)?u||0:1)*(NW-20))}" height="5" rx="2.5" fill="${uCol}"/>`:''}
         ${spof?`<text x="${n.x+NW/2}" y="${n.y-7}" class="spt" text-anchor="middle">单点故障</text>`:''}
@@ -518,7 +613,7 @@ function render(el,lvl,hooks){
     if(!FREE)return `<div id="bd-tr"><h4>这关的流量</h4>${lvl.classes.map(c=>`<p><b>${esc(c.label)}</b> ${fmt(c.rate)}/s <span class="hint">→ ${sinksOf(c).map(t=>CAT[t].label).join(' / ')}${c.async?' · 可异步':''}${c.burst>1?` · 尖峰 ×${c.burst}`:''}${c.tx?' · 要事务':''}${c.hit!=null?` · 缓存命中 ${Math.round(c.hit*100)}%`:''}</span></p>`).join('')}
       <h4>已知条件</h4>${(lvl.facts||[]).map(f=>`<p class="hint">· ${esc(f)}</p>`).join('')}<h4>过关</h4><p class="hint">撑到 ×${lvl.target}${lvl.budget?`，月成本不超过 ${money(lvl.budget)}`:''}，没有单点；模拟 B 以上 + 写出站得住的理由。</p></div>`;
     const tr=S.traffic;
-    return `<div id="bd-tr"><div class="bd-recb"><h4>推荐设计 · 一键搭上去</h4><p class="hint" style="margin:0 0 8px">按下面设的流量，扛住几倍？会换掉画布上的设计（↶ 撤销能回来）。</p><div class="bd-chips">${[1,10,100,1000].map(v=>`<button data-rec="${v}">×${v}</button>`).join('')}</div></div><h4>规模</h4><div class="bd-chips">${PRESETS.map(([n,r,w])=>`<button data-preset="${r},${w}" class="${tr.reads===r&&tr.writes===w?'on':''}">${n}</button>`).join('')}</div>
+    return `<div id="bd-tr"><div class="bd-recb"><h4>推荐设计 · 一键搭上去</h4><p class="hint" style="margin:0 0 8px">按下面设的流量，扛住几倍？会换掉画布上的设计（↶ 撤销能回来）。</p><div class="bd-chips">${[1,10,100,1000].map(v=>`<button data-rec="${v}">×${v}</button>`).join('')}</div></div><h4>云</h4><div class="bd-chips">${['aws','gcp'].map(k=>`<button data-cloud="${k}" class="${(S.cloud||'aws')===k?'on':''}">${CLOUD[k].name}</button>`).join('')}</div><p class="hint" style="margin:2px 0 8px">组件换成具体服务和机型，成本按公开价算（机器 + 流量 + 请求 + 存储）。</p><h4>规模</h4><div class="bd-chips">${PRESETS.map(([n,r,w])=>`<button data-preset="${r},${w}" class="${tr.reads===r&&tr.writes===w?'on':''}">${n}</button>`).join('')}</div>
       <div class="bd-sl"><label for="bd-reads">读 <b id="bd-rv"></b></label><input type="range" id="bd-reads" min="0" max="1000" value="${logv(tr.reads,10,5e6)}"><small id="bd-rd"></small></div>
       <div class="bd-sl"><label for="bd-writes">写 <b id="bd-wv"></b></label><input type="range" id="bd-writes" min="0" max="1000" value="${logv(tr.writes,1,1e6)}"><small id="bd-wd"></small></div>
       <h4>服务什么</h4>
@@ -582,7 +677,9 @@ function render(el,lvl,hooks){
         <p class="hint">单台 ${fmt(s.cap)}/s · ${money(s.cost)}/台 · 最多 ${s.max} 台${n.type==='cache'?` · 命中率约 ${Math.round(((FREE?S.traffic.hit:s.hit)||0)*100)}%`:''}</p>
         <p>现在负载 <b>${fmt((cur.load.loadR[n.id]||0)+(cur.load.loadW[n.id]||0))}/s</b>，${isFinite(u)?Math.round(u*100)+'%':'宕机'}</p>`;
     }else if(s.managed){cfg=`<p>现在负载 <b>${fmt((cur.load.loadR[n.id]||0)+(cur.load.loadW[n.id]||0))}/s</b>${s.cap<1e7?` / 上限 ${fmt(s.cap)}/s`:''}</p>${n.type==='rl'&&cur.blocked?`<p>挡掉机器人 ${fmt(cur.blocked)}/s</p>`:''}`}
-    return `<h4>${esc(s.label)}</h4><p class="hint">${esc(s.desc||'流量从这里进来。')}</p>${cfg}
+    const cc=FREE&&CLOUD[S.cloud||'aws'][n.type];
+    const svcBox=cc?`<div class="bd-recb" style="margin:8px 0"><b>${esc(CLOUD[S.cloud||'aws'].name)} · ${esc(cc.svc)}</b><p class="hint" style="margin:4px 0">${esc(cc.spec)}</p>${cc.os?`<p class="hint" style="margin:4px 0">系统 / 磁盘：${esc(cc.os)}</p>`:''}<p class="hint" style="margin:4px 0">价格：${esc(cc.how)}${cc.unit?` → 约 ${money(cc.unit)}/${s.managed?'月':'台·月'}`:''}</p></div>`:'';
+    return `<h4>${esc(s.label)}</h4><p class="hint">${FREE?GLK(esc(s.desc||'流量从这里进来。')):esc(s.desc||'流量从这里进来。')}</p>${FREE?GLK(svcBox):svcBox}${cfg}
       ${STORE.has(n.type)?'':`<p style="margin-top:12px"><b>连到</b></p><div class="bd-lk">${others.map(o=>`<button class="${linked(o.id)?'on':''}" data-link="${esc(o.id)}">${esc(spec(L,o.type).label)}${S.nodes.filter(x=>x.type===o.type).length>1?' '+esc(o.id):''}</button>`).join('')||'<span class="hint">先放几个组件</span>'}</div>`}
       ${n.type!=='client'&&!s.managed?`<div class="bd-row2"><span>宕机测试</span><button class="tog${chaos[n.id]?' on':''}" data-chaos="1">${chaos[n.id]?(n.type==='db'?'主库已挂':'已拔掉一台'):(n.type==='db'?'把主库拔掉':'拔掉一台')}</button></div>`:''}
       ${n.type!=='client'?`<button class="bd-del" data-delnode="1">删除这个组件</button>`:''}`;
@@ -591,7 +688,7 @@ function render(el,lvl,hooks){
     const R=ev;
     const st=(v,k,sub,cls)=>`<div class="stt ${cls==='ok'?'ok':cls==='bad'?'bad':'L'+cls}"><b>${esc(v)}</b><span>${esc(k)}</span><small>${esc(sub)}</small></div>`;
     $('bd-stats').innerHTML=st(R.letter,'当前评级',`${R.score}/100 · ${LNAME[R.letter]}`,R.letter)+st('×'+fmt(R.best),'撑到',FREE?'你设定流量的倍数':`目标 ×${R.target}`,R.best>=R.target?'ok':'bad')
-      +st(money(R.cost),'月成本',FREE?(R.waste?`按 ×${mx(T)} 扩容只要 ${money(R.waste)}`:''):lvl.budget?`预算 ${money(lvl.budget)}`:'',FREE?(R.waste?'bad':'ok'):R.cost<=(lvl.budget||Infinity)?'ok':'bad')+st(R.spof.length,'单点故障',R.spof.map(id=>spec(L,nodeById(id).type).label).join('、')||'无',R.spof.length?'bad':'ok');
+      +st(money(R.cost),'月成本',FREE?(R.waste?`按 ×${mx(T)} 扩容只要 ${money(R.waste)}`:`${CLOUD[S.cloud||'aws'].name} · 机器 ${money(R.bill.machine)} + 用量 ${money(R.bill.usage)}`):lvl.budget?`预算 ${money(lvl.budget)}`:'',FREE?(R.waste?'bad':'ok'):R.cost<=(lvl.budget||Infinity)?'ok':'bad')+st(R.spof.length,'单点故障',R.spof.map(id=>spec(L,nodeById(id).type).label).join('、')||'无',R.spof.length?'bad':'ok');
     const msgs=[];
     for(const c of L.classes)if(!c.bot&&cur.unr[c.id]>1e-6)msgs.push(['e',`「${c.label}」请求无处可去：从用户出发找不到能落到 ${sinksOf(c).map(t=>CAT[t].label).join(' / ')} 的路${c.kind==='write'&&S.nodes.some(n=>n.type==='cache')?'（缓存不转发写，服务要直连存储）':''}${c.kind!=='write'&&c.kind!=='upload'&&!c.async&&S.nodes.some(n=>n.type==='queue')?'（队列只接可以异步的写）':''}。`]);
     const direct=Object.values(cur.G.nodes).filter(n=>n.direct&&(n.n||1)>1&&['api','worker','search'].includes(n.type));
@@ -607,15 +704,16 @@ function render(el,lvl,hooks){
     if(!rec.ok||!rec.regions){const L0=eff(lvl,{...S,goal:m},null);const tot=L0.classes.reduce((a,c)=>a+c.rate,0)*m;
       box.className='bd-rate bd-rec';box.innerHTML=`<div class="hd"><div><h3>×${mx(m)} 超出这个沙盘能画的范围</h3><p class="hint" style="margin:4px 0 0">×${mx(m)} 时每秒 ${fmt(tot)} 个请求，30 个区域都分不下。全世界最大的网站峰值也就千万级/秒——先确认题目的数字对不对，或者把流量调小、选小一点的倍数。</p></div><button class="ghost" data-closerec="1" style="margin-left:auto">收起</button></div>`;
       return box.scrollIntoView({behavior:'smooth',block:'nearest'})}
-    const keep=S.traffic;S=rec.S;S.traffic=keep;S.goal=rec.m;S.m=1;$('bd-rate').hidden=true;
+    const keep=S.traffic,kc=S.cloud;S=rec.S;S.traffic=keep;S.cloud=kc;S.goal=rec.m;S.m=1;$('bd-rate').hidden=true;
     sel=null;selEdge=null;chaos={};cg={server:false,db:false,cold:false,bot:false};view.auto=true;view.init=false;
     draw();commit();pane(true);
     const N=window.Builder.recNotes(lvl,{...rec,S});const e=N.ev;
     box.className='bd-rate bd-rec L'+e.letter;
-    box.innerHTML=`<div class="hd"><span class="L">${e.letter}</span><div><h3>推荐设计 · 扛住 ×${mx(rec.full)}${rec.regions>1?`（${rec.regions} 个区域）`:''}</h3><p class="hint" style="margin:4px 0 0">${rec.regions>1?'画的是其中一个区域 · ':''}${S.nodes.length} 个组件 · 月成本 ${money(e.cost)}${rec.regions>1?`（全部区域约 ${money(e.cost*rec.regions)}）`:''} · ×1 时 p99 ${ms(e.R1.p99)} · ${e.score}/100</p></div><button class="ghost" data-closerec="1" style="margin-left:auto">收起</button></div>
+    box.innerHTML=GLK(`<div class="hd"><span class="L">${e.letter}</span><div><h3>推荐设计 · 扛住 ×${mx(rec.full)}${rec.regions>1?`（${rec.regions} 个区域）`:''}</h3><p class="hint" style="margin:4px 0 0">${rec.regions>1?'画的是其中一个区域 · ':''}${S.nodes.length} 个组件 · 月成本 ${money(e.cost)}${rec.regions>1?`（全部区域约 ${money(e.cost*rec.regions)}）`:''} · ×1 时 p99 ${ms(e.R1.p99)} · ${e.score}/100</p></div><button class="ghost" data-closerec="1" style="margin-left:auto">收起</button></div>
       <h4 style="margin:12px 0 0">为什么这么搭</h4><dl>${N.out.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      ${N.tip?`<p><b>成本</b>：${esc(N.tip)}</p>`:''}
       ${N.next.over.length?`<p><b>再往上</b>：${rec.regions>1?'这个区域':''}流量到 ×${fmt(N.next.m)} 时先撑不住的是 ${N.next.over.map(esc).join('、')}——面试官追问「再涨十倍怎么办」就从这里答。</p>`:''}
-      <p class="hint">画布现在是平常日（×1）。点「▶ 跑起来（到 ×${mx(rec.m)}）」看流量一路涨上去它怎么扛；去压测页拔机器、清缓存试试它的韧性。这是参考答案之一，写理由时用你自己的话说清每个组件扛多少。</p>`;
+      <p class="hint">画布现在是平常日（×1）。点「▶ 跑起来（到 ×${mx(rec.m)}）」看流量一路涨上去它怎么扛；去压测页拔机器、清缓存试试它的韧性。这是参考答案之一，写理由时用你自己的话说清每个组件扛多少。</p>${e.bill?billHtml(e.bill,S.cloud||'aws'):''}`);
     box.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
   function rate(){
@@ -625,7 +723,7 @@ function render(el,lvl,hooks){
       ${b.over.length?`<div class="brk"><b>×${fmt(b.m)} 时崩了</b> — ${b.over.slice(0,3).map(o=>`${esc(o.label)} 到 ${isFinite(o.u)?Math.round(o.u*100)+'%':'宕机'}`).join('、')} · ${pct(b.err)} 的请求失败</div>`:''}
       <h4 style="margin:12px 0 4px">按优先级的修法</h4>${D.fixes.length?`<ol>${D.fixes.map(f=>`<li>${esc(f)}</li>`).join('')}</ol>`:'<p>没什么要修的了。试试压测页的故障演练。</p>'}
       ${D.auto.length?`<h4 style="margin:12px 0 4px">按 ×${fmt(Math.max(b.m,T))} 自动扩容会这么改</h4><div class="as">${D.auto.map(x=>`<span>${esc(x)}</span>`).join('')}</div><button class="bd-act" data-autorate="${Math.max(b.m,T)}" style="width:auto">照这个扩容</button>`:''}
-      <p class="hint" style="margin-top:10px">自动扩容只加台数，不会帮你改架构（加缓存、CDN、队列、换库这些要你自己想）。</p>`;
+      <p class="hint" style="margin-top:10px">自动扩容只加台数，不会帮你改架构（加缓存、CDN、队列、换库这些要你自己想）。</p>${FREE&&ev.bill?billHtml(ev.bill,S.cloud||'aws'):''}`;if(FREE)box.innerHTML=GLK(box.innerHTML);
     box.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
   function anim(ts){
@@ -706,6 +804,7 @@ function render(el,lvl,hooks){
     if(t.dataset.connect){connect=!connect;cfrom=null;return draw()}
     if(t.dataset.rate)return rate();
     if(t.dataset.rec)return applyRec(+t.dataset.rec);
+    if(t.dataset.cloud){S.cloud=t.dataset.cloud;pane(true);draw();return commit()}
     if(t.dataset.goal){S.goal=+t.dataset.goal;draw();pane(true);return commit()}
     if(t.dataset.closerec){$('bd-rec').hidden=true;return}
     if(t.dataset.closerate){$('bd-rate').hidden=true;return}
