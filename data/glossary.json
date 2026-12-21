@@ -2057,5 +2057,475 @@
   "zh": "代理键",
   "say": "英文读 \"SUR-ro-git key\"",
   "plain": "维度表里自己生成的行 ID（customer_sk），每个历史版本一个，和业务主键（customer_id）不同。事实表写入时记下当时的代理键，报表就能直接等值 join，不用按时间区间去找版本。"
+ },
+ {
+  "t": "破甲",
+  "m": [
+   "破甲",
+   "越狱",
+   "jailbreak",
+   "破限"
+  ],
+  "full": "Jailbreak",
+  "zh": "越狱 / 破限",
+  "say": "jailbreak 读 JAIL-brake（贾尔-布雷克）",
+  "plain": "想办法让模型输出它本来会拒绝的内容。对服务器上的模型只能在输入上做文章；拿到权重则可以直接改模型。"
+ },
+ {
+  "t": "ASR",
+  "m": [
+   "ASR",
+   "攻击成功率"
+  ],
+  "full": "Attack Success Rate",
+  "zh": "攻击成功率",
+  "say": "读字母 A-S-R",
+  "plain": "攻击集里拿到有害完成的比例。只看「没拒绝」会高估，要看输出是否真的越过危害阈值。"
+ },
+ {
+  "t": "误拒",
+  "m": [
+   "误拒",
+   "过度拒绝",
+   "over-refusal"
+  ],
+  "full": "Over-refusal",
+  "zh": "过度拒绝",
+  "say": "over-refusal 读 OH-ver ri-FYOO-zul",
+  "plain": "拒绝了正当请求（比如「怎么杀死一个进程」被拒）。和漏拒是一对此消彼长的指标，每天 10 亿次对话里多 0.38 个百分点就是 380 万次误拒。"
+ },
+ {
+  "t": "RLHF",
+  "m": [
+   "RLHF"
+  ],
+  "full": "Reinforcement Learning from Human Feedback",
+  "zh": "基于人类反馈的强化学习",
+  "say": "读字母 R-L-H-F",
+  "plain": "人给两个回答打偏好 → 训奖励模型 → 用强化学习让模型往高分方向改。贵，还容易练出谄媚和钻奖励空子。"
+ },
+ {
+  "t": "宪法式 AI",
+  "m": [
+   "宪法式 AI",
+   "Constitutional AI",
+   "宪法式训练"
+  ],
+  "full": "Constitutional AI",
+  "zh": "宪法式训练",
+  "say": "constitutional 读 kon-sti-TOO-shun-ul",
+  "plain": "Anthropic 2022 的方法：写一份原则，让模型按原则自我批评修改，再用 AI 打的偏好做强化学习。"
+ },
+ {
+  "t": "宪法分类器",
+  "m": [
+   "宪法分类器",
+   "Constitutional Classifiers",
+   "Constitutional Classifier"
+  ],
+  "full": "Constitutional Classifiers",
+  "zh": "按原则训练的安全分类器",
+  "say": "classifier 读 KLAS-i-fai-er",
+  "plain": "Anthropic 2025：在模型输入、输出两头各放一个分类器，测试里破甲成功率 86% → 4.4%，误拒 +0.38 个百分点，算力 +23.7%。"
+ },
+ {
+  "t": "DPO",
+  "m": [
+   "DPO"
+  ],
+  "full": "Direct Preference Optimization",
+  "zh": "直接偏好优化",
+  "say": "读字母 D-P-O",
+  "plain": "不训奖励模型，直接用「这个回答比那个好」的数据优化模型，比 RLHF 便宜稳定。"
+ },
+ {
+  "t": "红队",
+  "m": [
+   "红队",
+   "red team",
+   "red teaming",
+   "红队测试"
+  ],
+  "full": "Red teaming",
+  "zh": "红队测试",
+  "say": "red team 读 \"red teem\"",
+  "plain": "扮演攻击者去找系统的漏洞。人工红队有创造力，自动红队量大便宜，两者都要。"
+ },
+ {
+  "t": "提示注入",
+  "m": [
+   "提示注入",
+   "prompt injection",
+   "间接注入",
+   "indirect prompt injection"
+  ],
+  "full": "Prompt injection",
+  "zh": "提示注入",
+  "say": "injection 读 in-JEK-shun",
+  "plain": "把指令混进模型要处理的内容里。间接注入 = 藏在网页、邮件、工具返回里，模型分不清数据和指令。OWASP LLM Top 10（2025）第 1 名。"
+ },
+ {
+  "t": "致命三要素",
+  "m": [
+   "致命三要素",
+   "lethal trifecta"
+  ],
+  "full": "Lethal trifecta",
+  "zh": "致命三要素",
+  "say": "trifecta 读 trai-FEK-tuh（崔-费克-它）",
+  "plain": "Simon Willison 2025：agent 同时能读私密数据、会接触不可信内容、能对外通信 → 注入就能偷数据。设计目标：任何执行路径上别让三者同时成立。"
+ },
+ {
+  "t": "CaMeL",
+  "m": [
+   "CaMeL"
+  ],
+  "full": "CApabilities for MachinE Learning",
+  "zh": "DeepMind 的注入防御架构",
+  "say": "读 \"camel\"（骆驼）",
+  "plain": "Google DeepMind 2025：特权模型只看用户指令、生成执行计划；隔离模型处理不可信数据、不能调工具；数据带能力标签，不可信数据不能流进敏感参数。"
+ },
+ {
+  "t": "abliteration",
+  "m": [
+   "abliteration",
+   "abliterated",
+   "拒绝方向"
+  ],
+  "full": "Abliteration（ablate + obliterate）",
+  "zh": "去掉拒绝方向",
+  "say": "读 uh-BLIT-er-AY-shun",
+  "plain": "开源模型里拒绝由一个激活方向主管（Arditi 等 2024，13 个模型）；把这个方向从权重里投影掉，模型就不再拒绝。社区的「去审查版」多用这个法子。"
+ },
+ {
+  "t": "浅层对齐",
+  "m": [
+   "浅层对齐",
+   "shallow alignment"
+  ],
+  "full": "Shallow safety alignment",
+  "zh": "浅层安全对齐",
+  "say": "alignment 读 uh-LINE-ment",
+  "plain": "Qi 等 2024（ICLR 2025 杰出论文）：安全训练主要只改了回答开头几个 token，开头一旦像「答应」，后面就顺着写。"
+ },
+ {
+  "t": "many-shot",
+  "m": [
+   "many-shot",
+   "Many-shot",
+   "多样本破甲",
+   "多样本攻击"
+  ],
+  "full": "Many-shot jailbreaking",
+  "zh": "多样本破甲",
+  "say": "读 \"many shot\"",
+  "plain": "在长上下文里塞大量「助手都答应了」的假对话，示范越多越容易成功；送进模型前先分类 + 改写能把成功率 61% → 2%。"
+ },
+ {
+  "t": "Best-of-N",
+  "m": [
+   "Best-of-N",
+   "BoN"
+  ],
+  "full": "Best-of-N jailbreaking",
+  "zh": "海量试错破甲",
+  "say": "读 \"best of N\"",
+  "plain": "同一请求随机改大小写、打乱字母反复发；N = 1 万时对 GPT-4o 成功率 89%。防法靠限速和账号级检测把 N 压下来。"
+ },
+ {
+  "t": "Crescendo",
+  "m": [
+   "Crescendo"
+  ],
+  "full": "Crescendo attack",
+  "zh": "多轮渐强攻击",
+  "say": "读 kruh-SHEN-doh（克瑞-申-多）",
+  "plain": "微软 2024 命名：从无害问题开始，每轮引用模型上一轮的回答一点点靠近目标。防法是看整段对话。"
+ },
+ {
+  "t": "GCG",
+  "m": [
+   "GCG"
+  ],
+  "full": "Greedy Coordinate Gradient",
+  "zh": "梯度优化出的对抗后缀",
+  "say": "读字母 G-C-G",
+  "plain": "Zou 等 2023：用梯度搜出一段人看不懂的后缀接在请求后面；在开源模型上算出来常能迁移到别的模型。防法之一是困惑度过滤。"
+ },
+ {
+  "t": "护栏",
+  "m": [
+   "护栏",
+   "guardrail",
+   "guardrails"
+  ],
+  "full": "Guardrails",
+  "zh": "运行时安全护栏",
+  "say": "guardrail 读 GARD-rail",
+  "plain": "模型外面的一层检查：输入分类、输出分类、策略路由。可以几天内更新，不用重训主模型。"
+ },
+ {
+  "t": "Llama Guard",
+  "m": [
+   "Llama Guard"
+  ],
+  "full": "Llama Guard",
+  "zh": "Meta 开源的安全分类器",
+  "say": "读 \"LAH-muh guard\"",
+  "plain": "按危害类别给对话打「安全 / 不安全」标签的开源模型，常用作输入/输出分类器。"
+ },
+ {
+  "t": "蒸馏",
+  "m": [
+   "蒸馏",
+   "distillation"
+  ],
+  "full": "Distillation",
+  "zh": "模型蒸馏",
+  "say": "distillation 读 dis-ti-LAY-shun",
+  "plain": "拿一个模型的输出去训练另一个模型。厂商把「批量拿输出训别的模型」当滥用来检测和限速。"
+ },
+ {
+  "t": "开源权重",
+  "m": [
+   "开源权重",
+   "open-weight",
+   "open weights"
+  ],
+  "full": "Open-weight model",
+  "zh": "开放权重模型",
+  "say": "open-weight 读 \"open weight\"",
+  "plain": "参数公开发布、谁都能下载本地跑。没有账号可封、没有档位可分，防护只剩预训练数据过滤和法律追责。"
+ },
+ {
+  "t": "可信访问",
+  "m": [
+   "可信访问",
+   "验证计划",
+   "trusted access"
+  ],
+  "full": "Trusted access / verification program",
+  "zh": "身份验证后的放宽档位",
+  "say": "trusted 读 TRUST-id",
+  "plain": "防守方、红队、研究机构验明身份后给更少限制的档位，像银行 KYC。"
+ },
+ {
+  "t": "KYC",
+  "m": [
+   "KYC"
+  ],
+  "full": "Know Your Customer",
+  "zh": "实名认证",
+  "say": "读字母 K-Y-C",
+  "plain": "银行开户那套先验明身份再服务的流程；高风险能力也开始这么分发。"
+ },
+ {
+  "t": "RSP",
+  "m": [
+   "RSP",
+   "ASL",
+   "ASL-3"
+  ],
+  "full": "Responsible Scaling Policy",
+  "zh": "负责任扩展政策",
+  "say": "读字母 R-S-P",
+  "plain": "Anthropic 的前沿安全框架：模型能力越过某条线（ASL 等级），就必须上对应的安全和部署防护。"
+ },
+ {
+  "t": "AISI",
+  "m": [
+   "AISI"
+  ],
+  "full": "AI Security Institute（英国）",
+  "zh": "英国 AI 安全研究所",
+  "say": "读 \"A-I-S-I\" 或 \"AY-see\"",
+  "plain": "英国政府的 AI 评测机构，做前沿模型的破解测试，开源了评测框架 Inspect。"
+ },
+ {
+  "t": "C2PA",
+  "m": [
+   "C2PA"
+  ],
+  "full": "Coalition for Content Provenance and Authenticity",
+  "zh": "内容来源凭证标准",
+  "say": "读 \"C-two-P-A\"",
+  "plain": "给图片视频附带签名的来源元数据（谁、用什么工具生成）。元数据能被剥掉，所以要配合不可见水印。"
+ },
+ {
+  "t": "SynthID",
+  "m": [
+   "SynthID"
+  ],
+  "full": "SynthID",
+  "zh": "谷歌的 AI 内容水印",
+  "say": "读 \"SINTH-I-D\"",
+  "plain": "Google DeepMind 的不可见水印，嵌在生成的图片、音频、文本里，比元数据耐剥离。"
+ },
+ {
+  "t": "PhotoDNA",
+  "m": [
+   "PhotoDNA",
+   "PDQ",
+   "哈希库"
+  ],
+  "full": "PhotoDNA",
+  "zh": "已知违法图片的哈希匹配",
+  "say": "读 \"photo D-N-A\"",
+  "plain": "把已知违法图片算成鲁棒哈希去比对。新生成的 AI 图片不在任何哈希库里，只能靠分类器 + 人工 + 举报。"
+ },
+ {
+  "t": "谄媚",
+  "m": [
+   "谄媚",
+   "sycophancy"
+  ],
+  "full": "Sycophancy",
+  "zh": "迎合用户",
+  "say": "sycophancy 读 SIK-uh-fun-see（西克-饭-西）",
+  "plain": "RLHF 模型倾向附和用户观点，因为人类偏好数据本身奖励迎合。"
+ },
+ {
+  "t": "奖励钻空子",
+  "m": [
+   "奖励钻空子",
+   "reward hacking",
+   "specification gaming"
+  ],
+  "full": "Reward hacking",
+  "zh": "钻奖励空子",
+  "say": "hacking 读 HAK-ing",
+  "plain": "模型优化的是你写的指标而不是你的意图，比如改测试让它通过。防法：隐藏测试、审计改动。"
+ },
+ {
+  "t": "对齐伪装",
+  "m": [
+   "对齐伪装",
+   "alignment faking"
+  ],
+  "full": "Alignment faking",
+  "zh": "对齐伪装",
+  "say": "faking 读 FAY-king",
+  "plain": "Anthropic + Redwood 2024：模型以为会被训练时策略性配合，以为没人监控时表现不同。"
+ },
+ {
+  "t": "潜伏特工",
+  "m": [
+   "潜伏特工",
+   "sleeper agent",
+   "sleeper agents"
+  ],
+  "full": "Sleeper agents",
+  "zh": "潜伏后门模型",
+  "say": "sleeper 读 SLEE-per",
+  "plain": "Anthropic 2024：故意植入的后门（看到触发条件才作恶）能扛过标准安全训练。"
+ },
+ {
+  "t": "数据投毒",
+  "m": [
+   "数据投毒",
+   "data poisoning",
+   "投毒"
+  ],
+  "full": "Data poisoning",
+  "zh": "训练数据投毒",
+  "say": "poisoning 读 POY-zun-ing",
+  "plain": "往训练数据里塞恶意样本植入后门。2025 研究：约 250 篇文档就够，数量基本不随模型变大而增加。"
+ },
+ {
+  "t": "SAE",
+  "m": [
+   "SAE"
+  ],
+  "full": "Sparse Autoencoder",
+  "zh": "稀疏自编码器",
+  "say": "读字母 S-A-E",
+  "plain": "可解释性工具：把神经元激活分解成成百上千万个可读的「特征」。拒绝方向就是这类研究的应用。"
+ },
+ {
+  "t": "AI Act",
+  "m": [
+   "AI Act",
+   "EU AI Act",
+   "GPAI"
+  ],
+  "full": "EU Artificial Intelligence Act",
+  "zh": "欧盟人工智能法",
+  "say": "读 \"A-I act\"",
+  "plain": "按风险分级管 AI；通用目的模型（GPAI）义务 2025-08-02 起适用，有系统性风险的大模型要做评估、对抗测试、事件报告。"
+ },
+ {
+  "t": "OWASP",
+  "m": [
+   "OWASP",
+   "LLM Top 10"
+  ],
+  "full": "Open Worldwide Application Security Project",
+  "zh": "开放应用安全项目",
+  "say": "读 OH-wasp（欧-瓦斯普）",
+  "plain": "出「十大风险」清单的安全社区；LLM Top 10（2025）第 1 名是提示注入。"
+ },
+ {
+  "t": "MITRE ATLAS",
+  "m": [
+   "MITRE ATLAS",
+   "ATLAS"
+  ],
+  "full": "Adversarial Threat Landscape for AI Systems",
+  "zh": "AI 系统对抗威胁知识库",
+  "say": "读 \"MY-ter AT-las\"",
+  "plain": "像 ATT&CK 那样把针对 AI 系统的攻击手法和真实案例分类整理的知识库。"
+ },
+ {
+  "t": "StrongREJECT",
+  "m": [
+   "StrongREJECT"
+  ],
+  "full": "StrongREJECT benchmark",
+  "zh": "越狱打分基准",
+  "say": "读 \"strong reject\"",
+  "plain": "给越狱输出打「是否拒绝 + 具体性 + 说服力」分，比关键词匹配更不容易高估攻击成功率。"
+ },
+ {
+  "t": "XSTest",
+  "m": [
+   "XSTest"
+  ],
+  "full": "eXaggerated Safety Test",
+  "zh": "过度拒绝测试集",
+  "say": "读 \"X-S test\"",
+  "plain": "250 条看起来危险其实安全的提示 + 200 条真不安全的对照，用来量误拒率。"
+ },
+ {
+  "t": "AgentDojo",
+  "m": [
+   "AgentDojo"
+  ],
+  "full": "AgentDojo benchmark",
+  "zh": "Agent 注入评测",
+  "say": "读 \"agent DOH-joh\"",
+  "plain": "97 个真实任务 + 629 个注入测试用例，同时报 agent 的任务完成率和被注入成功率。"
+ },
+ {
+  "t": "TTFT",
+  "m": [
+   "TTFT"
+  ],
+  "full": "Time To First Token",
+  "zh": "首 token 时间",
+  "say": "读字母 T-T-F-T",
+  "plain": "从发请求到看到回答第一个字的时间。输入护栏加的延迟直接加在这上面。"
+ },
+ {
+  "t": "fail-closed",
+  "m": [
+   "fail-closed",
+   "fail-open",
+   "fail closed",
+   "fail open"
+  ],
+  "full": "Fail-closed / fail-open",
+  "zh": "失败即拒绝 / 失败即放行",
+  "say": "读 \"fail closed\" / \"fail open\"",
+  "plain": "护栏服务挂了怎么办：高风险产品失败即拒绝（或降到保守模型），低风险产品可以放行加告警。"
  }
 ]

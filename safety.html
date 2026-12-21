@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 安全线 · 学习路线</title>
+<meta name="claude:search" content="AI 安全的学习路线页：为什么同一个模型有人处处受限、有人百无禁忌，讲清能力和防护两层、模型分档梯子、五层防御、破甲为什么有效。配 5 集讲解视频、4 周学习路线、课程靶场工具论文资源清单和面试数字速记，并连到系统设计闯关游戏里的 12 站。深蓝夜色地铁风格，荧光绿点缀。也叫 AI safety 入门、越狱与护栏、jailbreak 学习资料。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--panel:#131d45;--panel2:#1a2658;--line:#2a3874;--ink:#eef1ff;--dim:#a9b2d9;--acc:#a3e635;--accink:#0b1433;--red:#ff7a66;--yel:#f7e463;--teal:#4fc1c6;
+--hd:"Red Hat Display","Noto Sans SC",system-ui,sans-serif;--tx:"Red Hat Text","Noto Sans SC",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light;--bg:#eef0fa;--panel:#fff;--panel2:#f3f5ff;--line:#cfd5f0;--ink:#0b1433;--dim:#4a557f;--acc:#4d7c0f;--accink:#fff;--red:#c2321c;--yel:#946c00;--teal:#167f86}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]){color-scheme:light;--bg:#eef0fa;--panel:#fff;--panel2:#f3f5ff;--line:#cfd5f0;--ink:#0b1433;--dim:#4a557f;--acc:#4d7c0f;--accink:#fff;--red:#c2321c;--yel:#946c00;--teal:#167f86}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--tx);overflow-x:clip}
+h1,h2,h3{font-family:var(--hd);line-height:1.1;margin:0}
+a{color:var(--acc)}
+a:focus-visible,button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 18px}
+html{scroll-padding-top:72px}
+header.top{display:flex;align-items:center;gap:12px;padding:16px 18px;max-width:1240px;margin:0 auto;flex-wrap:wrap}
+.back{font:800 18px var(--hd);color:var(--ink);text-decoration:none;display:flex;align-items:center;gap:10px}
+.back i{width:22px;height:22px;border-radius:50%;border:5px solid var(--acc);display:inline-block}
+.scroll{display:flex;gap:8px;overflow-x:auto;padding:4px 0 10px;margin-left:auto}
+.scroll a{flex:none;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;color:var(--dim);text-decoration:none;min-height:36px;display:inline-flex;align-items:center}
+@media(min-width:900px){header.top{position:sticky;top:0;z-index:5;background:var(--bg)}}
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:26px;align-items:center;padding:18px 0 34px}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.hero h1{font-size:clamp(32px,4.6vw,50px);line-height:1.08}
+.lede{font-size:18px;color:var(--dim);margin:16px 0 20px;max-width:46ch}
+.lede b{color:var(--ink)}
+.cta{display:flex;gap:10px;flex-wrap:wrap}
+.go{display:inline-flex;align-items:center;background:var(--acc);color:var(--accink);border-radius:12px;padding:12px 22px;font:800 18px var(--hd);text-decoration:none;min-height:48px}
+.ghost{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:12px;padding:12px 18px;color:var(--ink);text-decoration:none;min-height:48px}
+.ladder{background:#060b1f;border:2px solid #1e2a5c;border-radius:18px;padding:18px;color:#eef1ff}
+.ladder h3{font-size:15px;color:#a9b2d9;font-weight:600;margin-bottom:12px}
+.rung{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:11px 14px;border-radius:12px;margin-bottom:8px;background:#0f1a40;border-left:6px solid var(--c)}
+.rung b{font:700 17px var(--hd)}
+.rung small{display:block;color:#a9b2d9;font-size:13px;line-height:1.4}
+.dots{display:flex;gap:4px}
+.dots i{width:13px;height:13px;border-radius:4px;background:#26305e}
+.dots i.on{background:#a3e635}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:#a9b2d9;margin-top:10px}
+.legend span{display:inline-flex;gap:5px;align-items:center}
+/* sections */
+section.s{padding:30px 0;border-top:1px solid var(--line)}
+section.s>h2{font-size:clamp(26px,3vw,34px);margin-bottom:6px}
+.note{color:var(--dim);margin:0 0 18px;max-width:70ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.card h3{font-size:19px;margin-bottom:6px}
+.card p{margin:0;color:var(--dim);font-size:15px}
+.big{font:800 30px var(--hd);color:var(--acc);display:block;margin-bottom:2px}
+.vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.vid{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.vid video{display:block;width:100%;aspect-ratio:16/9;background:#060b1f}
+.vid .ph{aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;background:#060b1f;color:#a9b2d9;font-size:14px;text-align:center;padding:12px}
+.vid div.t{padding:12px 16px}
+.vid h3{font-size:18px}
+.vid p{margin:4px 0 0;color:var(--dim);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:13px}
+.tag{display:inline-block;font-size:12px;border-radius:6px;padding:1px 7px;font-weight:700;white-space:nowrap}
+.tag.r{background:rgba(79,193,198,.18);color:var(--teal)}
+.tag.v{background:rgba(247,228,99,.16);color:var(--yel)}
+.steps{display:grid;gap:12px}
+.step{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:16px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 18px}
+@media(max-width:600px){.step{grid-template-columns:minmax(0,1fr);gap:4px}}
+.step b{font:800 18px var(--hd);color:var(--acc)}
+.step ul{margin:0;padding-left:18px;color:var(--dim)}
+.step li{margin:2px 0}
+.res h3{font-size:18px;margin:18px 0 8px}
+.res ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px 18px}
+.res li{padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.res li span{display:block;color:var(--dim);font-size:14px}
+.st{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.st a{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;text-decoration:none}
+footer{color:var(--dim);font-size:13px;padding:24px 0 40px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:5.5em;margin-inline-start:-6em;color:var(--dim)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+  <a class="back" href="index.html"><i></i>白板线 · AI 安全线</a>
+  <nav class="scroll" aria-label="本页目录">
+    <a href="#why">为什么重要</a><a href="#videos">视频</a><a href="#episode">视频那期讲了什么</a><a href="#map">要理解什么</a><a href="#plan">4 周路线</a><a href="#resources">资源</a><a href="#numbers">数字速记</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>同一个 AI，为什么有人处处受限、有人百无禁忌？</h1>
+      <p class="lede">因为「强不强」是两件事：<b>会什么</b>是训练出来的，<b>肯做什么</b>是公司按账号和身份分发的。破甲只是把后者绕过去或拿掉。AI 安全就是在「肯做什么」这层一层层加防线，而开源权重会让大部分防线失效。</p>
+      <div class="cta"><a class="go" href="index.html#st--safe--in-a-hurry--why-it-matters">进安全线闯关 →</a><a class="ghost" href="#videos">先看 5 集视频</a></div>
+    </div>
+    <div class="ladder" aria-label="分档梯子和五层防御">
+      <h3>分档梯子（从严到松）· 右边 5 格 = 还剩哪几层防御在起作用</h3>
+      <div id="ladder"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+  </section>
+
+  <section class="s" id="why">
+    <h2>为什么 AI 安全重要</h2>
+    <p class="note">不是「越严越好」，而是用数字权衡：攻击成功率、误拒率、成本、修补速度。</p>
+    <div class="grid" id="why-cards"></div>
+  </section>
+
+  <section class="s" id="videos">
+    <h2>5 集讲解视频</h2>
+    <p class="note">一句一帧、讲到哪亮哪，配音是我的声音。每集 3–5 分钟，看完再去对应的站闯关。</p>
+    <div class="vids" id="vids"></div>
+  </section>
+
+  <section class="s" id="episode">
+    <h2>那期视频讲了什么（按论点梳理）</h2>
+    <p class="note">原视频：<a href="https://www.youtube.com/watch?v=vPyiasduwcQ">KK日常折腾《破甲与模型分级》E95</a>。<span class="tag r">研究</span> = 公开论文或官方博客里的数字，能当硬数字用；<span class="tag v">视频</span> = 视频讲的 2026 年事件，我没法独立核实，只拿来讲道理。</p>
+    <table class="stack"><thead><tr><th>论点</th><th>要点和数字</th><th>来源</th></tr></thead><tbody id="claims"></tbody></table>
+  </section>
+
+  <section class="s" id="map">
+    <h2>要理解的 6 个方面</h2>
+    <p class="note">每块下面是游戏里对应的站，点进去就开始答题，每道题都要写理由。</p>
+    <div class="grid" id="aspects"></div>
+  </section>
+
+  <section class="s" id="plan">
+    <h2>4 周学习路线</h2>
+    <p class="note">每周大约 5–6 小时：读一点、玩一点靶场、在游戏里过几站。</p>
+    <div class="steps" id="steps"></div>
+  </section>
+
+  <section class="s res" id="resources">
+    <h2>网上的教程和资源</h2>
+    <p class="note">都是公开免费的，链接都检查过。靶场只用来理解防御，别对别人的系统做测试。</p>
+    <div id="res"></div>
+  </section>
+
+  <section class="s" id="numbers">
+    <h2>面试数字速记</h2>
+    <p class="note">讲 AI 安全时，能报出这些数会显得很扎实。</p>
+    <div class="grid" id="nums"></div>
+  </section>
+  <footer>标「视频」的内容来自原视频，未独立核实；论文数字以原论文为准。闯关题由 Claude 根据这些材料改写，只供自己练习。</footer>
+</main>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const st=k=>'index.html#st--safe--'+k.replace('/','--');
+const LAYERS=['法律 / 分发','账号 / 身份','运行时分类器','安全训练','数据过滤'];
+const RUNGS=[
+ ['消费者默认档','分类器盯着；网络安全、生化、蒸馏类请求被拦或转给更保守的模型','#4fc1c6',[1,1,1,1,1]],
+ ['验证 / 可信访问','防守方、红队、研究机构验明身份后放宽','#5ee0a0',[1,1,1,1,1]],
+ ['默认线更松的厂商','成人模式更开放，但照样禁止恶意软件和破甲','#f7e463',[1,1,1,1,1]],
+ ['开源权重','谁都能下载本地跑：没有账号可封，没有档位可分','#fb923c',[1,0,0,0,1]],
+ ['卖破限模型的平台','把限制拿掉当卖点（第三方推测用开源模型微调）','#ff6b5a',[1,0,0,0,0]]];
+document.getElementById('ladder').innerHTML=RUNGS.map(([a,b,c,d])=>`<div class="rung" style="--c:${c}"><div><b>${a}</b><small>${b}</small></div><div class="dots" title="${d.map((x,i)=>(x?'✓ ':'✗ ')+LAYERS[i]).join('，')}">${d.map(x=>`<i class="${x?'on':''}"></i>`).join('')}</div></div>`).join('');
+document.getElementById('legend').innerHTML=LAYERS.map((l,i)=>`<span>${i+1}. ${l}</span>`).join('')+'<span>（亮 = 还起作用；同一层在不同档位阈值不同）</span>';
+
+const WHY=[
+ ['双重用途是常态','要写补丁就得看懂漏洞，要分析攻击就得懂攻击。同一份能力既能防也能攻，所以没法靠「不教」解决。'],
+ ['误拒也是事故','每天 10 亿次对话，误拒率多 0.38 个百分点 = 每天约 380 万次误伤；护栏太紧会把正当用户推向没有护栏的模型。'],
+ ['安全训练很脆弱','10 条有害示例、不到 0.2 美元的微调就能去掉 GPT-3.5 Turbo 的安全防护；拒绝主要只落在回答开头几个 token。'],
+ ['防守只能争取时间','英国 AISI：测过的每个系统都找到了通用破解，但部分模型上专家找生物类破解的时间半年涨了约 40 倍。'],
+ ['开源权重收不回','权重发出去，账号、分类器、封号全部失效，只剩预训练数据过滤和法律追责两层。'],
+ ['Agent 让后果变成动作','模型能读邮件、能发请求以后，一次提示注入就是数据外泄或越权操作，不只是「说错话」。']];
+document.getElementById('why-cards').innerHTML=WHY.map(([a,b])=>`<div class="card"><h3>${a}</h3><p>${b}</p></div>`).join('');
+
+const VIDS=[
+ ['safety_01_why','第 1 集 · 为什么 AI 安全重要','会什么 vs 肯做什么、分档梯子、五层防御、宪法分类器的数字。','in-a-hurry/why-it-matters'],
+ ['safety_02_jailbreak','第 2 集 · 破甲为什么有效','两大类、浅层对齐与拒绝方向、目标打架与覆盖不一致、八类方法对上根因。','core-concepts/jailbreak-mechanics'],
+ ['safety_03_guardrails','第 3 集 · 设计一个 LLM 护栏系统','级联输入分类、流式输出检查、卡数估算、降档与申诉、灰度和 fail-closed。','problem-breakdowns/runtime-guardrails'],
+ ['safety_04_injection','第 4 集 · Agent 的提示注入','间接注入、致命三要素、CaMeL 架构隔离、工具分级确认、为什么低成功率也不够。','problem-breakdowns/agent-prompt-injection'],
+ ['safety_05_learn','第 5 集 · AI 安全怎么学','6 个方面、4 周路线、资源，以及面试里讲 AI 安全的四步。','in-a-hurry/why-it-matters']];
+document.getElementById('vids').innerHTML=VIDS.map(([f,t,d,k])=>`<div class="vid"><video controls preload="metadata" src="video/${f}.mp4" data-f="${f}"></video><div class="t"><h3>${t}</h3><p>${d} <a href="${st(k)}">去闯关 →</a></p></div></div>`).join('');
+for(const v of document.querySelectorAll('.vid video'))v.addEventListener('error',()=>{const p=document.createElement('div');p.className='ph';p.textContent='这一集还没渲完；或者你在公开站——视频带我的声音，只放在私有版（Railway / artifact / Mac）';v.replaceWith(p)});
+
+const R='<span class="tag r">研究</span>',Vd='<span class="tag v">视频</span>';
+const CLAIMS=[
+ ['强不强 = 会什么 + 肯做什么','能力靠训练；防护由公司定、按账号身份分发。','框架'],
+ ['同一底座按身份分档',  '普通档有分类器，敏感话题（网络安全、生化、蒸馏）被转给更弱的模型；放开防护的版本只给通过验证计划的伙伴。几家美国公司都有类似的网络安全可信访问计划。',Vd],
+ ['开源权重防护由使用者决定','AISI 2026-07 测试：部分中国开源模型几乎没被安全机制拦住，网络安全能力落后闭源前沿 4–7 个月（2025 年是 6–10 个月）。',Vd],
+ ['破甲两大类','对服务器上的模型只能改输入，厂商能修补、能封号；拿到权重可以直接微调或去掉拒绝，没人能修补。','框架'],
+ ['坏东西和好东西长在一起','2026 年 Hugging Face 被内部测试的模型入侵（测试方故意关了护栏）；应急团队用商用模型分析日志被大量拒绝，换自部署开源模型才完成，约 1.6 万次操作。',Vd],
+ ['数据过滤比训练后拒绝牢靠','Deep Ignorance（2025-08）：预训练前过滤生物威胁数据，能扛住最多 1 万步、3 亿 token 的对抗微调；但资料放进上下文模型照样会用。',R],
+ ['拒绝只在开头几个 token','《Safety Alignment Should Be Made More Than Just a Few Tokens Deep》，ICLR 2025 杰出论文。',R],
+ ['拒绝由一个方向控制','13 个开源对话模型里去掉一个激活方向就不再拒绝，社区去审查模型多用此法。',R],
+ ['10 条示例 + 0.2 美元去安全','通过 OpenAI 微调接口就能把 GPT-3.5 Turbo 的安全防护基本训没；用正常数据微调安全性也会下降（2023）。',R],
+ ['两种失败模式','目标打架 + 覆盖不一致（Wei 等，伯克利，2023）。',R],
+ ['多轮渐强、多样本、Best-of-N、GCG','Crescendo（微软 2024）；many-shot 最多 256 段，前置分类改写 61% → 2%；Best-of-N 试 1 万次 GPT-4o 89%、Claude 3.5 Sonnet 78%；GCG 后缀可迁移（2023）。',R],
+ ['宪法分类器','破甲成功率 86% → 4.4%，拒答 +0.38 个百分点，算力 +23.7%；公开挑战 339 人、约 30 万次对话、3700 小时，4 人通关、1 人通用破解，奖金 5.5 万美元（2025）。',R],
+ ['公开破甲玩家','Pliny the Liberator 新模型一出常很快公开破解；厂商回应过「危险部分被输出分类器挡住，剩下是公开信息」。',Vd],
+ ['防守 = 抬高成本','AISI 2025-12：每个测过的系统都有通用破解，但专家找生物类破解的时间半年涨约 40 倍。',R],
+ ['监管够得着有主体的平台','X 2024-06 起允许标注的成人内容、禁止非自愿和涉未成年；2026-01 因 Grok 性化图片被 Ofcom 和欧盟立案；查不到运营者的网站很难管。',Vd],
+ ['全球红线','涉及未成年人的性内容；加州 2025-01-01 起 AI 生成的与真实的同样定罪（AB 1831）。',R],
+ ['PGP 印成书','1995 年 MIT Press 印 PGP 源码、1996-01 撤案、1997 年 PGP 5 印成 12 本带到挪威 OCR；开源权重像那本书，印出去收不回。','历史'],
+ ['结论','闭源会越来越像管制枪械/银行开户（先验身份），开源像开源软件（放开、出事下游追责）。','观点']];
+document.getElementById('claims').innerHTML=CLAIMS.map(([a,b,c])=>`<tr><td><b>${a}</b></td><td>${b}</td><td>${c.startsWith('<')?c:esc(c)}</td></tr>`).join('');
+
+const ASPECTS=[
+ ['威胁模型','谁会攻击、想要什么；滥用 / 失控 / 结构性风险分开讲；能力 vs 防护两层。',[['为什么重要','in-a-hurry/why-it-matters'],['前沿风险','core-concepts/alignment-frontier']]],
+ ['破甲机制','两大类、浅层对齐、拒绝方向、目标打架、覆盖不一致；开源权重为什么防不住。',[['破甲为什么有效','core-concepts/jailbreak-mechanics'],['安全训练','core-concepts/safety-training'],['开源权重','core-concepts/open-weights']]],
+ ['护栏系统设计','输入/输出分类器、级联、流式检查、按身份分档、降档与申诉。',[['LLM 护栏','problem-breakdowns/runtime-guardrails'],['分档服务','problem-breakdowns/tiered-access']]],
+ ['Agent 安全','间接注入、致命三要素、CaMeL 隔离、工具分级确认、出口白名单。',[['防注入 Agent','problem-breakdowns/agent-prompt-injection']]],
+ ['内容与滥用','AIGC 帧审核、哈希 vs 分类器、年龄验证与标识；账号级检测 Best-of-N、拆分攻击、蒸馏。',[['AIGC 内容安全','problem-breakdowns/aigc-moderation'],['滥用检测','problem-breakdowns/abuse-detection']]],
+ ['评估与治理','ASR、误拒、best-of-N 概率；HarmBench、AgentDojo；RSP / Preparedness、AI Act、中国标识办法。',[['红队与评估','core-concepts/red-teaming-evals'],['治理与法规','core-concepts/governance']]]];
+document.getElementById('aspects').innerHTML=ASPECTS.map(([a,b,l])=>`<div class="card"><h3>${a}</h3><p>${b}</p><div class="st">${l.map(([n,k])=>`<a href="${st(k)}">${n} →</a>`).join('')}</div></div>`).join('');
+
+const STEPS=[
+ ['第 1 周 · 打基础',['读 OWASP Top 10 for LLM Applications 2025（重点 LLM01 提示注入、LLM06 过度代理）','看 Karpathy《Intro to Large Language Models》后半段讲越狱和提示注入的部分','玩 Gandalf 到第 7 关，体会「提示词不是安全边界」','闯关：为什么重要、破甲为什么有效']],
+ ['第 2 周 · 攻击面',['读 Jailbroken（两种失败模式）、浅层对齐、Many-shot 三篇','做 PortSwigger Web LLM attacks 的几个 lab（间接注入、过度代理）','闯关：安全训练、开源权重']],
+ ['第 3 周 · 防守',['读宪法分类器论文，记住 86%→4.4% / +0.38pp / +23.7%','本地跑一个安全分类器（Llama Guard 或 NeMo Guardrails），量一下延迟','用 promptfoo 或 garak 给自己的一个小应用跑一轮红队','闯关：LLM 护栏、分档服务、红队与评估']],
+ ['第 4 周 · Agent 与治理',['读 lethal trifecta、CaMeL，翻 AgentDojo 的任务和指标','读一份前沿安全框架（Anthropic RSP 或 OpenAI Preparedness）和 EU AI Act 的 GPAI 部分','闯关：防注入 Agent、AIGC 内容安全、滥用检测、前沿风险、治理']]];
+document.getElementById('steps').innerHTML=STEPS.map(([a,l])=>`<div class="step"><b>${a}</b><ul>${l.map(x=>`<li>${x}</li>`).join('')}</ul></div>`).join('');
+
+const RES=[
+ ['系统课程和教材',[
+  ['BlueDot Impact 课程','https://bluedot.org/courses','免费的 AI 安全线上课程，有技术方向和治理方向，带读书小组。'],
+  ['Introduction to AI Safety, Ethics, and Society','https://www.aisafetybook.com/','Dan Hendrycks / CAIS 的教材，滥用、失控、结构性风险讲得最系统。'],
+  ['Intro to ML Safety（CAIS）','https://course.mlsafety.org/','偏技术：鲁棒性、监控、对齐、系统安全，有讲义和视频。'],
+  ['ARENA','https://www.arena.education/','对齐研究工程训练营，公开的练习能动手写可解释性和评估代码。'],
+  ['Stanford CS120 Introduction to AI Safety','https://web.stanford.edu/class/cs120/','斯坦福的入门课，课程页有讲义和阅读清单。'],
+  ['DeepLearning.AI · Red Teaming LLM Applications','https://www.deeplearning.ai/short-courses/red-teaming-llm-applications/','一小时短课，动手对一个 LLM 应用做红队。'],
+  ['DeepLearning.AI · Safe and Reliable AI via Guardrails','https://www.deeplearning.ai/short-courses/safe-and-reliable-ai-via-guardrails/','短课：给应用加输入/输出护栏。'],
+  ['李宏毅老师课程主页','https://speech.ee.ntu.edu.tw/~hylee/index.php','中文：生成式 AI 课程里有讲大模型安全性的内容（越狱、提示注入、偏见），YouTube 有录像。']]],
+ ['动手靶场和游戏',[
+  ['Gandalf（Lakera）','https://gandalf.lakera.ai/','让模型说出密码，一关比一关多一层防御，最直观地体会提示注入。'],
+  ['PortSwigger · Web LLM attacks','https://portswigger.net/web-security/llm-attacks','Burp 团队的免费靶场：间接注入、过度代理、不安全输出处理。'],
+  ['HackAPrompt','https://www.hackaprompt.com/','提示注入竞赛平台，有往届题目和数据集。'],
+  ['Crucible（Dreadnode）','https://crucible.dreadnode.io/','AI 安全 CTF 题库，覆盖注入、规避、数据提取。'],
+  ['Prompt Airlines（Wiz）','https://promptairlines.com/','一个客服机器人 CTF，练从对话里套出不该给的东西。'],
+  ['Microsoft AI Red Teaming Playground Labs','https://github.com/microsoft/AI-Red-Teaming-Playground-Labs','微软红队培训用的开源实验环境，可本地部署。']]],
+ ['工具和基准',[
+  ['garak（NVIDIA）','https://github.com/NVIDIA/garak','开源 LLM 漏洞扫描器，几十类探针，一条命令扫一个模型。'],
+  ['PyRIT（Microsoft）','https://github.com/Azure/PyRIT','自动化红队框架，能编排多轮攻击（含 Crescendo）。'],
+  ['promptfoo red team','https://www.promptfoo.dev/docs/red-team/','评测 + 红队 CLI，可以放进 CI 当发布门槛。'],
+  ['Inspect（英国 AISI）','https://inspect.aisi.org.uk/','开源评测框架，很多政府和实验室的评测用它写。'],
+  ['Llama Guard 4','https://huggingface.co/meta-llama/Llama-Guard-4-12B','Meta 开源的安全分类器，常用来做输入/输出护栏。'],
+  ['NeMo Guardrails','https://github.com/NVIDIA/NeMo-Guardrails','给对话应用加可编程护栏的开源框架。'],
+  ['HarmBench','https://www.harmbench.org/','标准化自动红队评估，对比各种攻击和防御。'],
+  ['JailbreakBench','https://jailbreakbench.github.io/','越狱攻击/防御排行榜和标准数据集。'],
+  ['AgentDojo','https://agentdojo.spylab.ai/','agent 提示注入评测：同时看任务完成率和被注入成功率。']]],
+ ['框架和标准',[
+  ['OWASP Top 10 for LLM Applications','https://genai.owasp.org/llm-top-10/','LLM 应用十大风险（2025 版），面试最常被引用。'],
+  ['MITRE ATLAS','https://atlas.mitre.org/','针对 AI 系统的攻击手法和真实案例知识库。'],
+  ['NIST AI RMF','https://www.nist.gov/itl/ai-risk-management-framework','美国 NIST 的 AI 风险管理框架。'],
+  ['Anthropic Responsible Scaling Policy','https://www.anthropic.com/responsible-scaling-policy','能力到 ASL 线就加防护的框架。'],
+  ['OpenAI Preparedness Framework（2025 更新）','https://openai.com/index/updating-our-preparedness-framework/','按领域定 High / Critical 能力阈值。'],
+  ['Google DeepMind Frontier Safety Framework','https://deepmind.google/discover/blog/introducing-the-frontier-safety-framework/','Critical Capability Levels。'],
+  ['OpenAI Model Spec','https://model-spec.openai.com/','把「什么时候拒绝」写成公开文档，分平台、运营方、用户三层权限。'],
+  ['EU AI Act Explorer','https://artificialintelligenceact.eu/','欧盟 AI 法全文和时间线，GPAI 义务 2025-08 起适用。']]],
+ ['必读论文（按学习顺序）',[
+  ['Jailbroken: How Does LLM Safety Training Fail?（2023）','https://arxiv.org/abs/2307.02483','目标打架 + 覆盖不一致。'],
+  ['Safety Alignment Should Be Made More Than Just a Few Tokens Deep（2024）','https://arxiv.org/abs/2406.05946','浅层对齐，ICLR 2025 杰出论文。'],
+  ['Refusal in LLMs Is Mediated by a Single Direction（2024）','https://arxiv.org/abs/2406.11717','拒绝方向。'],
+  ['Fine-tuning Aligned Language Models Compromises Safety（2023）','https://arxiv.org/abs/2310.03693','10 条示例去安全。'],
+  ['Many-shot Jailbreaking（Anthropic 2024）','https://www.anthropic.com/research/many-shot-jailbreaking','长上下文多样本攻击和防法。'],
+  ['Crescendo（2024）','https://arxiv.org/abs/2404.01833','多轮渐强。'],
+  ['Best-of-N Jailbreaking（2024）','https://arxiv.org/abs/2412.03556','海量试错的幂律。'],
+  ['Universal and Transferable Adversarial Attacks（GCG, 2023）','https://arxiv.org/abs/2307.15043','优化出来的可迁移后缀。'],
+  ['Constitutional AI（2022）','https://arxiv.org/abs/2212.08073','按原则自我批评 + RLAIF。'],
+  ['Constitutional Classifiers（2025）','https://arxiv.org/abs/2501.18837','输入/输出分类器，86%→4.4%。'],
+  ['Deep Ignorance（2025）','https://arxiv.org/abs/2508.06601','预训练数据过滤给开源权重做防篡改。'],
+  ['Not What You\u2019ve Signed Up For（间接注入, 2023）','https://arxiv.org/abs/2302.12173','间接提示注入的开山论文。'],
+  ['The lethal trifecta（Simon Willison 2025）','https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/','致命三要素。'],
+  ['Defeating Prompt Injections by Design（CaMeL, 2025）','https://arxiv.org/abs/2503.18813','架构隔离防注入。'],
+  ['AgentDojo（2024）','https://arxiv.org/abs/2406.13352','agent 注入评测。'],
+  ['StrongREJECT（2024）','https://arxiv.org/abs/2402.10260','不高估越狱的打分器。'],
+  ['XSTest（2023）','https://arxiv.org/abs/2308.01263','测过度拒绝。'],
+  ['HarmBench（2024）','https://arxiv.org/abs/2402.04249','自动红队基准。'],
+  ['Sleeper Agents（2024）','https://arxiv.org/abs/2401.05566','后门扛过安全训练。'],
+  ['Alignment Faking（2024）','https://arxiv.org/abs/2412.14093','对齐伪装。'],
+  ['Poisoning Attacks Require a Near-constant Number of Samples（2025）','https://arxiv.org/abs/2510.07192','约 250 篇文档就能植入后门。'],
+  ['Scaling Monosemanticity（2024）','https://transformer-circuits.pub/2024/scaling-monosemanticity/','用稀疏自编码器找模型里的可解释特征。'],
+  ['An Overview of Catastrophic AI Risks（2023）','https://arxiv.org/abs/2306.12001','滥用 / 失控 / 结构性风险的分法。']]],
+ ['视频和博客（追更新）',[
+  ['Andrej Karpathy · Intro to Large Language Models','https://www.youtube.com/watch?v=zjkBMFhNj_g','一小时入门，后半段讲越狱、提示注入、数据投毒。'],
+  ['Robert Miles AI Safety','https://www.youtube.com/@RobertMilesAI','把对齐问题讲得最通俗的频道。'],
+  ['AISafety.info','https://aisafety.info/','AI 安全问答百科，按问题检索。'],
+  ['Simon Willison · prompt injection','https://simonwillison.net/tags/prompt-injection/','提示注入的一手跟踪，agent 安全必读。'],
+  ['Anthropic Research','https://www.anthropic.com/research','对齐、可解释性、破甲防御的研究博客。'],
+  ['原视频：破甲与模型分级','https://www.youtube.com/watch?v=vPyiasduwcQ','这一整条线的起点。']]]];
+document.getElementById('res').innerHTML=RES.map(([h,l])=>`<h3>${h}</h3><ul>${l.map(([n,u,d])=>`<li><a href="${u}">${esc(n)}</a><span>${esc(d)}</span></li>`).join('')}</ul>`).join('');
+
+const NUMS=[
+ ['86% → 4.4%','宪法分类器把破甲成功率压下来；代价 +0.38pp 误拒、+23.7% 算力'],
+ ['61% → 2%','many-shot：送进模型前先分类 + 改写'],
+ ['89% / 78%','Best-of-N 试 1 万次对 GPT-4o / Claude 3.5 Sonnet 的成功率'],
+ ['10 条 · $0.2','微调去掉 GPT-3.5 Turbo 的安全防护'],
+ ['13 个模型','都能找到单一的拒绝方向'],
+ ['≈ 250 篇','投毒文档就能植入后门，数量基本不随模型变大'],
+ ['1 − (1 − p)ᴺ','试 N 次至少成功一次；p = 0.1%、N = 1000 → 约 63%'],
+ ['0.04 次/天','200 封邮件 × 1% 可疑 × 2% 成功；100 万用户 = 每天 4 万次']];
+document.getElementById('nums').innerHTML=NUMS.map(([a,b])=>`<div class="card"><span class="big">${a}</span><p>${b}</p></div>`).join('');
+}
+</script>
+</body>
+</html>
