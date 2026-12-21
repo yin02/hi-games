@@ -1901,5 +1901,161 @@
   "zh": "侧输出",
   "say": "英文读 \"side OUT-put\"",
   "plain": "Flink 里把一部分数据分到另一条输出流，比如「比允许迟到还晚的数据」，单独存起来交给批作业处理，不影响主流程。"
+ },
+ {
+  "t": "RocksDB",
+  "m": [
+   "RocksDB"
+  ],
+  "full": "RocksDB",
+  "zh": "RocksDB（嵌入式键值库）",
+  "say": "读 \"rocks D-B\"",
+  "plain": "Facebook 开源的嵌入式键值存储，数据写在本机 SSD 上、按 key 排好序压缩存。Flink 用它存大状态：状态可以远大于内存，内存只当缓存。代价是每次读写状态都要序列化、可能读盘，比堆内存慢。"
+ },
+ {
+  "t": "state backend",
+  "m": [
+   "state backend",
+   "状态后端"
+  ],
+  "full": "State backend",
+  "zh": "状态后端",
+  "say": "读 \"STATE back-end\"",
+  "plain": "Flink 把算子状态（去重见过的 id、窗口里的累计值）存在哪：堆内存（HashMapStateBackend，快但受内存限制）或 RocksDB（放本地盘，能存几百 GB）。"
+ },
+ {
+  "t": "状态 TTL",
+  "m": [
+   "状态 TTL",
+   "StateTtlConfig"
+  ],
+  "full": "State time-to-live",
+  "zh": "状态过期时间",
+  "say": "TTL 逐个字母读 \"T-T-L\"",
+  "plain": "给 Flink 状态里的每个 key 设一个寿命，过期自动清掉（StateTtlConfig）。去重的 TTL 要覆盖「重复最晚多久到」：短了漏重复，不设就只涨不降、几天后盘满。"
+ },
+ {
+  "t": "增量 checkpoint",
+  "m": [
+   "增量 checkpoint",
+   "incremental checkpoint"
+  ],
+  "full": "Incremental checkpoint",
+  "zh": "增量检查点",
+  "say": "读 \"in-cre-MEN-tal CHECK-point\"",
+  "plain": "RocksDB 状态的 checkpoint 只上传上次以来新生成的 SST 文件，旧的复用。状态 160 GB 时，全量每次要传 160 GB，增量每分钟只传几百 MB。"
+ },
+ {
+  "t": "SST 文件",
+  "m": [
+   "SST 文件",
+   "SST"
+  ],
+  "full": "Sorted String Table",
+  "zh": "有序键值文件",
+  "say": "读 \"S-S-T\"",
+  "plain": "RocksDB 落盘的文件格式：一批按 key 排好序、写完就不再改的文件。因为不改，增量 checkpoint 只要传新生成的那些。"
+ },
+ {
+  "t": "Full GC",
+  "m": [
+   "Full GC"
+  ],
+  "full": "Full garbage collection",
+  "zh": "完全垃圾回收",
+  "say": "读 \"full G-C\"",
+  "plain": "JVM 停下所有线程整理整个堆。堆里塞满状态时会频繁 Full GC，作业几秒几十秒不干活，最后 OutOfMemoryError。"
+ },
+ {
+  "t": "Glacier Deep Archive",
+  "m": [
+   "Glacier Deep Archive",
+   "Deep Archive"
+  ],
+  "full": "Amazon S3 Glacier Deep Archive",
+  "zh": "S3 深度归档",
+  "say": "读 \"GLAY-sher deep AR-kive\"",
+  "plain": "S3 最便宜的存储类别（约 $1/TB·月），但不能直接读：要先发恢复请求，Standard 12 小时内、Bulk 48 小时内，按恢复量另外收钱。适合几年才可能看一次的数据。"
+ },
+ {
+  "t": "RestoreObject",
+  "m": [
+   "RestoreObject",
+   "InvalidObjectState"
+  ],
+  "full": "S3 RestoreObject",
+  "zh": "恢复对象请求",
+  "say": "读 \"re-STORE OB-ject\"",
+  "plain": "对归档存储里的对象发恢复请求：选取回速度（Standard / Bulk）和临时副本保留天数（Days）。恢复按整个对象算钱，副本到期自动删。"
+ },
+ {
+  "t": "Bulk 取回",
+  "m": [
+   "Bulk 取回",
+   "Bulk",
+   "Expedited"
+  ],
+  "full": "Bulk retrieval",
+  "zh": "批量取回",
+  "say": "读 \"bulk re-TRIE-val\"",
+  "plain": "Glacier 最慢也最便宜的恢复方式：Deep Archive 48 小时内完成，约 $2.5/TB；Standard 12 小时、约 $20/TB。不急就用 Bulk。"
+ },
+ {
+  "t": "S3 Batch Operations",
+  "m": [
+   "S3 Batch Operations",
+   "Batch Operations"
+  ],
+  "full": "S3 Batch Operations",
+  "zh": "S3 批量操作",
+  "say": "读 \"S-three batch op-er-AY-shuns\"",
+  "plain": "给一份对象清单（几十万上百万个），让 S3 对每个对象执行同一个操作：恢复、复制、打标签。不用自己写循环一个个发请求。"
+ },
+ {
+  "t": "consumer lag",
+  "m": [
+   "consumer lag",
+   "积压"
+  ],
+  "full": "Consumer lag",
+  "zh": "消费积压",
+  "say": "读 \"con-SUM-er lag\"",
+  "plain": "消费者落后 Kafka 最新消息多少（条数或字节）。积压追平要多久 = 积压量 ÷（消费速度 − 还在进来的速度）；消费速度被分区数卡住。"
+ },
+ {
+  "t": "分层存储",
+  "m": [
+   "分层存储",
+   "tiered storage"
+  ],
+  "full": "Tiered storage",
+  "zh": "分层存储",
+  "say": "英文读 \"TEERD STOR-ij\"",
+  "plain": "Kafka 把较旧的日志段搬到 S3 这类对象存储，本地盘只留最近一段。长 retention 不用再按 3 副本买本地盘，但读旧数据会慢一些。"
+ },
+ {
+  "t": "SCD",
+  "m": [
+   "SCD",
+   "SCD2",
+   "SCD Type 2",
+   "SCD1"
+  ],
+  "full": "Slowly Changing Dimension",
+  "zh": "缓慢变化维",
+  "say": "读 \"S-C-D\"",
+  "plain": "维度表（客户、商品）的属性偶尔会变，怎么存。Type 1 直接覆盖，历史就没了；Type 2 每变一次关掉旧行、插一行新的，用 valid_from / valid_to / is_current 标有效期，能查任意一天的状态。"
+ },
+ {
+  "t": "代理键",
+  "m": [
+   "代理键",
+   "surrogate key",
+   "customer_sk"
+  ],
+  "full": "Surrogate key",
+  "zh": "代理键",
+  "say": "英文读 \"SUR-ro-git key\"",
+  "plain": "维度表里自己生成的行 ID（customer_sk），每个历史版本一个，和业务主键（customer_id）不同。事实表写入时记下当时的代理键，报表就能直接等值 join，不用按时间区间去找版本。"
  }
 ]

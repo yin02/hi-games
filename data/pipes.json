@@ -3037,5 +3037,638 @@
     "允许迟到以后还用追加写（同一小时多行，SUM 重复）"
    ]
   }
+ },
+ {
+  "id": "p20",
+  "mode": "stream",
+  "title": "流式去重：event_id 要记 24 小时，状态有多大",
+  "brief": "广告点击从 Kafka 进 Flink，去重后写进 Iceberg，下游按点击给广告主计费。客户端和生产者都会重发：大部分重复几秒内就到，但 App 离线后重连会把 24 小时内的点击再发一遍。要求：漏过去的重复 < 0.01%，5 分钟内可查，每月 $800 以内。现在的作业把见过的 event_id 放在堆内存的 HashMap 里，TTL 24 小时，上线第一天就 OOM 了。",
+  "facts": [
+   "点击 5 万条/秒 × 1 KB（晚上高峰 ×2，全天平均约 4.7 万条/秒）",
+   "约 2% 的事件是重发：60% 在 1 分钟内到，85% 在 10 分钟内，95% 在 1 小时内，最晚 24 小时",
+   "event_id 是 UUID：堆内存 HashMap 里每个约 150 B（Java 对象开销），RocksDB 里约 40 B（压缩后）",
+   "Flink 机器 8 核 32G $0.39/时，一半内存给状态；本地 SSD 375 GB",
+   "去重要查状态：堆内每核约 16 MB/s，RocksDB 每核约 10 MB/s",
+   "checkpoint：每台往 S3 约 200 MB/s，默认超时 10 分钟；Iceberg 在 checkpoint 完成时提交"
+  ],
+  "freshMin": 5,
+  "budget": 800,
+  "dedup": {
+   "rate": 0.02,
+   "max": 0.0001,
+   "tail": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0.4
+    ],
+    [
+     10,
+     0.15
+    ],
+    [
+     60,
+     0.05
+    ],
+    [
+     1440,
+     0
+    ]
+   ],
+   "tailText": "60% 在 1 分钟内、85% 在 10 分钟内、95% 在 1 小时内，最晚 24 小时（App 离线后重发）"
+  },
+  "ds": {
+   "clicks": {
+    "label": "ad-clicks topic",
+    "short": "ad-clicks",
+    "eps": 50000,
+    "kb": 1,
+    "fanout": 1,
+    "topShare": 0.1,
+    "about": "5 万条/秒 × 1 KB = 50 MB/s，晚 8–10 点 100 MB/s。每条带 event_id（UUID）。"
+   }
+  },
+  "need": [
+   "clicks"
+  ],
+  "srcDs": {
+   "kafka": "clicks"
+  },
+  "palette": [
+   "flink",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "clicks",
+     "parts": 32
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "ckpt": 60,
+     "sb": "heap",
+     "ttl": 1440,
+     "inc": false
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "clicks",
+     "parts": 32
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "ckpt": 60,
+     "sb": "rocks",
+     "ttl": 1440,
+     "inc": true
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ],
+   "sum": "状态放 RocksDB、TTL 24 小时、增量 checkpoint：2 台 Flink，24 小时的 event_id 约 162 GB 存在本地 SSD 上，每分钟 checkpoint 只传约 225 MB；高峰负载 63%，1.5 分钟可查，约 $573/月。",
+   "steps": [
+    "TTL 定多长：重复最晚 24 小时才到（App 离线后重发）。TTL 1 小时只挡住 95%，剩下 2% × 5% = 0.1% 的点击会被重复计费，是要求（0.01%）的 10 倍 → TTL 必须 24 小时。",
+    "状态有多大：全天平均约 4.7 万条/秒 → 每天 40.6 亿个 event_id。堆内 HashMap 每个约 150 B → 609 GB；2 台 TaskManager 只能给状态 32 GB → OOM。堆内最多撑到 TTL 1 小时（25 GB），但那样又漏重复。",
+    "RocksDB：每个 key 压缩后约 40 B → 24 小时 162 GB，分到 2 台每台约 81 GB，本地 SSD 能用 262 GB，放得下；内存只当缓存。",
+    "checkpoint：全量的话每次要把 162 GB 传到 S3，2 台 × 200 MB/s ≈ 406 秒，比 1 分钟的间隔长得多，实际约 7 分钟才提交一次 → 超过 5 分钟可查。开增量 checkpoint：只传这一分钟新写的 SST，约 282 万个 key × 40 B × 2 ≈ 225 MB，1 秒左右。",
+    "吞吐：RocksDB 每次去重都要查一次状态，每核约 10 MB/s；晚高峰 100 MB/s ÷ (16 核 × 10) = 63%。",
+    "不设 TTL 不行：每天多 162 GB，约 3 天后本地盘写满，作业挂掉。",
+    "成本：2 台 × $0.39 × 730 小时 ≈ $569，加 S3 上 checkpoint 约 $4 → 约 $573/月。"
+   ],
+   "en": [
+    {
+     "q": "How would you deduplicate a high-volume event stream when duplicates can arrive up to 24 hours late?",
+     "a": "The TTL has to cover the latest a duplicate can arrive, which is 24 hours here. With a one-hour TTL we'd still let through about 0.1% duplicates, ten times our limit. Twenty-four hours of event IDs is about four billion keys. On the JVM heap that's around 600 GB, so I'd put the state in RocksDB on local SSD, which brings it to roughly 160 GB across two task managers. I'd also turn on incremental checkpoints, so each checkpoint uploads a couple hundred megabytes of new SST files instead of the whole 160 GB. That keeps commits every minute and data queryable within two minutes."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "TTL 要覆盖重复最晚到达的 24 小时（1 小时会漏 0.1%，超标 10 倍）；24 小时 40 亿个 key：堆内 150 B/个 ≈ 609 GB 放不下，RocksDB 40 B/个 ≈ 162 GB 放本地 SSD；全量 checkpoint 每次传 162 GB 要 7 分钟，必须增量（每分钟约 225 MB）；高峰 100 MB/s ÷ 16 核 × 10 MB/s = 63%；约 $573/月。",
+   "must": [
+    "TTL 由「重复最晚多久到」决定：24 小时；1 小时会漏 0.1%，是要求的 10 倍",
+    "算状态大小：每天约 40 亿个 event_id，堆内约 609 GB、RocksDB 约 162 GB",
+    "状态放 RocksDB（本地 SSD），不放堆内存",
+    "增量 checkpoint：全量每次传 162 GB 要约 7 分钟，增量每分钟只传约 225 MB",
+    "一定要设 TTL：不设的话状态只涨不降，几天后盘满"
+   ],
+   "traps": [
+    "堆内存 HashMap 存 24 小时的 id（OOM）",
+    "TTL 缩到 10 分钟 / 1 小时让堆内放得下（漏重复，多收钱）",
+    "状态不设 TTL",
+    "RocksDB 但全量 checkpoint（7 分钟才提交一次）",
+    "为了放下堆内状态开几十台机器"
+   ]
+  },
+  "sub": "每月 $800 · 5 万条/秒 · 漏过的重复 < 0.01% · 5 分钟可查"
+ },
+ {
+  "id": "p21",
+  "mode": "batch",
+  "title": "冷数据回填：要的 90 天躺在 Glacier Deep Archive 里",
+  "brief": "风控模型要用两年前那个季度（90 天）的原始交易重新训练，先把这 90 天聚合成特征写进 BigQuery。原始 Parquet 一共存了 3 年、900 TB，为了省钱一年以前的全部转进了 S3 Glacier Deep Archive。业务给 3 天（72 小时），整个任务预算 $450。",
+  "facts": [
+   "3 年 1,095 天共 900 TB Parquet（每天约 820 GB），对象平均 256 MB；这次只要 90 天 ≈ 74 TB",
+   "特征只用 30% 的列",
+   "Deep Archive 恢复：Standard 12 小时内、$0.02/GB + 每千次请求 $0.10；Bulk 48 小时内、$0.0025/GB + 每千次 $0.025；不支持 Expedited（加急）",
+   "恢复出来的是临时副本，按 S3 标准存储收费（$0.023/GB·月），留几天由你定（RestoreRequest 的 Days），到期自动删",
+   "恢复按整个对象：列裁剪省的是读和算，省不了恢复费",
+   "Spark 8 核 32G $0.39/时；每核读 Parquet 100 MB/s、聚合 200 万行/秒；拉起集群约 5 分钟"
+  ],
+  "sla": 72,
+  "budget": 450,
+  "ds": {
+   "tx": {
+    "label": "transactions · 3 年原始交易（Deep Archive）",
+    "short": "transactions",
+    "tb": 900,
+    "rowsB": 3000,
+    "days": 1095,
+    "needDays": 90,
+    "colFrac": 0.3,
+    "cols": "用户、金额、商户、时间等 9 列",
+    "rowB": 300,
+    "glacier": {
+     "years": 3
+    },
+    "about": "900 TB（压缩后）· 3 万亿行 · 按天分区 1,095 个。一年以前的全在 S3 Glacier Deep Archive：读之前要先恢复。这次只要两年前那个季度的 90 天。"
+   }
+  },
+  "need": [
+   "tx"
+  ],
+  "work": {
+   "agg": true
+  },
+  "palette": [
+   "spark",
+   "bq"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "t",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "tx"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 8
+    },
+    {
+     "id": "bq",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "t",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "t",
+     "type": "pq",
+     "x": 40,
+     "y": 250,
+     "ds": "tx",
+     "part": true,
+     "col": true,
+     "rtier": "bulk",
+     "rdays": 3
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 8
+    },
+    {
+     "id": "bq",
+     "type": "bq",
+     "x": 620,
+     "y": 250,
+     "mode": "load",
+     "trunc": true
+    }
+   ],
+   "edges": [
+    [
+     "t",
+     "sp"
+    ],
+    [
+     "sp",
+     "bq"
+    ]
+   ],
+   "sum": "只恢复要的 90 天（74 TB）、Bulk 恢复（48 小时、约 $192）、副本留 3 天（约 $170）→ Spark 8 台读要的 30% 列、聚合后 load 进 BigQuery：总共约 50 小时、约 $368。",
+   "steps": [
+    "先看数据在哪：一年以前的都在 Deep Archive，直接读每个 GET 都是 InvalidObjectState，必须先 RestoreObject。Deep Archive 只有 Standard（12 小时）和 Bulk（48 小时），没有 Expedited。",
+    "只恢复要的：900 TB × 90 / 1,095 ≈ 74 TB，约 29 万个 256 MB 的对象（用 S3 Batch Operations 按 dt= 前缀批量发）。全恢复 900 TB 光 Bulk 恢复费就 $2,338。",
+    "Standard 还是 Bulk：Standard $20/TB → 74 TB 约 $1,508，是预算的 3 倍多；Bulk $2.5/TB → 约 $192。业务给 72 小时，48 小时的 Bulk 来得及。",
+    "列裁剪省不了恢复费：恢复按整个对象，74 TB 一个字节不少；列裁剪只让后面读和算少 70%。",
+    "副本留几天：恢复是陆续完成的，最早好的那批从第 0 小时就开始计时。要覆盖「48 小时恢复 + 约 2 小时跑完 + 挂一次重跑」→ 3 天。留 1 天，最早的副本在作业读到之前就过期了；留 7 天多付 $227、30 天多付 $1,531。",
+    "算力：读 22 TB（74 TB × 30%）≈ 62 核时，聚合 2,470 亿行 ≈ 34 核时；8 台 × 8 核 × 85% ≈ 54 核 → 约 1.8 小时。等恢复的 48 小时不开机器，机器只花约 $6。",
+    "总共：48 小时 + 约 1.9 小时 ≈ 50 小时（挂一次约 51 小时）< 72 小时；$192 + $170 + $6 ≈ $368 < $450。"
+   ],
+   "en": [
+    {
+     "q": "You need to backfill 90 days of data that is sitting in S3 Glacier Deep Archive. How do you plan it?",
+     "a": "First, restore only what we need. Ninety days is about 74 TB out of 900. Deep Archive offers Standard, within 12 hours at about $20 per TB, or Bulk, within 48 hours at about $2.50 per TB. With a three-day deadline, Bulk saves over a thousand dollars. Restores happen at the object level, so column pruning doesn't reduce the restore bill. It only cuts the compute afterwards. I'd keep the restored copies for three days, which covers the 48-hour restore, a two-hour job, and one retry. I wouldn't start the cluster until the restore finishes, so the total comes to about 50 hours and under $400."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "先恢复再读（Deep Archive 只有 Standard 12 小时 / Bulk 48 小时，没有 Expedited）；只恢复 90 天 74 TB；Bulk $2.5/TB ≈ $192，Standard 约 $1,508 超预算；恢复按整个对象，列裁剪省不了恢复费；副本留 3 天覆盖 48 小时恢复 + 跑完 + 一次重跑，1 天会在读到前过期；恢复期间不开机器，总共约 50 小时、$368。",
+   "must": [
+    "Deep Archive 的数据要先恢复，而且只有 Standard（12 小时）和 Bulk（48 小时）两种",
+    "只恢复要的 90 天：约 74 TB，不是 900 TB",
+    "比价：Bulk 约 $192 vs Standard 约 $1,508；72 小时的 SLA 用 Bulk 来得及",
+    "恢复按整个对象：列裁剪省的是读和算，省不了恢复费",
+    "副本天数 ≥ 恢复 + 作业 + 一次重跑 → 3 天；临时副本也要算存储费"
+   ],
+   "traps": [
+    "不恢复直接读（InvalidObjectState）",
+    "选 Expedited（Deep Archive 不支持）",
+    "图快选 Standard（多花 $1,300）",
+    "把 3 年全部恢复",
+    "副本只留 1 天（最早恢复的那批在读到之前过期）",
+    "副本留 30 天（临时存储 $1,700）"
+   ]
+  },
+  "sub": "SLA 72 小时 · 预算 $450 · 900 TB 在 Deep Archive，要其中 90 天"
+ },
+ {
+  "id": "p22",
+  "mode": "stream",
+  "title": "作业挂了 6 小时：Kafka 留多久，恢复后多快追平",
+  "brief": "支付事件从 Kafka 进 Flink 落湖，平时 5 分钟内可查。上个月一次错误配置让 Flink 挂了 6 小时，修好才发现：Kafka 只留 4 小时，最早 2 小时的消息已经没了；剩下的积压按平时的 2 台追了快 3 小时。现在要重新设计：最坏挂 6 小时不丢数据，恢复后 1 小时内追平，每月 $2,000 以内。",
+  "facts": [
+   "支付事件 10 万条/秒 × 1 KB = 100 MB/s（晚上高峰 ×2，全天平均约 94 MB/s）",
+   "值班要求：最坏 6 小时内修好；挂着的时候消息照样进 Kafka",
+   "Kafka 盘：每小时消息约 0.34 TB × 3 副本，st1 盘 $45/TB·月；分层存储（tiered storage）把旧段放 S3：$23/TB·月、不用 3 副本",
+   "一个分区同时只能被一个消费者读；分区数建 topic 时就要定（之后再加会打乱 key → 分区的映射）",
+   "Flink 每核 20 MB/s；8 核 32G $0.39/时。恢复时可以临时多开几台，按用的时间计费（按一个月挂一次算）"
+  ],
+  "freshMin": 5,
+  "budget": 2000,
+  "outage": {
+   "hours": 6,
+   "catchMin": 60,
+   "perMonth": 1
+  },
+  "ds": {
+   "pay": {
+    "label": "payments topic",
+    "short": "payments",
+    "eps": 100000,
+    "kb": 1,
+    "fanout": 1,
+    "topShare": 0.1,
+    "about": "10 万条/秒 × 1 KB = 100 MB/s，晚 8–10 点 200 MB/s。"
+   }
+  },
+  "need": [
+   "pay"
+  ],
+  "srcDs": {
+   "kafka": "pay"
+  },
+  "palette": [
+   "flink",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "pay",
+     "parts": 32,
+     "ret": 4
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "ckpt": 60,
+     "burst": 0
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "k",
+     "type": "kafka",
+     "x": 40,
+     "y": 250,
+     "ds": "pay",
+     "parts": 64,
+     "ret": 24
+    },
+    {
+     "id": "fl",
+     "type": "flink",
+     "x": 330,
+     "y": 250,
+     "n": 2,
+     "ckpt": 60,
+     "burst": 5
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "mode": "append"
+    }
+   ],
+   "edges": [
+    [
+     "k",
+     "fl"
+    ],
+    [
+     "fl",
+     "lk"
+    ]
+   ],
+   "sum": "Kafka 保留 24 小时（盘约 $1,096/月）+ topic 64 个分区；平时 Flink 2 台（高峰负载 63%），挂了修好后临时扩到 5 台（40 个并行 = 800 MB/s）追 2.16 TB 积压，约 51 分钟追平；每月约 $1,666。",
+   "steps": [
+    "先算积压：挂 6 小时，消息照样以 100 MB/s 进来 → 2.16 TB 堆在 Kafka 里。",
+    "retention 要覆盖最长可能挂多久：4 小时 < 6 小时，最早 2 小时（720 GB）在恢复前就被删了，永远丢了。设 24 小时：最坏故障的 4 倍余量。",
+    "retention 的钱：每小时消息 0.34 TB × 3 副本 ≈ 1 TB 盘，st1 $45/TB·月 → 每留 1 小时约 $46/月；24 小时约 $1,096；7 天本地盘约 $7,670，远超预算；分层存储 7 天约 $2,216，也超。更久的回放从湖里的原始数据读。",
+    "追平要多快：1 小时内追完 2.16 TB，同时新消息还在以 100 MB/s 进来 → 要 100 + 2,160,000 ÷ 3,600 = 700 MB/s → 700 ÷ 20 = 35 个并行。",
+    "分区数是并行上限：32 个分区最多 640 MB/s，追平要 67 分钟，加多少台都没用。所以 topic 建成 64 个分区——而且要一开始就定，之后加分区会打乱 key → 分区的映射。",
+    "临时扩容：修好后先开 5 台（40 核 → 40 个并行 = 800 MB/s），追平约 2,160,000 ÷ 700 ≈ 51 分钟，再缩回 2 台；多开的 3 台只按那 1 小时计费，一次约 $1。不扩的话 2 台只有 320 MB/s，要 2.7 小时。",
+    "平时：晚高峰 200 MB/s ÷ (16 核 × 20) = 63%，checkpoint 1 分钟 → 1.5 分钟可查。每月 $569 + $1,096 + $1 ≈ $1,666。"
+   ],
+   "en": [
+    {
+     "q": "Your stream processor was down for six hours. How do you make sure you lose nothing and recover quickly?",
+     "a": "Two things have to be planned in advance. First, Kafka retention has to outlast the longest realistic outage. Four hours of retention against a six-hour outage means the oldest two hours are gone for good, so I'd keep 24 hours, which costs about a thousand dollars a month at this volume. Second, partitions cap how fast you can catch up. The backlog is 2.16 TB, and new data keeps arriving at 100 MB/s. To clear it in an hour we need about 700 MB/s, which is 35 consumers, so the topic needs 64 partitions from day one. On recovery we temporarily scale to five machines, catch up in about 50 minutes, and then scale back down."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "积压 = 100 MB/s × 6 小时 = 2.16 TB；retention 4 小时丢 2 小时，设 24 小时（每小时 retention 约 $46/月 → $1,096）；1 小时追平要 100 + 600 = 700 MB/s ≈ 35 个并行，32 个分区最多 640 MB/s（67 分钟），所以 64 个分区、建 topic 时就定；恢复时临时扩到 5 台约 51 分钟追平，再缩回 2 台。",
+   "must": [
+    "算积压：100 MB/s × 6 小时 = 2.16 TB",
+    "retention ≥ 最长可能挂多久，留余量：24 小时；说出它的钱（每小时约 1 TB 盘）",
+    "追平速度 = 并行度 × 每核吞吐 − 还在进来的流量：要约 700 MB/s ≈ 35 个并行",
+    "分区数是并行上限：32 不够，要 64，而且建 topic 时就定",
+    "恢复时临时扩容，追平后缩回（不用平时一直开着）"
+   ],
+   "traps": [
+    "retention 比故障时长短（数据永远丢了）",
+    "恢复后不扩容，按平时的台数追（2.7 小时）",
+    "只加机器不加分区（被 32 个分区卡在 640 MB/s）",
+    "为了保险本地盘留 7 天（每月 $7,700）",
+    "平时就按追积压的量开 5 台"
+   ]
+  },
+  "sub": "每月 $2,000 · 100 MB/s · 挂 6 小时不丢 · 1 小时内追平"
+ },
+ {
+  "id": "p23",
+  "mode": "batch",
+  "title": "客户维表要留历史：SCD Type 2",
+  "brief": "3 亿客户的维表每天从 Postgres 同步进湖，订单报表 join 它算「各地区、各等级的销售额」。客户会搬家、会升级，每天约 0.5% 的客户有变化。现在的作业每晚从主库全量导出，再 MERGE 覆盖当前值。结果：去年的报表每天都在变（老订单跟着客户的新地区走了），审计问「去年 6 月 1 日这个客户是什么等级」也答不上来。要求：报表按下单那一刻的客户属性算、能查任意一天的客户状态；SLA 2 小时，预算每天 $5（存储按一年平均摊）。",
+  "facts": [
+   "客户表 3 亿行 × 1 KB = 300 GB；每天约 0.5%（150 万行、1.5 GB）新增 / 更新 / 删除",
+   "Postgres 导出约 150 MB/s（全量约 33 分钟，压在主库上会拖慢线上）；CDC（Debezium 读 WAL）只拿变化的行，删除也有",
+   "Iceberg MERGE 约重写变更量 10 倍的数据；S3 存储 $23/TB·月；Spark 8 核 32G $0.39/时",
+   "SCD Type 1 = 直接覆盖；Type 2 = 每次变化关掉旧行（valid_to）、插一行新的（valid_from），is_current 标当前",
+   "每日全量快照 = 每天把整张表存一份（dt 分区），一年 365 份"
+  ],
+  "sla": 2,
+  "budget": 5,
+  "work": {
+   "scd": {
+    "fullGB": 300,
+    "chg": 0.005,
+    "keepDays": 365
+   }
+  },
+  "ds": {
+   "cust": {
+    "label": "customers · 线上客户表",
+    "short": "customers 客户表",
+    "tb": 0.3,
+    "rowsB": 0.3,
+    "changeFrac": 0.005,
+    "about": "300 GB · 3 亿行 · 主键 customer_id。地区、等级、行业会变，每天约 0.5% 的行变化，也有注销删除。"
+   }
+  },
+  "need": [
+   "cust"
+  ],
+  "srcDs": {
+   "pg": "cust",
+   "cdc": "cust"
+  },
+  "palette": [
+   "pg",
+   "cdc",
+   "spark",
+   "lake"
+  ],
+  "start": {
+   "nodes": [
+    {
+     "id": "pg1",
+     "type": "pg",
+     "x": 40,
+     "y": 250,
+     "ds": "cust"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 2
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "hist": "scd1"
+    }
+   ],
+   "edges": [
+    [
+     "pg1",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ]
+  },
+  "answer": {
+   "nodes": [
+    {
+     "id": "cdc1",
+     "type": "cdc",
+     "x": 40,
+     "y": 250,
+     "ds": "cust"
+    },
+    {
+     "id": "sp",
+     "type": "spark",
+     "x": 330,
+     "y": 250,
+     "n": 2
+    },
+    {
+     "id": "lk",
+     "type": "lake",
+     "x": 620,
+     "y": 250,
+     "hist": "scd2"
+    }
+   ],
+   "edges": [
+    [
+     "cdc1",
+     "sp"
+    ],
+    [
+     "sp",
+     "lk"
+    ]
+   ],
+   "sum": "CDC（Debezium 读 WAL）只拿每天 0.5% 的变化（1.5 GB）→ Spark 2 台 → Iceberg SCD2：MERGE 时关掉旧行（valid_to、is_current = false）、插入新行。约 5 分钟，每天约 $0.3（含一年历史的存储），不碰主库。",
+   "steps": [
+    "为什么不能覆盖：SCD1 直接改当前值，客户搬到华南以后，他去年在华东下的单也算到华南——历史报表每天都在变；审计要查「某天这个客户是什么等级」也查不到。",
+    "SCD2 的表长这样：customer_id、地区、等级……再加 valid_from、valid_to、is_current。客户变一次：旧行的 valid_to = 变化时间、is_current = false，再插一行新的。订单按 o.ts 落在 [valid_from, valid_to) 里去 join；查任意一天 d = WHERE valid_from <= d AND d < valid_to。",
+    "每天全量快照也能查历史，但每天存一份 300 GB，一年平均约 55 TB 在 S3 上 ≈ $42/天，预算的 8 倍。SCD2 只存变化：每天 1.5 GB，一年的历史约 550 GB。",
+    "怎么拿到变化：全量导出 300 GB ÷ 150 MB/s ≈ 33 分钟压在主库上，还要和当前表比对（shuffle 约 900 GB）才知道谁变了；CDC 读 WAL 直接给出新增、更新、删除，不压主库。按 updated_at 增量拿不到删除。",
+    "怎么写：一条 MERGE 做两件事——匹配到当前行且属性变了，就把它关掉；再把新版本作为新行插入（常见写法是把变更行 UNION 一份带 NULL key 的，让它走插入分支）。删除事件只关旧行、不插新行。",
+    "算力：读 1.5 GB + MERGE 重写约 15 GB ≈ 165 核秒，2 台约 1 分钟，加启动约 5 分钟；$0.07 + 历史存储 $0.21 ≈ $0.3/天。",
+    "查询端：范围 join 比等值 join 慢。常见优化是事实表写入时就带上当时的代理键（customer_sk），报表直接等值 join。"
+   ],
+   "en": [
+    {
+     "q": "The business wants reports by the customer attributes at the time of each order, plus the ability to look up a customer as of any date. How do you model the dimension?",
+     "a": "That's a Type 2 slowly changing dimension. Each customer row carries valid_from, valid_to and an is_current flag. When an attribute changes, we close the old row and insert a new one, and orders join on the version whose validity range contains the order timestamp. I'd feed it from CDC rather than nightly full exports. Only about 0.5% of 300 million rows change each day, roughly 1.5 GB, and CDC also captures deletes without loading the primary. A daily full snapshot would answer the same questions, but it stores 300 GB a day, about 40 dollars a day after a year, versus well under a dollar for SCD2."
+    }
+   ]
+  },
+  "rubric": {
+   "answer": "SCD1 覆盖会让历史报表跟着变、审计查不到；SCD2 每次变化关旧行（valid_to / is_current）插新行，订单按 ts 落在 [valid_from, valid_to) 里 join；每天全量快照一年平均 55 TB ≈ $42/天，SCD2 每天只多 1.5 GB；用 CDC 拿 0.5% 变化（含删除）不压主库，全量导出 300 GB 要 33 分钟还要比对；MERGE 约 5 分钟、$0.3/天。",
+   "must": [
+    "说清 SCD1 的问题：覆盖当前值 → 历史报表变、查不了某天的状态",
+    "SCD2 结构：valid_from / valid_to / is_current；变化时关旧行、插新行；订单按时间区间 join",
+    "和每日全量快照比：快照一年约 55 TB ≈ $42/天，SCD2 只存变化（每天 1.5 GB）",
+    "用 CDC 只拿变化（含删除），不每天全量导出 300 GB 再比对",
+    "删除事件怎么处理：关掉旧行，不插新行"
+   ],
+   "traps": [
+    "MERGE 覆盖当前值（SCD1）",
+    "每天存一份全量快照（存储贵 100 多倍）",
+    "每天从主库全量导出再比对",
+    "按 updated_at 增量（拿不到删除）"
+   ]
+  },
+  "sub": "SLA 2 小时 · 预算 $5/天 · 3 亿客户 · 每天 0.5% 变化"
  }
 ]
