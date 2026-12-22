@@ -113,7 +113,7 @@ footer{color:var(--dim);font-size:13px;padding:24px 0 40px;border-top:1px solid 
 
   <section class="s" id="videos">
     <h2>5 集讲解视频</h2>
-    <p class="note">一句一帧、讲到哪亮哪，配音是我的声音。每集 3–5 分钟，看完再去对应的站闯关。</p>
+    <p class="note">一句一帧、讲到哪亮哪，配音是我的声音。每集 10–11 分钟（共约 54 分钟），架构部分是一步步搭起来的动画，看完再去对应的站闯关。</p>
     <div class="vids" id="vids"></div>
   </section>
 
@@ -173,11 +173,11 @@ const WHY=[
 document.getElementById('why-cards').innerHTML=WHY.map(([a,b])=>`<div class="card"><h3>${a}</h3><p>${b}</p></div>`).join('');
 
 const VIDS=[
- ['safety_01_why','第 1 集 · 为什么 AI 安全重要','会什么 vs 肯做什么、分档梯子、五层防御、宪法分类器的数字。','in-a-hurry/why-it-matters'],
- ['safety_02_jailbreak','第 2 集 · 破甲为什么有效','两大类、浅层对齐与拒绝方向、目标打架与覆盖不一致、八类方法对上根因。','core-concepts/jailbreak-mechanics'],
- ['safety_03_guardrails','第 3 集 · 设计一个 LLM 护栏系统','级联输入分类、流式输出检查、卡数估算、降档与申诉、灰度和 fail-closed。','problem-breakdowns/runtime-guardrails'],
- ['safety_04_injection','第 4 集 · Agent 的提示注入','间接注入、致命三要素、CaMeL 架构隔离、工具分级确认、为什么低成功率也不够。','problem-breakdowns/agent-prompt-injection'],
- ['safety_05_learn','第 5 集 · AI 安全怎么学','6 个方面、4 周路线、资源，以及面试里讲 AI 安全的四步。','in-a-hurry/why-it-matters']];
+ ['safety_01_why','第 1 集 · 为什么 AI 安全重要（11:26）','会什么 vs 肯做什么、托管 vs 开源两条路（动画）、分档怎么落地、五层防御、三类风险、误拒的账、数据投毒、12 站地图。','in-a-hurry/why-it-matters'],
+ ['safety_02_jailbreak','第 2 集 · 破甲为什么有效（10:52）','两大类、攻击面逐层看（动画）、浅层对齐与修法、改权重的两种手法、多样本、Best-of-N、公开悬赏的数字、面试怎么答。','core-concepts/jailbreak-mechanics'],
+ ['safety_03_guardrails','第 3 集 · 设计一个 LLM 护栏系统（11:07）','需求与接口、护栏逐步搭建（动画）、级联与卡数估算、多轮累积分、换编码与多语言、分类器更新闭环、要盯的指标、fail-closed。','problem-breakdowns/runtime-guardrails'],
+ ['safety_04_injection','第 4 集 · Agent 的提示注入（10:26）','一次间接注入全过程（动画）、不可信内容的入口、致命三要素、CaMeL 逐步拆解（动画）、MCP 与确认框、AgentDojo、答题顺序。','problem-breakdowns/agent-prompt-injection'],
+ ['safety_05_learn','第 5 集 · AI 安全怎么学（10:19）','为什么现在学、6 个方面和检验标准、4 周逐周展开、资源、四个误区、6 道自测题、面试四步。','in-a-hurry/why-it-matters']];
 document.getElementById('vids').innerHTML=VIDS.map(([f,t,d,k])=>`<div class="vid"><video controls preload="metadata" src="video/${f}.mp4" data-f="${f}"></video><div class="t"><h3>${t}</h3><p>${d} <a href="${st(k)}">去闯关 →</a></p></div></div>`).join('');
 for(const v of document.querySelectorAll('.vid video'))v.addEventListener('error',()=>{const p=document.createElement('div');p.className='ph';p.textContent='这一集还没渲完；或者你在公开站——视频带我的声音，只放在私有版（Railway / artifact / Mac）';v.replaceWith(p)});
 
