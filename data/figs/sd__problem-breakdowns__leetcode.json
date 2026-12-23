@@ -1,0 +1,1385 @@
+{
+ "chapter": "sd__problem-breakdowns__leetcode",
+ "q": {
+  "lc-04": {
+   "title": "四条功能需求对应的接口",
+   "hint": "三类用户请求都打到 API Server。答完会把接口名和返回补上。",
+   "nodes": [
+    {
+     "id": "u1",
+     "t": "browser",
+     "label": "看题的人",
+     "sub": "题目列表 · 单题",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "u2",
+     "t": "browser",
+     "label": "提交的人",
+     "sub": "code + language",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "trap": "请求体里还想带什么？哪些不能信？"
+     }
+    },
+    {
+     "id": "u3",
+     "t": "browser",
+     "label": "看榜的人",
+     "sub": "比赛排行榜",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "单体",
+     "n": "×N",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "题库只有几百 MB，一个单体服务就够。",
+      "trap": "userId、提交时间这种字段如果从客户端来，都能被篡改。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "DynamoDB",
+     "sub": "problems · submissions",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "只按 id 取、列表分页，KV/文档库足够。"
+     }
+    },
+    {
+     "id": "wk",
+     "t": "worker",
+     "label": "判题容器",
+     "sub": "跑测试用例",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u1",
+     "b": "api",
+     "lab": "? 列表 / 单题",
+     "hot": true
+    },
+    {
+     "a": "u2",
+     "b": "api",
+     "lab": "? 提交",
+     "hot": true
+    },
+    {
+     "a": "u3",
+     "b": "api",
+     "lab": "? 排行榜"
+    },
+    {
+     "a": "api",
+     "b": "db",
+     "lab": "读题 · 存提交"
+    },
+    {
+     "a": "api",
+     "b": "wk",
+     "lab": "跑代码"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "eset": {
+     "u1>api": {
+      "lab": "GET /problems · /problems/:id",
+      "info": "GET /problems?page&limit → Partial<Problem>[]（只回标题、难度、标签）；GET /problems/:id?language= → Problem（带该语言 stub）。"
+     },
+     "u2>api": {
+      "lab": "POST /problems/:id/submit",
+      "info": "body 只有 {code, language}；userId 从 session/JWT 取，提交时间由服务端生成。"
+     },
+     "u3>api": {
+      "lab": "GET /leaderboard/:id",
+      "info": "GET /leaderboard/:competitionId?page&limit 分页。"
+     }
+    },
+    "set": {
+     "api": {
+      "sub": "userId 取自 JWT"
+     }
+    },
+    "note": "四个接口对应四条需求；userId 和提交时间由服务端定：传 userId 能冒充别人，传时间戳能伪造比赛用时。"
+   },
+   "follow": {
+    "ask": "如果判题要 8 秒，这个同步的 submit 接口会怎样？",
+    "over": [
+     "api"
+    ],
+    "overLab": "挂 8 秒",
+    "opts": [
+     {
+      "text": "每个提交占住一个连接 8 秒，比赛高峰 API Server 线程被占满、LB 开始超时；改成 submit 立刻返回 submissionId，提交进队列，客户端每秒轮询 GET /check/:id",
+      "tier": "great",
+      "why": "把长任务和请求解耦：接口秒回，判题异步做，结果用一个便宜的轮询接口取。"
+     },
+     {
+      "text": "把 LB 和客户端超时调到 30 秒",
+      "tier": "bad",
+      "why": "连接照样被占着，高峰时只是死得慢一点。"
+     },
+     {
+      "text": "给 API Server 多加几倍机器",
+      "tier": "good",
+      "why": "能扛，但为了等结果养一堆空等的连接，钱都花在等待上。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "q",
+       "t": "queue",
+       "label": "提交队列",
+       "sub": "SQS",
+       "x": 3,
+       "y": 2,
+       "info": {
+        "why": "submit 只负责入队，worker 按自己的速度取。"
+       }
+      }
+     ],
+     "drop": [
+      "api>wk"
+     ],
+     "addE": [
+      {
+       "a": "api",
+       "b": "q",
+       "lab": "入队 → submissionId",
+       "hot": true
+      },
+      {
+       "a": "q",
+       "b": "wk",
+       "lab": "worker 拉取"
+      }
+     ]
+    },
+    "note": "submit 秒回 submissionId，判题走队列，客户端轮询 GET /check/:id。"
+   }
+  },
+  "lc-05": {
+   "title": "题库有多大",
+   "hint": "问号是题库总大小。这个数决定了要不要分片、要不要拆服务。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "用户",
+     "sub": "看列表 · 看题",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "拆不拆？",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "题库",
+     "sub": "? MB · 要分片吗？",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "约 4,000 道题。",
+      "num": "每道题连题面、6–8 种语言 stub、约 100 个用例，平均约 50 KB。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "看题",
+     "hot": true
+    },
+    {
+     "a": "api",
+     "b": "db",
+     "lab": "按 id 取 · 列表分页",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "一台机器的内存就放得下",
+    "set": {
+     "db": {
+      "sub": "约 200 MB · 不分片",
+      "info": {
+       "why": "只按 id 取、列表分页，DynamoDB 这类文档库够用，用例嵌成子文档。",
+       "num": "4,000 × 50 KB ≈ 200 MB。"
+      }
+     },
+     "api": {
+      "sub": "单体 · 内存里缓存题库",
+      "info": {
+       "why": "200 MB 整个放进内存或 Redis；量级小正是选简单架构的理由。"
+      }
+     }
+    },
+    "note": "4,000 × 50 KB ≈ 200 MB：单体 + 单库，不分片、不拆微服务，整个题库可以缓存在内存里。"
+   },
+   "follow": {
+    "ask": "那这个系统里什么东西才真正需要水平扩展？",
+    "opts": [
+     {
+      "text": "跑用户代码的判题：每份提交约 1 CPU·秒，比赛开场十几秒涌进约 1 万份；还有比赛期间每秒上万次的排行榜读",
+      "tier": "great",
+      "why": "瓶颈在计算和热点读，不在存储；扩展力气要花在判题 worker 池和排行榜上。"
+     },
+     {
+      "text": "题库数据库，要提前分片",
+      "tier": "bad",
+      "why": "几百 MB 的数据分片只会多一堆运维。"
+     },
+     {
+      "text": "API Server，拆成列表服务和看题服务",
+      "tier": "good",
+      "why": "API Server 确实要多台，但它是无状态轻请求，加几台就够，不用拆。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "wk",
+       "t": "worker",
+       "label": "判题 worker 池",
+       "sub": "比赛时大幅扩容",
+       "x": 2,
+       "y": 2,
+       "info": {
+        "why": "CPU 密集，真正需要水平扩展的部分。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "api",
+       "b": "wk",
+       "lab": "提交",
+       "hot": true
+      }
+     ]
+    },
+    "note": "真正要扩的是判题 worker 池（CPU 密集）和比赛排行榜读，题库不用。"
+   }
+  },
+  "lc-06": {
+   "title": "用户代码在哪里跑",
+   "hint": "API Server 收到了一段不可信的代码。要求 5 秒内出结果，而且不能伤到别人。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "用户",
+     "sub": "提交代码",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "收到 code + language",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "trap": "如果就在这里起进程跑：死循环、内存炸弹、rm -rf 都直接落在服务器上。"
+     }
+    },
+    {
+     "id": "ex",
+     "t": "worker",
+     "label": "执行环境",
+     "sub": "?",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "跑约 100 个测试用例，读 stdout 比对。",
+      "cap": "每份提交约 100 个用例 × 10 ms ≈ 1 CPU·秒。",
+      "trap": "开销太大就满足不了 5 秒。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "测试用例",
+     "sub": "每题约 100 个",
+     "x": 3,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "POST submit",
+     "hot": true
+    },
+    {
+     "a": "api",
+     "b": "ex",
+     "lab": "交给谁跑？",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "db",
+     "b": "ex",
+     "lab": "读用例"
+    }
+   ],
+   "after": {
+    "title": "复用的语言容器 + 资源限制",
+    "set": {
+     "ex": {
+      "label": "判题 worker",
+      "sub": "容器 · 每语言一个镜像",
+      "n": "×N",
+      "info": {
+       "why": "worker 通过 Docker exec 同步调用、读 stdout；容器自己不对外发请求。",
+       "cap": "容器不带完整 OS，启动快、可复用；单机 8 vCPU 约 8 份提交/s。VM 每次开机只有约 3 份/s。",
+       "trap": "容器共享宿主机内核：只读文件系统、资源上限、超时、断网、seccomp 一个都不能少。"
+      }
+     },
+     "api": {
+      "sub": "只派任务，不跑代码"
+     }
+    },
+    "eset": {
+     "api>ex": {
+      "lab": "派给语言容器",
+      "dash": false
+     }
+    },
+    "add": [
+     {
+      "id": "img",
+      "t": "blob",
+      "label": "镜像仓库",
+      "sub": "每语言预构建",
+      "x": 4,
+      "y": 2,
+      "opt": true,
+      "info": {
+       "why": "镜像提前构建好，提交时直接复用，不现场 build。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "img",
+      "b": "ex",
+      "lab": "预拉镜像",
+      "dash": true
+     }
+    ],
+    "note": "每种语言一个预构建镜像，worker 复用容器跑代码；比 VM 轻、比在 API Server 里跑安全，但要补齐加固。"
+   },
+   "follow": {
+    "ask": "具体要给容器加哪些限制？少了哪一条最危险？",
+    "over": [
+     "ex"
+    ],
+    "overLab": "加固",
+    "opts": [
+     {
+      "text": "只读文件系统、禁网、超时、cgroup CPU/内存上限、seccomp 限系统调用；最危险是开着网络：隐藏用例能被外传、内网服务能被当跳板，而且默认就是开的",
+      "tier": "great",
+      "why": "列全五条，并能说出哪条后果最大、最容易被忽略。"
+     },
+     {
+      "text": "容器本身就是隔离的，不用额外配置",
+      "tier": "bad",
+      "why": "默认容器可写、能联网、没有资源上限，共享内核还可能被逃逸。"
+     },
+     {
+      "text": "只要设超时就够了",
+      "tier": "good",
+      "why": "超时挡住死循环，但挡不住外传数据、内存炸弹和 fork 炸弹。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ex": {
+       "sub": "只读 · 禁网 · 超时 · cgroup"
+      }
+     }
+    },
+    "note": "只读 FS、禁网、超时、cgroup、seccomp 五条齐上；网络是默认开着、后果最大的一条。"
+   }
+  },
+  "lc-07": {
+   "title": "排行榜每次现算",
+   "hint": "问号是你要算的：每秒打到库多少次、每次扫多少行。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "参赛者",
+     "sub": "10 万人在线",
+     "n": "×10 万",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "比赛 90 分钟、10 道题。"
+     }
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "GET /leaderboard",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "submissions",
+     "sub": "GROUP BY userId",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "现算的排行榜，库每秒只扛约 2,000 次。",
+      "trap": "每个人看到的结果都一样。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "每 5 秒刷新",
+     "hot": true
+    },
+    {
+     "a": "api",
+     "b": "db",
+     "lab": "? 次/s · 每次扫 ? 行",
+     "hot": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "参赛者刷新排行榜"
+    },
+    {
+     "at": "api",
+     "ms": 30,
+     "note": "到 API Server 约 30 ms"
+    },
+    {
+     "at": "db",
+     "ms": 2000,
+     "note": "按 competitionId 过滤、GROUP BY、排序，和几万个同样的查询排队"
+    },
+    {
+     "at": "u",
+     "ms": 30,
+     "note": "几秒后才回来，或者超时"
+    }
+   ],
+   "after": {
+    "title": "写时增量更新，读时取 Top N",
+    "set": {
+     "db": {
+      "sub": "只存提交记录"
+     }
+    },
+    "eset": {
+     "api>db": {
+      "lab": "不再参与读",
+      "hot": false
+     }
+    },
+    "add": [
+     {
+      "id": "rd",
+      "t": "cache",
+      "label": "Redis ZSET",
+      "sub": "ZRANGE 取前 N",
+      "n": "×2",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "读是纯内存操作，单实例约 10 万次/s；开 2 个避免单点。"
+      }
+     },
+     {
+      "id": "wk",
+      "t": "worker",
+      "label": "判题 worker",
+      "sub": "出结果时 ZADD",
+      "x": 3,
+      "y": 2
+     }
+    ],
+    "addE": [
+     {
+      "a": "api",
+      "b": "rd",
+      "lab": "2 万次/s · ZRANGE",
+      "hot": true
+     },
+     {
+      "a": "wk",
+      "b": "rd",
+      "lab": "ZADD 更新分数"
+     },
+     {
+      "a": "wk",
+      "b": "db",
+      "lab": "存提交"
+     }
+    ],
+    "note": "10 万 ÷ 5 秒 = 2 万次/s，每次扫几十万行聚合，单库必挂；改成判题时 ZADD、读时 ZRANGE 取 Top N。"
+   },
+   "follow": {
+    "ask": "改成 Redis 之后，客户端还是 5 秒轮询一次，为什么这次就没问题了？",
+    "over": [
+     "rd"
+    ],
+    "overLab": "2 万/s",
+    "opts": [
+     {
+      "text": "每次读从「扫几十万行再聚合」变成「内存里取前 N 个」，O(log N + M)；Redis 单实例约 10 万次/s，2 万次/s 绰绰有余",
+      "tier": "great",
+      "why": "QPS 没变，但单次代价降了好几个数量级，瓶颈就消失了。"
+     },
+     {
+      "text": "因为 Redis 比数据库快，所以不管怎么查都行",
+      "tier": "bad",
+      "why": "没说清本质：是去掉了重复聚合，不是换了个更快的库。"
+     },
+     {
+      "text": "其实还是有问题，要换成 WebSocket 推送",
+      "tier": "good",
+      "why": "推送能做，但几秒延迟可接受，2 万次/s 的内存读完全不是问题。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rd": {
+       "sub": "单次 O(log N + M)"
+      }
+     }
+    },
+    "note": "请求数没变，单次代价从几十万行聚合变成内存取 Top N。"
+   }
+  },
+  "lc-08": {
+   "title": "候选人的判题容器配置",
+   "bad": [
+    "fs",
+    "net",
+    "ct"
+   ],
+   "badWhy": "对，三处都有坑：①/code 可读写，用户能改 harness 或留文件影响下一次提交；②保留默认网络，能把隐藏用例外传、攻击外部服务、拉恶意程序；③不设超时、不限 CPU/内存，一个死循环占死容器，内存炸弹或 fork 炸弹拖垮宿主机。",
+   "alt": {
+    "api": "API Server 只负责派任务，坑在容器本身的配置。",
+    "img": "每种语言一个镜像是对的。"
+   },
+   "nodes": [
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "派提交",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "img",
+     "t": "blob",
+     "label": "语言镜像",
+     "sub": "每语言一个",
+     "x": 1,
+     "y": 0
+    },
+    {
+     "id": "ct",
+     "t": "worker",
+     "label": "判题容器",
+     "sub": "不设超时 · 不限资源",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "反正一台机器只跑一个容器？"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "fs",
+     "label": "/code 目录",
+     "sub": "可读写",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "trap": "用户代码能改写 harness。"
+     }
+    },
+    {
+     "id": "net",
+     "t": "client",
+     "label": "公网",
+     "sub": "默认网络开着",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "说是方便下载依赖包。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "api",
+     "b": "ct",
+     "lab": "跑提交",
+     "hot": true
+    },
+    {
+     "a": "img",
+     "b": "ct",
+     "lab": "启动"
+    },
+    {
+     "a": "ct",
+     "b": "fs",
+     "lab": "读写",
+     "bad": true
+    },
+    {
+     "a": "ct",
+     "b": "net",
+     "lab": "可以出网",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "只读 + 禁网 + 超时 + 资源上限",
+    "set": {
+     "ct": {
+      "sub": "5 秒超时 · cgroup · seccomp",
+      "info": {
+       "why": "外层包超时直接 kill；cgroup 限 CPU/内存，超了就杀；seccomp 限系统调用防逃逸。"
+      }
+     },
+     "fs": {
+      "sub": "代码只读 · 输出写临时目录"
+     },
+     "net": {
+      "sub": "禁网（安全组/NACL）"
+     }
+    },
+    "eset": {
+     "ct>fs": {
+      "bad": false,
+      "lab": "只读挂载"
+     },
+     "ct>net": {
+      "bad": false,
+      "dash": true,
+      "hot": false,
+      "lab": "禁止"
+     }
+    },
+    "note": "代码目录只读、禁网、外层超时 kill、cgroup 限 CPU/内存，再加 seccomp 防容器逃逸。"
+   },
+   "follow": {
+    "ask": "超时设 5 秒，但有的题合法解法就要跑 6 秒，你怎么办？",
+    "over": [
+     "ct"
+    ],
+    "overLab": "超时",
+    "opts": [
+     {
+      "text": "超时按题、按语言配：以参考解在该语言下的耗时乘倍数（比如 Python 放宽 3 倍），并按 CPU 时间计，不按墙钟，免得邻居干扰误判",
+      "tier": "great",
+      "why": "一个全局常数没法同时公平对待所有题和所有语言。"
+     },
+     {
+      "text": "全局改成 30 秒",
+      "tier": "bad",
+      "why": "死循环每次都要占 30 秒，比赛高峰判题容量直接降 6 倍。"
+     },
+     {
+      "text": "这道题单独调成 10 秒",
+      "tier": "good",
+      "why": "能解决这道题，但不同语言速度差几倍，还是会误判。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ct": {
+       "sub": "超时按题按语言 · CPU 时间"
+      }
+     }
+    },
+    "note": "超时 = 参考解耗时 × 语言倍数，按 CPU 时间计。"
+   }
+  },
+  "lc-09": {
+   "title": "排行榜要改",
+   "hint": "10 万人盯着同一份排名，能接受几秒延迟。现在每次刷新都现查数据库。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "参赛者",
+     "sub": "10 万人 · 5 秒刷新",
+     "n": "×10 万",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "GET /leaderboard",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "submissions",
+     "sub": "现算 GROUP BY",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "现算每秒只扛约 2,000 次。",
+      "trap": "所有人读的是同一份结果。"
+     }
+    },
+    {
+     "id": "wk",
+     "t": "worker",
+     "label": "判题 worker",
+     "sub": "出结果",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "2 万次/s",
+     "hot": true
+    },
+    {
+     "a": "api",
+     "b": "db",
+     "lab": "每次现算",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "wk",
+     "b": "db",
+     "lab": "写提交结果"
+    }
+   ],
+   "after": {
+    "title": "判题时 ZADD，读时 ZRANGE",
+    "add": [
+     {
+      "id": "rd",
+      "t": "cache",
+      "label": "Redis ZSET",
+      "sub": "competition:leaderboard:{id}",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "写少读多、所有人读同一份：读是纯内存操作。",
+       "cap": "2 万次/s 单实例就扛得住，开副本防单点。",
+       "trap": "分数要编码排序规则：先比题数，再比用时。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "wk",
+      "b": "rd",
+      "lab": "ZADD 更新分数",
+      "hot": true
+     },
+     {
+      "a": "api",
+      "b": "rd",
+      "lab": "ZRANGE … REV 取前几页",
+      "hot": true
+     }
+    ],
+    "drop": [
+     "api>db"
+    ],
+    "set": {
+     "u": {
+      "sub": "继续 5 秒轮询"
+     }
+    },
+    "note": "判题完成就 ZADD，读时 ZRANGE 取 Top N，数据库不参与读；几秒延迟可接受，不必给 10 万人开 WebSocket。"
+   },
+   "follow": {
+    "ask": "两个人题数一样，怎么在一个 score 里表达「用时短的排前面」？",
+    "over": [
+     "rd"
+    ],
+    "overLab": "同分",
+    "opts": [
+     {
+      "text": "score = 通过题数 × 10⁶ − 用时秒数（90 分钟只有 5,400 秒，不会进位）；REV 取，题多的在前，同题数用时短的分高",
+      "tier": "great",
+      "why": "把两级排序压进一个数，高位放主键、低位放次键，注意次键的范围不能溢出到高位。"
+     },
+     {
+      "text": "score 只存题数，同分时 API 再去数据库查用时",
+      "tier": "bad",
+      "why": "又把数据库拉回读路径，2 万次/s 照样压垮。"
+     },
+     {
+      "text": "存成小数：题数 + 1 / 用时",
+      "tier": "good",
+      "why": "思路对，但浮点精度会让很接近的用时排错。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rd": {
+       "sub": "score = 题数×10⁶ − 用时"
+      }
+     }
+    },
+    "note": "高位题数、低位负用时：一个 score 同时表达两级排序。"
+   }
+  },
+  "lc-10": {
+   "title": "买台最大的机器行不行",
+   "hint": "问号是你要算的核数。比赛高峰同一时刻约 1 万份提交。",
+   "nodes": [
+    {
+     "id": "q",
+     "t": "queue",
+     "label": "高峰提交",
+     "sub": "约 1 万份",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "每份约 100 个用例，保守按每个 100 ms。"
+     }
+    },
+    {
+     "id": "big",
+     "t": "worker",
+     "label": "最大的一台",
+     "sub": "几百 vCPU",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "有人说买台最大的机器跑容器就行。",
+      "trap": "比赛之外，这台机器大部分时间闲着。"
+     }
+    },
+    {
+     "id": "ddl",
+     "t": "counter",
+     "label": "1 分钟内跑完",
+     "sub": "需要 ? 核",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "q",
+     "b": "big",
+     "lab": "? CPU·秒",
+     "hot": true
+    },
+    {
+     "a": "big",
+     "b": "ddl",
+     "lab": "装得下吗？",
+     "hot": true,
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "要一千多核：只能水平扩",
+    "set": {
+     "ddl": {
+      "sub": "约 1,667 核"
+     },
+     "big": {
+      "sub": "单机装不下",
+      "info": {
+       "num": "1 万 × 100 × 0.1 s = 10 万 CPU·秒，单核要跑 27 个多小时；÷ 60 ≈ 1,667 核。",
+       "trap": "最大的云主机也就几百 vCPU。"
+      }
+     }
+    },
+    "eset": {
+     "q>big": {
+      "lab": "10 万 CPU·秒",
+      "bad": true
+     },
+     "big>ddl": {
+      "lab": "差好几倍",
+      "bad": true
+     }
+    },
+    "add": [
+     {
+      "id": "pool",
+      "t": "worker",
+      "label": "判题 worker 池",
+      "sub": "ECS + Auto Scaling",
+      "n": "×N",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "比赛开始时间已知，按报名人数提前扩好，结束后缩回。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "q",
+      "b": "pool",
+      "lab": "水平分摊",
+      "hot": true
+     },
+     {
+      "a": "pool",
+      "b": "ddl",
+      "lab": "预扩容到位"
+     }
+    ],
+    "note": "10 万 CPU·秒 ÷ 60 s ≈ 1,667 核，单机最多几百 vCPU；用可伸缩 worker 池，比赛前按报名人数预扩容。"
+   },
+   "follow": {
+    "ask": "提前扩到 1,700 核很贵，有没有办法少买一半？代价是什么？",
+    "over": [
+     "pool"
+    ],
+    "overLab": "太贵",
+    "opts": [
+     {
+      "text": "前面加队列削峰，把「1 分钟跑完」放宽到 2 分钟，核数减半到约 830；代价是高峰时最后一批人要多等一分钟才出结果",
+      "tier": "great",
+      "why": "用延迟换成本：高峰只有十几秒，排队消化比按峰值买满划算得多。"
+     },
+     {
+      "text": "把每个用例的超时降到 10 ms",
+      "tier": "bad",
+      "why": "合法解会被误判超时，省的是错误的东西。"
+     },
+     {
+      "text": "用 Spot 实例代替按需实例",
+      "tier": "good",
+      "why": "单价能降很多，但核数没变，而且比赛中被回收会丢判题。"
+     }
+    ],
+    "after": {
+     "set": {
+      "pool": {
+       "sub": "约 830 核 · 队列削峰"
+      }
+     },
+     "eset": {
+      "q>pool": {
+       "lab": "排队，2 分钟内消化"
+      }
+     }
+    },
+    "note": "队列削峰：允许 2 分钟出结果，核数减半；代价是高峰尾部多等。"
+   }
+  },
+  "lc-11": {
+   "title": "比赛开场那一波提交",
+   "hint": "开场几秒涌进约 1 万份提交。现在 API Server 直接派给容器、同步等结果。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "参赛者",
+     "sub": "开场同时提交",
+     "n": "×1 万",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API Server",
+     "sub": "同步等结果",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "trap": "提交量是平时的 100 倍，连接被占满就超时。"
+     }
+    },
+    {
+     "id": "wk",
+     "t": "worker",
+     "label": "判题 worker",
+     "sub": "8 份/s/台",
+     "n": "×50",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "cap": "一台 8 vCPU 约 8 份提交/s。",
+      "trap": "某台崩了，它手里的提交就丢了。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "提交洪峰 1,000/s",
+     "hot": true
+    },
+    {
+     "a": "api",
+     "b": "wk",
+     "lab": "直接派 · 同步等",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "先进队列，worker 按速度取",
+    "add": [
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "SQS",
+      "sub": "缓冲尖峰 · 不丢",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "worker 崩了，消息超时后重新可见，自动重试。",
+       "trap": "队列不增加处理能力，只是把尖峰变成排队。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "api",
+      "b": "q",
+      "lab": "入队 → submissionId",
+      "hot": true
+     },
+     {
+      "a": "q",
+      "b": "wk",
+      "lab": "按消费速度拉取",
+      "hot": true
+     },
+     {
+      "a": "u",
+      "b": "api",
+      "lab": "每秒 GET /check/:id",
+      "dash": true
+     }
+    ],
+    "drop": [
+     "api>wk"
+    ],
+    "set": {
+     "api": {
+      "sub": "秒回 submissionId"
+     }
+    },
+    "note": "提交进 SQS，worker 按自己的速度取、失败可重试；submit 变异步，客户端每秒轮询 GET /check/:id，不需要 WebSocket。"
+   },
+   "follow": {
+    "ask": "队列里积压了 1 万份提交，最后一个人要等多久才出结果？你怎么让他少等？",
+    "over": [
+     "q"
+    ],
+    "overLab": "积压",
+    "opts": [
+     {
+      "text": "消化速度 = 50 台 × 8 份/s = 400 份/s，1 万份约 25 秒；要少等就按报名人数提前扩 worker，并让比赛提交优先于练习提交",
+      "tier": "great",
+      "why": "先用吞吐算出最坏等待，再用预扩容和优先级把它压下来。"
+     },
+     {
+      "text": "队列是先进先出的，大家都只等自己那一份的时间",
+      "tier": "bad",
+      "why": "排在第 1 万位的人要等前面 9,999 份跑完。"
+     },
+     {
+      "text": "把队列换成更快的 Kafka",
+      "tier": "good",
+      "why": "队列本身不是瓶颈，消费速度才是。"
+     }
+    ],
+    "after": {
+     "set": {
+      "q": {
+       "sub": "比赛优先 · 约 25 秒清空"
+      },
+      "wk": {
+       "sub": "按报名人数预扩容"
+      }
+     }
+    },
+    "note": "400 份/s → 1 万份约 25 秒；预扩容 + 比赛优先让尾部少等。"
+   }
+  },
+  "lc-12": {
+   "title": "一套用例，还是每种语言一套",
+   "hint": "同一道二叉树题，Python 和 Java 的 TreeNode 完全不是一个东西。",
+   "nodes": [
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "题库",
+     "sub": "用例：一套还是 N 套？",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "约 4,000 道题，十几种语言。"
+     }
+    },
+    {
+     "id": "py",
+     "t": "worker",
+     "label": "Python 容器",
+     "sub": "TreeNode(val, left…)",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "jv",
+     "t": "worker",
+     "label": "Java 容器",
+     "sub": "class TreeNode {…}",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "cp",
+     "t": "worker",
+     "label": "C++ 容器",
+     "sub": "struct TreeNode*",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "fn",
+     "t": "api",
+     "label": "用户函数",
+     "sub": "maxDepth(root)",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "db",
+     "b": "py",
+     "lab": "用例"
+    },
+    {
+     "a": "db",
+     "b": "jv",
+     "lab": "用例",
+     "hot": true
+    },
+    {
+     "a": "db",
+     "b": "cp",
+     "lab": "用例"
+    },
+    {
+     "a": "jv",
+     "b": "fn",
+     "lab": "怎么喂进去？",
+     "hot": true,
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "一套语言无关的用例 + 每语言一个 harness",
+    "set": {
+     "db": {
+      "sub": "一套 · [3,9,20,null,null,15,7]",
+      "info": {
+       "why": "每种数据结构定一个语言无关的序列化格式，二叉树用层序数组。",
+       "trap": "每语言一套：4,000 题 × 十几种语言 = 几万套，改一个用例要改十几处。"
+      }
+     },
+     "py": {
+      "sub": "harness"
+     },
+     "jv": {
+      "sub": "harness：反序列化 → 调用 → 比较"
+     },
+     "cp": {
+      "sub": "harness"
+     }
+    },
+    "eset": {
+     "jv>fn": {
+      "lab": "构造 TreeNode 调用",
+      "dash": false
+     }
+    },
+    "note": "用例只存一份层序数组；每种语言写一次 harness：反序列化成本语言的 TreeNode、调用用户函数、比较输出。新增语言不碰任何题。"
+   },
+   "follow": {
+    "ask": "有的题答案不唯一（比如任意顺序返回），harness 怎么判对错？",
+    "opts": [
+     {
+      "text": "每道题可以配一个自定义 checker：排序后比较、按集合比较，或者直接校验输出是否合法；harness 调 checker 而不是逐字比较",
+      "tier": "great",
+      "why": "把「怎么算对」也做成题目的一部分，和语言无关。"
+     },
+     {
+      "text": "把所有可能的正确答案都存进用例",
+      "tier": "bad",
+      "why": "排列组合一多就存不下，有的题合法答案无穷多。"
+     },
+     {
+      "text": "在每种语言的 harness 里给这道题写特殊逻辑",
+      "tier": "good",
+      "why": "能判，但又回到「题数 × 语言数」的维护成本。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "ck",
+       "t": "worker",
+       "label": "checker",
+       "sub": "按题配置 · 与语言无关",
+       "x": 4,
+       "y": 2,
+       "info": {
+        "why": "排序比较 / 集合比较 / 合法性校验（special judge）。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "fn",
+       "b": "ck",
+       "lab": "输出交给 checker"
+      }
+     ]
+    },
+    "note": "答案不唯一时用按题配置的 checker 判，harness 只负责调用。"
+   }
+  },
+  "lc-14": {
+   "title": "一个死循环占着 worker",
+   "hint": "有人提交了 while True。点组件想想：哪一样能让这个进程停下来？",
+   "nodes": [
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "sub": "分提交",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "w1",
+     "t": "worker",
+     "label": "判题 worker #1",
+     "sub": "while True · CPU 100%",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "不管它，这个进程会一直跑下去。"
+     }
+    },
+    {
+     "id": "w2",
+     "t": "worker",
+     "label": "判题 worker #2",
+     "sub": "正常",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "rd",
+     "t": "cache",
+     "label": "API 缓存",
+     "sub": "题目缓存",
+     "x": 4,
+     "y": 1,
+     "opt": true
+    }
+   ],
+   "edges": [
+    {
+     "a": "lb",
+     "b": "w1",
+     "lab": "死循环提交",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "lb",
+     "b": "w2",
+     "lab": "其它提交"
+    },
+    {
+     "a": "w2",
+     "b": "rd",
+     "lab": "读题"
+    }
+   ],
+   "after": {
+    "title": "外层包执行超时",
+    "set": {
+     "w1": {
+      "sub": "5 秒超时 → kill",
+      "info": {
+       "why": "到点强制终止进程，资源立刻释放。",
+       "trap": "负载均衡只是把死循环分到别的机器；缓存和索引都结束不了一个在跑的进程。"
+      }
+     }
+    },
+    "eset": {
+     "lb>w1": {
+      "bad": false,
+      "lab": "超时 → 判 TLE"
+     }
+    },
+    "note": "执行超时到点 kill，返回「超时」；其它手段都停不下一个已经在跑的死循环。"
+   }
+  }
+ }
+}

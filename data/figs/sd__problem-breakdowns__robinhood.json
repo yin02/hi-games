@@ -1,0 +1,1744 @@
+{
+ "chapter": "sd__problem-breakdowns__robinhood",
+ "q": {
+  "rh-04": {
+   "title": "看价、下单、撤单、查单",
+   "hint": "两组服务：行情和订单。点组件看哪些字段不能信客户端；答完题会补上接口名。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "用户 App",
+     "sub": "带 JWT",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "trap": "请求体里的 userId、成交价都可以被改。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "验 JWT",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "验签后把 userId 传给后端。"
+     }
+    },
+    {
+     "id": "ss",
+     "t": "api",
+     "label": "Symbol Service",
+     "sub": "行情",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "返回股票信息和最新价。"
+     }
+    },
+    {
+     "id": "pc",
+     "t": "cache",
+     "label": "价格缓存",
+     "sub": "Redis · 最新价",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "cap": "读一次约 0.5 ms。"
+     }
+    },
+    {
+     "id": "os",
+     "t": "api",
+     "label": "Order Service",
+     "sub": "下单 · 撤单 · 查单",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "校验订单归属：只能操作自己的订单。",
+      "cap": "单实例约 1,500 笔/s。"
+     }
+    },
+    {
+     "id": "odb",
+     "t": "db",
+     "label": "订单库",
+     "sub": "Postgres · 按 userId",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "订单强一致：下单后马上能查到准确状态。",
+      "trap": "金额用浮点会有 0.1 + 0.2 ≠ 0.3 的误差。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "gw",
+     "lab": "HTTPS",
+     "hot": true,
+     "info": "用户到机房约 30 ms。"
+    },
+    {
+     "a": "gw",
+     "b": "ss",
+     "lab": "看行情"
+    },
+    {
+     "a": "ss",
+     "b": "pc",
+     "lab": "读最新价"
+    },
+    {
+     "a": "gw",
+     "b": "os",
+     "lab": "下单 / 撤单 / 查单",
+     "hot": true
+    },
+    {
+     "a": "os",
+     "b": "odb",
+     "lab": "读写订单",
+     "hot": true,
+     "info": "按 userId 落到一个分区，约 2 ms。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "c",
+     "ms": 0,
+     "note": "用户点「买入」"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到网关约 30 ms，验 JWT 取出 userId"
+    },
+    {
+     "at": "os",
+     "ms": 1,
+     "note": "Order Service 校验参数和归属"
+    },
+    {
+     "at": "odb",
+     "ms": 2,
+     "note": "写订单约 2 ms（之后还要同步调交易所）"
+    },
+    {
+     "at": "c",
+     "ms": 30,
+     "note": "返回 Order"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "eset": {
+     "c>gw": {
+      "lab": "userId 只从 JWT 取",
+      "info": "不接受请求体里的 userId，也不接受客户端传最终成交价。"
+     },
+     "gw>ss": {
+      "lab": "GET /symbol/:name",
+      "info": "返回 Symbol；之后升级为 SSE 订阅 GET /subscribe?symbols=…"
+     },
+     "gw>os": {
+      "lab": "POST · DELETE /order",
+      "info": "POST /order：position、symbol、priceInCents、numShares → Order；DELETE /order/:id → {ok}。"
+     },
+     "os>odb": {
+      "lab": "GET /orders（分页）",
+      "info": "只查当前用户这一个分区。"
+     }
+    },
+    "set": {
+     "odb": {
+      "sub": "priceInCents 整数"
+     }
+    },
+    "note": "GET /symbol/:name、POST /order、DELETE /order/:id、GET /orders；金额用 priceInCents，userId 来自 JWT，服务端校验订单归属。"
+   },
+   "follow": {
+    "ask": "用户双击「买入」按钮，会下两笔单吗？接口怎么防？",
+    "over": [
+     "os"
+    ],
+    "overLab": "双击",
+    "opts": [
+     {
+      "text": "客户端每次下单生成一个 clientOrderId（幂等键），库里 UNIQUE(userId, clientOrderId)；重复请求直接返回第一笔的结果，发交易所也带上它",
+      "tier": "great",
+      "why": "两次请求同一个键，数据库只认第一次；交易所侧也能按它去重。"
+     },
+     {
+      "text": "前端点一次就把按钮禁用",
+      "tier": "bad",
+      "why": "挡不住网络重试、多设备、脚本，服务端还是会收到两次。"
+     },
+     {
+      "text": "同一用户 1 秒内同一 symbol 只允许一笔",
+      "tier": "good",
+      "why": "能挡双击，但会误杀真的想连下两笔的用户。"
+     }
+    ],
+    "after": {
+     "set": {
+      "odb": {
+       "sub": "UNIQUE(userId, clientOrderId)"
+      }
+     }
+    },
+    "note": "clientOrderId 做幂等键，数据库唯一约束兜底，重复请求返回第一笔。"
+   }
+  },
+  "rh-05": {
+   "title": "5,000 个人同时看 AAPL",
+   "hint": "现在每个请求都去问交易所。点交易所看它怎么收费。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户 App",
+     "sub": "5,000 人看 AAPL",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "ss",
+     "t": "api",
+     "label": "Symbol Service",
+     "sub": "每次都问交易所",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "收到请求就去交易所取价。",
+      "trap": "要 200 ms 内看到变化，就得每 200 ms 轮询一次。"
+     }
+    },
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所",
+     "sub": "按连接收费",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "外部系统；行情以 trade feed 推送。",
+      "trap": "连接很贵，5,000 个重复请求问的是同一个价格。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "lb",
+     "lab": "每 200 ms 轮询",
+     "hot": true
+    },
+    {
+     "a": "lb",
+     "b": "ss",
+     "lab": "5,000 × 5 次/s",
+     "hot": true
+    },
+    {
+     "a": "ss",
+     "b": "ex",
+     "lab": "5,000 份重复请求",
+     "hot": true,
+     "bad": true,
+     "info": "问的都是同一只股票的同一个价格。"
+    }
+   ],
+   "after": {
+    "title": "一个 Processor 订阅 feed，SSE 推给用户",
+    "drop": [
+     "ss>ex"
+    ],
+    "add": [
+     {
+      "id": "pp",
+      "t": "worker",
+      "label": "Price Processor",
+      "sub": "唯一的 feed 订阅者",
+      "n": "≤4",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "只有它连交易所 trade feed，几个连接。",
+       "cap": "交易所限制 feed 连接数，最多 4 个实例。"
+      }
+     },
+     {
+      "id": "pc",
+      "t": "cache",
+      "label": "价格缓存",
+      "sub": "Redis · 最新价",
+      "x": 3,
+      "y": 2,
+      "info": {
+       "why": "新连接建立时先拿初始价格。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "ex",
+      "b": "pp",
+      "lab": "trade feed 推送",
+      "hot": true
+     },
+     {
+      "a": "pp",
+      "b": "pc",
+      "lab": "写最新价"
+     },
+     {
+      "a": "pp",
+      "b": "ss",
+      "lab": "转发变化",
+      "hot": true
+     },
+     {
+      "a": "ss",
+      "b": "pc",
+      "lab": "订阅时取初始价"
+     }
+    ],
+    "set": {
+     "ss": {
+      "sub": "SSE 推送",
+      "info": {
+       "why": "用户 SSE 订阅想看的 symbol；先给缓存里的初始价，之后服务端推变化。",
+       "trap": "放弃的东西：长连接要处理粘性会话、断线重连和心跳。客户端不往回发数据，SSE 比 WebSocket 合适。"
+      }
+     }
+    },
+    "eset": {
+     "u>lb": {
+      "lab": "SSE 订阅"
+     },
+     "lb>ss": {
+      "lab": "长连接"
+     }
+    },
+    "walk": [
+     {
+      "at": "ex",
+      "ms": 0,
+      "note": "AAPL 成交价变化"
+     },
+     {
+      "at": "pp",
+      "ms": 5,
+      "note": "Processor 收到 feed，约 5 ms"
+     },
+     {
+      "at": "ss",
+      "ms": 2,
+      "note": "转给 Symbol Service"
+     },
+     {
+      "at": "lb",
+      "ms": 1,
+      "note": "走已有的 SSE 长连接"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "推到用户约 30 ms；总共约 40 ms，< 200 ms"
+     }
+    ],
+    "note": "只有 Price Processor 订阅交易所 feed（几个连接），写缓存并转发；用户 SSE 订阅，先拿缓存初始价，之后服务端推。代价是长连接的粘性、重连和心跳。"
+   },
+   "follow": {
+    "ask": "SSE 服务器挂了，客户端重连后怎么保证不漏价格？",
+    "over": [
+     "ss"
+    ],
+    "overLab": "挂了",
+    "opts": [
+     {
+      "text": "EventSource 会自动重连到别的实例；重新订阅时先从缓存推每个 symbol 的最新价——行情只关心最新值，中间漏的几笔不需要补",
+      "tier": "great",
+      "why": "价格是「状态」不是「事件流」，补上最新值就等于没漏。"
+     },
+     {
+      "text": "服务端把每个用户没收到的价格都存下来，重连后逐条补发",
+      "tier": "bad",
+      "why": "几千只股票 × 每秒几十次变化，存不过来，用户也不需要过期价格。"
+     },
+     {
+      "text": "客户端重连后整页刷新",
+      "tier": "good",
+      "why": "能拿到最新价，但体验差，开盘时还会造成刷新风暴。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ss": {
+       "sub": "重连先推缓存最新价"
+      }
+     }
+    },
+    "note": "重连后先从缓存推最新价：行情只关心最新值。"
+   }
+  },
+  "rh-06": {
+   "title": "订单要存库、要交给交易所",
+   "hint": "下单 200 ms 内到交易所，GET /orders 要马上看到。点组件看现在少了什么。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "用户 App",
+     "sub": "点买入",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "验 JWT",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "os",
+     "t": "api",
+     "label": "Order Service",
+     "sub": "下单",
+     "n": "×14",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "cap": "单实例约 1,500 笔/s，开盘约 2 万笔/s。"
+     }
+    },
+    {
+     "id": "odb",
+     "t": "db",
+     "label": "订单库",
+     "sub": "Postgres · 单库",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "cap": "单库约 3,000 单/s（每单两次写）。",
+      "trap": "1 亿笔/天，开盘 2–4 万笔/s，一个库扛不住。"
+     }
+    },
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所",
+     "sub": "认出口 IP",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "同步下单接口，返回 externalOrderId。",
+      "trap": "每多一个客户端 IP / 连接就多一份钱。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "gw",
+     "lab": "HTTPS",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "os",
+     "lab": "POST /order",
+     "hot": true
+    },
+    {
+     "a": "os",
+     "b": "odb",
+     "lab": "存订单？"
+    },
+    {
+     "a": "os",
+     "b": "ex",
+     "lab": "14 台各用各的 IP",
+     "hot": true,
+     "info": "交易所看到的客户端数随实例数膨胀。"
+    }
+   ],
+   "after": {
+    "title": "pending → 交易所 → submitted",
+    "drop": [
+     "os>ex"
+    ],
+    "add": [
+     {
+      "id": "nat",
+      "t": "lb",
+      "label": "NAT Gateway",
+      "sub": "2 个固定出口 IP",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "所有实例对外只表现为几个固定 IP，交易所侧连接可控。"
+      }
+     },
+     {
+      "id": "tp",
+      "t": "worker",
+      "label": "Trade Processor",
+      "sub": "成交 feed 回写",
+      "x": 4,
+      "y": 2,
+      "opt": true,
+      "info": {
+       "why": "监听交易所成交 feed，把订单改成 filled。"
+      }
+     }
+    ],
+    "set": {
+     "odb": {
+      "sub": "按 userId 分区",
+      "info": {
+       "why": "一个用户的订单都在同一个分区：事务强一致，GET /orders 只查一个分区。",
+       "cap": "每个分区约 3,000 单/s。"
+      }
+     }
+    },
+    "eset": {
+     "os>odb": {
+      "lab": "① pending  ③ submitted",
+      "hot": true
+     }
+    },
+    "addE": [
+     {
+      "a": "os",
+      "b": "nat",
+      "lab": "② 同步下单",
+      "hot": true
+     },
+     {
+      "a": "nat",
+      "b": "ex",
+      "lab": "固定出口 IP",
+      "hot": true
+     },
+     {
+      "a": "ex",
+      "b": "tp",
+      "lab": "成交 feed",
+      "dash": true
+     },
+     {
+      "a": "tp",
+      "b": "odb",
+      "lab": "回写 filled",
+      "dash": true
+     }
+    ],
+    "walk": [
+     {
+      "at": "c",
+      "ms": 0,
+      "note": "用户点买入"
+     },
+     {
+      "at": "gw",
+      "ms": 30,
+      "note": "到网关约 30 ms"
+     },
+     {
+      "at": "os",
+      "ms": 1,
+      "note": "Order Service 校验"
+     },
+     {
+      "at": "odb",
+      "ms": 2,
+      "note": "① 写 status=pending，约 2 ms"
+     },
+     {
+      "at": "nat",
+      "ms": 1,
+      "note": "经 NAT 出口"
+     },
+     {
+      "at": "ex",
+      "ms": 40,
+      "note": "② 同步下单，交易所往返约 40 ms，拿到 externalOrderId"
+     },
+     {
+      "at": "odb",
+      "ms": 2,
+      "note": "③ 改成 submitted + externalOrderId"
+     },
+     {
+      "at": "c",
+      "ms": 30,
+      "note": "返回；总共约 106 ms，< 200 ms"
+     }
+    ],
+    "note": "先写 pending，经 NAT gateway 同步调交易所，拿到 externalOrderId 后改 submitted；订单库 Postgres 按 userId 分区，GET /orders 只查一个分区。"
+   },
+   "follow": {
+    "ask": "为什么先写 pending 再调交易所，而不是反过来？",
+    "over": [
+     "odb"
+    ],
+    "overLab": "顺序",
+    "opts": [
+     {
+      "text": "pending 是意图记录：调用后崩溃，库里还有 pending + clientOrderId，清理任务能去交易所反查修复；反过来崩溃，交易所里有单、我们库里没有，成了孤儿订单",
+      "tier": "great",
+      "why": "先落库保证「我们知道自己可能下过这笔单」，外部系统没法和数据库放进同一个事务。"
+     },
+     {
+      "text": "顺序无所谓，两步都很快",
+      "tier": "bad",
+      "why": "崩溃发生在两步之间时，顺序决定了能不能修复。"
+     },
+     {
+      "text": "用分布式事务把交易所调用和写库放在一起",
+      "tier": "bad",
+      "why": "交易所是外部系统，不参与我们的事务。"
+     }
+    ],
+    "after": {
+     "set": {
+      "odb": {
+       "sub": "pending = 意图记录"
+      }
+     }
+    },
+    "note": "先写 pending 当意图记录，崩溃后可以按 clientOrderId 反查交易所修复。"
+   }
+  },
+  "rh-07": {
+   "title": "订单怎么送到交易所",
+   "hint": "两个约束：交易所连接越少越好、下单 200 ms 内；开盘瞬间是平时的很多倍。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "用户 App",
+     "sub": "开盘约 2 万笔/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "os",
+     "t": "api",
+     "label": "订单服务",
+     "sub": "怎么送出去？",
+     "n": "× ?",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "cap": "单实例约 1,500 笔/s。",
+      "num": "平均约 4,300 笔/s，开盘约 2 万笔/s。"
+     }
+    },
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所",
+     "sub": "按连接收费",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "单会话约 2,500 笔/s，每个连接约 $4,000/月。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "gw",
+     "lab": "开盘 ×5–10",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "os",
+     "lab": "下单 / 撤单",
+     "hot": true
+    },
+    {
+     "a": "os",
+     "b": "ex",
+     "lab": "?",
+     "hot": true,
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "同步调用 + NAT 汇聚出口",
+    "drop": [
+     "os>ex"
+    ],
+    "add": [
+     {
+      "id": "nat",
+      "t": "lb",
+      "label": "NAT Gateway",
+      "sub": "少量 Elastic IP",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "几十台实例对交易所只表现为几个出口 IP。"
+      }
+     }
+    ],
+    "set": {
+     "os": {
+      "sub": "同步调用 · 灵敏扩容",
+      "n": "×14",
+      "info": {
+       "why": "没有队列等待，延迟取决于交易所本身。",
+       "num": "2 万 ÷ 1,500 ≈ 14 台；按 CPU 灵敏扩容或开盘前预留。",
+       "trap": "代价：Order Service 同时懂客户端和交易所，职责更重。队列方案在开盘积压，撤单也会超过 200 ms。"
+      }
+     }
+    },
+    "addE": [
+     {
+      "a": "os",
+      "b": "nat",
+      "lab": "同步下单",
+      "hot": true
+     },
+     {
+      "a": "nat",
+      "b": "ex",
+      "lab": "几个固定出口 IP",
+      "hot": true
+     }
+    ],
+    "walk": [
+     {
+      "at": "c",
+      "ms": 0,
+      "note": "开盘，用户下单"
+     },
+     {
+      "at": "gw",
+      "ms": 30,
+      "note": "到网关约 30 ms"
+     },
+     {
+      "at": "os",
+      "ms": 1,
+      "note": "Order Service 直接处理，不排队"
+     },
+     {
+      "at": "nat",
+      "ms": 1,
+      "note": "经 NAT 出口"
+     },
+     {
+      "at": "ex",
+      "ms": 40,
+      "note": "同步调用交易所约 40 ms"
+     },
+     {
+      "at": "c",
+      "ms": 30,
+      "note": "返回；约 100 ms，开盘也不因排队变慢"
+     }
+    ],
+    "note": "Order Service 同步调交易所，出口统一走 NAT gateway 的少量 IP；开盘靠灵敏扩容或预留，不靠队列（积压会让下单和撤单超 200 ms）。"
+   },
+   "follow": {
+    "ask": "交易所对一个出口 IP / 一个会话有每秒请求上限，你怎么办？",
+    "over": [
+     "nat"
+    ],
+    "overLab": "限速",
+    "opts": [
+     {
+      "text": "按峰值配会话数（2 万 ÷ 2,500 = 8 个），Order Service 内按会话做令牌桶；再把订单微批 5 笔一包压到约 2 个会话；超限就快速失败，不排长队",
+      "tier": "great",
+      "why": "连接数由峰值算出来，批量压低成本，超限时对用户诚实而不是悄悄排队。"
+     },
+     {
+      "text": "超限了就排队等",
+      "tier": "bad",
+      "why": "开盘排队正是要避免的：下单和撤单都会超 200 ms。"
+     },
+     {
+      "text": "多加几个出口 IP，每个 IP 一个会话",
+      "tier": "good",
+      "why": "能扛，但每个连接 $4,000/月，不批量就是 8 个，成本翻倍。"
+     }
+    ],
+    "after": {
+     "set": {
+      "nat": {
+       "sub": "按会话令牌桶 · 微批"
+      }
+     }
+    },
+    "note": "会话数按峰值算，按会话限速 + 微批 5 笔一包，超限快速失败。"
+   }
+  },
+  "rh-08": {
+   "title": "AAPL 的新价格送给谁",
+   "hint": "Symbol Service 有 100 多台，用户连在不同机器上、看不同的股票。",
+   "nodes": [
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所 feed",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "pp",
+     "t": "worker",
+     "label": "Price Processor",
+     "sub": "收到 AAPL 新价",
+     "n": "≤4",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "s1",
+     "t": "api",
+     "label": "Symbol Svc #1",
+     "sub": "有人看 AAPL",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "这台上有用户订阅了 AAPL。",
+      "cap": "单台 SSE 推送约 2.5 万条/s。"
+     }
+    },
+    {
+     "id": "s2",
+     "t": "api",
+     "label": "Symbol Svc #2…",
+     "sub": "没人看 AAPL",
+     "n": "×100",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "why": "这台上的用户都在看别的股票。"
+     }
+    },
+    {
+     "id": "u1",
+     "t": "client",
+     "label": "用户",
+     "sub": "订阅 AAPL",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "u2",
+     "t": "client",
+     "label": "用户",
+     "sub": "订阅 TSLA 等",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "ex",
+     "b": "pp",
+     "lab": "AAPL 成交",
+     "hot": true
+    },
+    {
+     "a": "pp",
+     "b": "s1",
+     "lab": "?",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "pp",
+     "b": "s2",
+     "lab": "?",
+     "dash": true
+    },
+    {
+     "a": "s1",
+     "b": "u1",
+     "lab": "SSE",
+     "hot": true
+    },
+    {
+     "a": "s2",
+     "b": "u2",
+     "lab": "SSE"
+    }
+   ],
+   "after": {
+    "title": "Redis pub/sub：按 symbol 订阅",
+    "add": [
+     {
+      "id": "ps",
+      "t": "cache",
+      "label": "Redis pub/sub",
+      "sub": "每 symbol 一个频道",
+      "x": 2,
+      "y": 1,
+      "info": {
+       "why": "Processor 往 AAPL 频道发一次，只有订阅了的机器收到。",
+       "trap": "pub/sub 不持久：重连时要靠缓存补一次最新价。"
+      }
+     }
+    ],
+    "drop": [
+     "pp>s1",
+     "pp>s2"
+    ],
+    "addE": [
+     {
+      "a": "pp",
+      "b": "ps",
+      "lab": "PUBLISH AAPL",
+      "hot": true
+     },
+     {
+      "a": "ps",
+      "b": "s1",
+      "lab": "本机有人看 → 订阅",
+      "hot": true
+     },
+     {
+      "a": "ps",
+      "b": "s2",
+      "lab": "没人看 → 不订阅",
+      "dash": true
+     }
+    ],
+    "set": {
+     "s1": {
+      "sub": "symbol → 用户集合",
+      "info": {
+       "why": "本机维护 symbol → userId 集合，收到更新后在内存里扇出。",
+       "trap": "心跳检测断线，清理集合；某个 symbol 没人看了就退订。"
+      }
+     }
+    },
+    "note": "每 symbol 一个频道；Symbol Service 只订阅本机用户关心的频道，本机再扇出。一次更新只到「有人看的机器」，不是广播给 100 台。"
+   },
+   "follow": {
+    "ask": "AAPL 这种热门 symbol 一秒内更新几十次，每个用户都收到全部更新合理吗？",
+    "over": [
+     "s1"
+    ],
+    "overLab": "太频繁",
+    "opts": [
+     {
+      "text": "不合理：每个连接合并节流，同一 symbol 每秒最多推 1 次、只推最新价",
+      "tier": "great",
+      "why": "人眼看不出每秒 20 次的跳动，行情只关心最新值；节流同时保护服务端和客户端渲染。"
+     },
+     {
+      "text": "合理，实时就是要每笔都推",
+      "tier": "bad",
+      "why": "1 万连接 × 20 次/s = 每台 20 万条/s，是单机上限的 8 倍。"
+     },
+     {
+      "text": "给 Redis 加分片",
+      "tier": "bad",
+      "why": "Redis 这边只有每秒 20 × 100 条，瓶颈在最后一跳 SSE 写。"
+     }
+    ],
+    "after": {
+     "set": {
+      "s1": {
+       "sub": "合并节流 · 只推最新价"
+      }
+     }
+    },
+    "note": "每连接同一 symbol 每秒最多推 1 次，只推最新价。"
+   }
+  },
+  "rh-09": {
+   "title": "先调交易所，再写库",
+   "hint": "下单：先调交易所拿 externalOrderId，再插库；撤单：先调交易所撤，再改库。点出问题出在哪。",
+   "bad": [
+    "os"
+   ],
+   "badWhy": "对：Order Service 的顺序错了。交易所成功、写库前崩溃，交易所里就有一笔我们库里没有的真实订单（孤儿订单），用户看不到也撤不掉；撤单同理，库里还显示 submitted。",
+   "alt": {
+    "odb": "数据库没坏，它只是还没被写到。问题在「什么时候写」，是谁决定的？",
+    "ex": "交易所按约定执行了下单，它是外部系统。问题在我们调用的顺序。",
+    "c": "用户只是点了买入。"
+   },
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "用户 App",
+     "sub": "点买入 / 撤单",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "os",
+     "t": "api",
+     "label": "Order Service",
+     "sub": "先调交易所，后写库",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "① 调交易所 ② 插库 ③ 返回。",
+      "trap": "①和②之间崩溃怎么办？"
+     }
+    },
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所",
+     "sub": "真实订单",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "外部系统，没法和我们的数据库放进一个事务。"
+     }
+    },
+    {
+     "id": "odb",
+     "t": "db",
+     "label": "订单库",
+     "sub": "status = submitted",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "只在交易所成功之后才写。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "os",
+     "lab": "POST /order",
+     "hot": true
+    },
+    {
+     "a": "os",
+     "b": "ex",
+     "lab": "① 下单 → externalOrderId",
+     "hot": true
+    },
+    {
+     "a": "os",
+     "b": "odb",
+     "lab": "② INSERT submitted",
+     "hot": true,
+     "bad": true,
+     "info": "如果进程在①之后、②之前崩溃，这一步永远不会发生。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "c",
+     "ms": 0,
+     "note": "用户下单"
+    },
+    {
+     "at": "os",
+     "ms": 1,
+     "note": "Order Service 收到"
+    },
+    {
+     "at": "ex",
+     "ms": 40,
+     "note": "交易所下单成功，返回 externalOrderId"
+    },
+    {
+     "at": "os",
+     "ms": 0,
+     "note": "此刻进程崩溃：②没执行"
+    },
+    {
+     "at": "odb",
+     "ms": 0,
+     "note": "库里没有这笔单：用户看不到、撤不掉，成交 feed 来了也对不上"
+    }
+   ],
+   "after": {
+    "title": "先落意图，再调交易所，清理任务兜底",
+    "set": {
+     "os": {
+      "sub": "先写 pending，再调交易所"
+     },
+     "odb": {
+      "sub": "pending / pending_cancel",
+      "info": {
+       "why": "pending 带 clientOrderId，是「我可能下过这笔单」的意图记录。",
+       "trap": "撤单也要先写 pending_cancel，否则撤单成功、写库前崩溃，库里还显示 submitted。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "cl",
+      "t": "worker",
+      "label": "清理任务",
+      "sub": "扫 pending",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "定期扫 pending / pending_cancel 的订单，按 clientOrderId 向交易所反查：已提交就补 externalOrderId，没提交就标 failed。"
+      }
+     }
+    ],
+    "eset": {
+     "os>ex": {
+      "lab": "② 下单（带 clientOrderId）"
+     },
+     "os>odb": {
+      "lab": "① pending → ③ submitted",
+      "bad": false
+     }
+    },
+    "addE": [
+     {
+      "a": "cl",
+      "b": "odb",
+      "lab": "扫 pending"
+     },
+     {
+      "a": "cl",
+      "b": "ex",
+      "lab": "按 clientOrderId 反查"
+     }
+    ],
+    "walk": [
+     {
+      "at": "c",
+      "ms": 0,
+      "note": "用户下单"
+     },
+     {
+      "at": "os",
+      "ms": 1,
+      "note": "Order Service 收到"
+     },
+     {
+      "at": "odb",
+      "ms": 2,
+      "note": "① 先写 pending + clientOrderId"
+     },
+     {
+      "at": "ex",
+      "ms": 40,
+      "note": "② 调交易所；即使这之后崩溃，库里也有 pending 记录"
+     },
+     {
+      "at": "odb",
+      "ms": 2,
+      "note": "③ 改成 submitted + externalOrderId"
+     },
+     {
+      "at": "cl",
+      "ms": 0,
+      "note": "崩溃时：清理任务扫到 pending，按 clientOrderId 反查修复"
+     }
+    ],
+    "note": "下单先写 pending（带 clientOrderId），撤单先写 pending_cancel，再调交易所；清理任务扫这些状态，按 clientOrderId 反查交易所修复。不用分布式事务。"
+   },
+   "follow": {
+    "ask": "清理任务和一个正在处理中的正常请求撞上了怎么办？",
+    "over": [
+     "cl"
+    ],
+    "overLab": "撞车",
+    "opts": [
+     {
+      "text": "只处理 pending 超过约 30 秒的订单（正常请求 200 ms 内就结束）；状态用条件更新 WHERE status='pending'，谁先改成功算谁的；交易所侧按 clientOrderId 幂等",
+      "tier": "great",
+      "why": "时间阈值避开在途请求，条件写解决真撞上的那一点竞争，幂等兜底重复提交。"
+     },
+     {
+      "text": "清理任务和 Order Service 共用一把全局锁",
+      "tier": "bad",
+      "why": "全局锁让每笔下单都串行，开盘 2 万笔/s 根本过不去。"
+     },
+     {
+      "text": "清理任务每天收盘后跑一次",
+      "tier": "good",
+      "why": "不会撞，但孤儿订单要等一整天才修复，用户这期间看到的状态是错的。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cl": {
+       "sub": "只扫 > 30 秒 · 条件更新"
+      }
+     }
+    },
+    "note": "只扫超过 30 秒的 pending，用条件更新抢状态，交易所按 clientOrderId 幂等。"
+   }
+  },
+  "rh-10": {
+   "title": "成交 feed 只带 externalOrderId",
+   "hint": "订单库按 userId 分成 8 个分区，成交 feed 里只有 externalOrderId。Trade Processor 要怎么找到那笔订单？",
+   "nodes": [
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所成交 feed",
+     "sub": "只带 externalOrderId",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "全市场的成交都在里面，大部分不是我们的订单。",
+      "num": "量远大于我们的下单量（约每秒数万条）。"
+     }
+    },
+    {
+     "id": "tp",
+     "t": "worker",
+     "label": "Trade Processor",
+     "sub": "找对应订单",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "把成交回写到订单：filled、成交价、数量。"
+     }
+    },
+    {
+     "id": "p1",
+     "t": "db",
+     "label": "订单分区 1",
+     "sub": "按 userId",
+     "x": 3,
+     "y": 0
+    },
+    {
+     "id": "p2",
+     "t": "db",
+     "label": "订单分区 2…7",
+     "sub": "按 userId",
+     "x": 3,
+     "y": 1
+    },
+    {
+     "id": "p8",
+     "t": "db",
+     "label": "订单分区 8",
+     "sub": "按 userId",
+     "x": 3,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "ex",
+     "b": "tp",
+     "lab": "每条成交",
+     "hot": true
+    },
+    {
+     "a": "tp",
+     "b": "p1",
+     "lab": "按 externalOrderId 查",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "tp",
+     "b": "p2",
+     "lab": "查",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "tp",
+     "b": "p8",
+     "lab": "查",
+     "hot": true,
+     "bad": true,
+     "info": "每条成交都要问 8 个分区（scatter-gather），延迟取最慢的那个。"
+    }
+   ],
+   "after": {
+    "title": "externalOrderId → (orderId, userId) 的 KV",
+    "add": [
+     {
+      "id": "kv",
+      "t": "nosql",
+      "label": "映射 KV",
+      "sub": "RocksDB",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "key = externalOrderId，value = (orderId, userId)。一次点查就知道是不是我们的单、在哪个分区。",
+       "cap": "本地 KV 点查约 0.1 ms。",
+       "trap": "多一份要保持一致的数据：写它也要放进失败恢复流程。"
+      }
+     },
+     {
+      "id": "os",
+      "t": "api",
+      "label": "Order Service",
+      "sub": "下单成功后写",
+      "x": 1,
+      "y": 0,
+      "info": {
+       "why": "同步下单拿到 externalOrderId 之后写入 KV。"
+      }
+     }
+    ],
+    "drop": [
+     "tp>p1",
+     "tp>p8"
+    ],
+    "addE": [
+     {
+      "a": "os",
+      "b": "kv",
+      "lab": "写映射"
+     },
+     {
+      "a": "tp",
+      "b": "kv",
+      "lab": "点查：是我们的单吗",
+      "hot": true
+     }
+    ],
+    "eset": {
+     "tp>p2": {
+      "lab": "按 userId 直达 1 个分区",
+      "bad": false
+     }
+    },
+    "note": "订单库按 userId 分区，按 externalOrderId 查只能广播 8 个分区；单独建 KV，Trade Processor 点查拿到 (orderId, userId) 直达分区，不是我们的单直接过滤掉。由 Order Service 下单成功后写入。"
+   },
+   "follow": {
+    "ask": "下单成功但写 KV 之前崩溃了，这笔成交怎么对上？",
+    "over": [
+     "kv"
+    ],
+    "overLab": "没写上",
+    "opts": [
+     {
+      "text": "写 KV 也纳入恢复流程：清理任务扫 pending 订单、按 clientOrderId 反查交易所拿到 externalOrderId 后补写 KV；Trade Processor 查不到时先把成交暂存重试，补写后再匹配",
+      "tier": "great",
+      "why": "查不到≠不是我们的单，要给恢复流程留时间，而不是直接丢掉成交。"
+     },
+     {
+      "text": "查不到就当不是我们的订单，丢掉",
+      "tier": "bad",
+      "why": "真实成交被丢，用户的持仓和资金就错了。"
+     },
+     {
+      "text": "查不到就去 8 个分区广播查一次",
+      "tier": "good",
+      "why": "能兜底，但那一刻 externalOrderId 可能也还没写进订单库，照样找不到。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "rq",
+       "t": "queue",
+       "label": "待匹配队列",
+       "sub": "查不到先暂存",
+       "x": 0,
+       "y": 2,
+       "info": {
+        "why": "成交暂存，等恢复流程补写 KV 后重试匹配。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "tp",
+       "b": "rq",
+       "lab": "查不到 → 暂存重试"
+      }
+     ]
+    },
+    "note": "补写 KV 进恢复流程；查不到的成交先暂存重试，不丢。"
+   }
+  },
+  "rh-12": {
+   "title": "一天多少单、开盘多少单",
+   "hint": "图上的问号是要算的数。注意交易时段只有 6.5 小时。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户 App",
+     "sub": "2000 万日活 × 5 笔",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "os",
+     "t": "api",
+     "label": "Order Service",
+     "sub": "单实例 1,500 笔/s",
+     "n": "× ?",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "cap": "单实例约 1,500 笔/s。"
+     }
+    },
+    {
+     "id": "odb",
+     "t": "db",
+     "label": "订单库",
+     "sub": "单分区约 3,000 单/s",
+     "n": "× ?",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "每单两次写（pending → submitted）。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "每天 ? 笔",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "os",
+     "lab": "平均 ? /s · 开盘 ? /s",
+     "hot": true
+    },
+    {
+     "a": "os",
+     "b": "odb",
+     "lab": "每单两次写",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "算出来的数",
+    "set": {
+     "os": {
+      "n": "×14",
+      "sub": "开盘预留 / 灵敏扩容",
+      "info": {
+       "num": "开盘约 2 万笔/s ÷ 1,500 ≈ 14 台。",
+       "trap": "按平均值配 3 台，开盘直接打满。"
+      }
+     },
+     "odb": {
+      "n": "≥8 分区",
+      "sub": "按 userId 分区",
+      "info": {
+       "num": "2–4 万笔/s ÷ 3,000 ≈ 7–13，至少 8 个分区。"
+      }
+     }
+    },
+    "eset": {
+     "u>gw": {
+      "lab": "1 亿笔/天"
+     },
+     "gw>os": {
+      "lab": "平均 4,300/s · 开盘 2–4 万/s"
+     }
+    },
+    "note": "2000 万 × 5 = 1 亿笔/天；÷ 23,400 秒（6.5 小时）≈ 4,300 笔/s；开盘 5–10 倍 ≈ 2–4 万笔/s。订单库至少 8 个分区，Order Service 按开盘峰值预留约 14 台。"
+   },
+   "follow": {
+    "ask": "为什么订单库按 userId 分区，开盘时还会不会有热点？",
+    "over": [
+     "odb"
+    ],
+    "overLab": "热点？",
+    "opts": [
+     {
+      "text": "按 userId 哈希分区，开盘是所有用户一起涨，会均匀落到各分区；热点在 symbol（都买 AAPL），而订单库不按 symbol 分，所以没有热点；个别高频大户单独限流",
+      "tier": "great",
+      "why": "分区键选「主要查询维度 + 天然分散」的 userId，尖峰是全局的，不是集中的。"
+     },
+     {
+      "text": "会有热点，应该按 symbol 分区",
+      "tier": "bad",
+      "why": "按 symbol 分，AAPL 那个分区开盘直接被打爆，GET /orders 还要跨所有分区。"
+     },
+     {
+      "text": "按时间分区更均匀",
+      "tier": "bad",
+      "why": "开盘那几分钟的写全落在同一个最新分区上。"
+     }
+    ],
+    "after": {
+     "set": {
+      "odb": {
+       "sub": "哈希 userId · 开盘均匀"
+      }
+     }
+    },
+    "note": "userId 哈希分区：开盘尖峰均匀分到各分区；热点在 symbol，订单库不按它分。"
+   }
+  },
+  "rh-13": {
+   "title": "100 万人看 AAPL，每秒 20 次变化",
+   "hint": "图上的问号是要算的数：每台 Symbol Service 每秒写多少条 SSE、Redis 每秒发多少条。",
+   "nodes": [
+    {
+     "id": "pp",
+     "t": "worker",
+     "label": "Price Processor",
+     "sub": "AAPL 20 次/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "ps",
+     "t": "cache",
+     "label": "Redis pub/sub",
+     "sub": "? 条/s",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "每台有人看 AAPL 的机器订阅一次 AAPL 频道。"
+     }
+    },
+    {
+     "id": "ss",
+     "t": "api",
+     "label": "Symbol Service",
+     "sub": "每台约 1 万连接",
+     "n": "×100",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "cap": "单台 SSE 推送约 2.5 万条/s。"
+     }
+    },
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "100 万人看 AAPL",
+     "x": 4,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "pp",
+     "b": "ps",
+     "lab": "20 次/s",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "ss",
+     "lab": "? 条/s",
+     "hot": true
+    },
+    {
+     "a": "ss",
+     "b": "u",
+     "lab": "每台 ? 条/s",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "瓶颈在最后一跳：每连接合并节流",
+    "set": {
+     "ps": {
+      "sub": "2,000 条/s · 很轻",
+      "info": {
+       "num": "20 次/s × 100 台 = 2,000 条/s。",
+       "trap": "不是 100 万 × 20：Redis 只发给机器，不发给用户。"
+      }
+     },
+     "ss": {
+      "sub": "节流后 1 万条/s",
+      "info": {
+       "num": "不节流：1 万 × 20 = 20 万条/s，是 2.5 万上限的 8 倍；每连接每秒 1 次 → 1 万条/s，用 40%。",
+       "trap": "加 Redis 分片没用，瓶颈在 SSE 写。"
+      }
+     }
+    },
+    "eset": {
+     "ps>ss": {
+      "lab": "2,000 条/s"
+     },
+     "ss>u": {
+      "lab": "20 万/s → 节流 1 万/s"
+     }
+    },
+    "note": "每台 1 万 × 20 = 20 万条/s，单机上限的 8 倍；Redis 只要 2,000 条/s。每连接同一 symbol 每秒最多推 1 次（只推最新价）→ 每台 1 万条/s；还不够就加实例摊连接。"
+   },
+   "follow": {
+    "ask": "用户开了 50 个 symbol 的列表，节流是按用户还是按 symbol？",
+    "over": [
+     "ss"
+    ],
+    "overLab": "50 个",
+    "opts": [
+     {
+      "text": "两层都要：按 symbol 只保留最新价，按连接每秒合并成一帧推一次（一帧带 50 个价格）",
+      "tier": "great",
+      "why": "symbol 维度去掉过期价，连接维度限制帧数；50 个 symbol 也只是每秒 1 条消息。"
+     },
+     {
+      "text": "只按 symbol：每个 symbol 每秒 1 条",
+      "tier": "good",
+      "why": "比不节流好，但 50 个 symbol 就是每秒 50 条，帧数随列表长度涨。"
+     },
+     {
+      "text": "只按用户：每秒只推 1 个 symbol",
+      "tier": "bad",
+      "why": "其它 49 个 symbol 的价格会严重滞后。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ss": {
+       "sub": "每连接每秒 1 帧 · 批量"
+      }
+     }
+    },
+    "note": "每个 symbol 只留最新价，每个连接每秒合并成一帧批量推送。"
+   }
+  },
+  "rh-14": {
+   "title": "交易所连接要几个",
+   "hint": "图上的问号是要算的数：扛开盘峰值要几个会话、每月多少钱。",
+   "nodes": [
+    {
+     "id": "os",
+     "t": "api",
+     "label": "Order Service",
+     "sub": "开盘 2 万笔/s",
+     "n": "×14",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "num": "平均只有约 4,300 笔/s。"
+     }
+    },
+    {
+     "id": "nat",
+     "t": "lb",
+     "label": "NAT Gateway",
+     "sub": "出口 IP",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "ex",
+     "t": "client",
+     "label": "交易所会话",
+     "sub": "单会话 2,500 笔/s",
+     "n": "× ?",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "支持一个请求最多打包 5 笔订单。",
+      "cap": "单会话约 2,500 笔/s，每个约 $4,000/月。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "os",
+     "b": "nat",
+     "lab": "2 万笔/s",
+     "hot": true
+    },
+    {
+     "a": "nat",
+     "b": "ex",
+     "lab": "? 个会话 · $? /月",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "微批 5 笔：连接数由峰值算、再用批量压低",
+    "set": {
+     "os": {
+      "sub": "按 symbol / 时间窗微批 5 笔",
+      "info": {
+       "why": "把微批做成一等能力：几毫秒的窗口内攒满 5 笔就发。",
+       "trap": "代价：批内某笔失败要拆批重试，尾延迟略升；先和交易所确认批量接口语义。"
+      }
+     },
+     "ex": {
+      "n": "×2",
+      "sub": "批量后约 1.25 万笔/s/会话",
+      "info": {
+       "num": "不批量：2 万 ÷ 2,500 = 8 个，约 $32K/月；批量：每会话约 1.25 万笔/s，2 个（留余量），约 $8K/月。"
+      }
+     }
+    },
+    "eset": {
+     "nat>ex": {
+      "lab": "2 个会话 · 约 $8K/月"
+     }
+    },
+    "note": "不批量 2 万 ÷ 2,500 = 8 个会话、约 $32K/月，平时大部分闲着；打包 5 笔后 2 个会话、约 $8K/月。为峰值付费一次，再用批量压低连接数。"
+   },
+   "follow": {
+    "ask": "批内一笔失败，其它四笔要不要重发？怎么避免重复下单？",
+    "over": [
+     "os"
+    ],
+    "overLab": "批内失败",
+    "opts": [
+     {
+      "text": "批量响应逐笔给结果，只重发失败或结果未知的那笔；每笔带 clientOrderId，交易所按它幂等，结果未知先按 clientOrderId 查询再决定",
+      "tier": "great",
+      "why": "逐笔处理 + 幂等键，重发不会变成重复下单。"
+     },
+     {
+      "text": "整批重发",
+      "tier": "bad",
+      "why": "已经成功的四笔又下一次，用户买了两倍的股票。"
+     },
+     {
+      "text": "失败的那笔直接告诉用户失败，不重试",
+      "tier": "good",
+      "why": "安全，但网络抖动造成的「结果未知」会被误报成失败。"
+     }
+    ],
+    "after": {
+     "set": {
+      "os": {
+       "sub": "逐笔结果 · 只重发失败"
+      }
+     }
+    },
+    "note": "逐笔看结果，只重发失败或未知的那笔，clientOrderId 保证幂等。"
+   }
+  }
+ }
+}

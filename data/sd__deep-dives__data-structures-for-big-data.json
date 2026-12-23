@@ -404,5 +404,288 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "dsbd-sb1",
+   "kind": "flow",
+   "title": "爬虫枚举不存在的商品 id",
+   "brief": "面试官：商品详情接口前面有 Redis，命中率 95%。最近有爬虫从几十万个 IP 枚举随机商品 id，99% 都不存在：Redis 里没有，于是全部落到 Postgres，数据库已经被打满。大促时真实流量和爬虫都会到现在的 3 倍。把设计改到能扛住 ×3、没有单点、不超预算。",
+   "facts": [
+    "现在：真实商品读 2 万/s，不存在 id 的请求 1 万/s；峰值 ×3",
+    "商品约 1 亿个；Bloom filter 每元素约 9.6 bit 时误判率约 1%",
+    "Postgres 单实例约 1 万次查询/s，Redis 节点约 10 万 ops/s，商品 API 每台约 5,000 次/s",
+    "爬虫 IP 很分散，很多来自公司出口代理（一个 IP 后面几千真人）",
+    "月预算 $3.8K（AWS 价）/ $4.8K（GCP 价）"
+   ],
+   "target": 3,
+   "budget": 3800,
+   "classes": [
+    {
+     "id": "real",
+     "label": "真实商品读",
+     "rate": 20000,
+     "path": [
+      "users",
+      "api",
+      "cache",
+      "db"
+     ]
+    },
+    {
+     "id": "bogus",
+     "label": "不存在的 id",
+     "rate": 10000,
+     "path": [
+      "users",
+      "api",
+      "iplimit",
+      "bloom",
+      "hset",
+      "nullc",
+      "db"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户 + 爬虫",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "商品 API",
+     "x": 1,
+     "y": 1,
+     "n": 8,
+     "cap": 5000,
+     "max": 60,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "iplimit",
+     "type": "cache",
+     "label": "按 IP 限流",
+     "x": 2,
+     "y": 2,
+     "off": true,
+     "hit": 0.5,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "每 IP 每秒 10 次；爬虫 IP 很分散，只能挡住约一半",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "bloom",
+     "type": "cache",
+     "label": "进程内 Bloom filter（全部商品 id）",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "hit": 0.99,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "1 亿 × 9.6 bit ≈ 120 MB，每台 API 一份；存在的 id 一定通过，不存在的 99% 直接返回 404；新商品上架时同步加进去",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "hset",
+     "type": "cache",
+     "label": "进程内 HashSet（全部商品 id，精确）",
+     "x": 3,
+     "y": 3,
+     "off": true,
+     "hit": 1,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "1 亿个 id 放进 HashSet 约 5 GB，每台 API 一份，要换大内存机型",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "nullc",
+     "type": "cache",
+     "label": "Redis 缓存空值",
+     "x": 4,
+     "y": 2,
+     "off": true,
+     "hit": 0.1,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "不存在的 id 也写一条 null（TTL 10 分钟）；随机 id 几乎不重复，命中率约 10%；机器费用算在 Redis 里",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "cache",
+     "type": "cache",
+     "label": "Redis 商品缓存",
+     "x": 3,
+     "y": 0,
+     "n": 1,
+     "cap": 100000,
+     "hit": 0.95,
+     "max": 10,
+     "cost": 160,
+     "capNote": "每节点约 10 万 ops/s",
+     "cost0": 312,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres",
+     "x": 5,
+     "y": 1,
+     "n": 1,
+     "cap": 10000,
+     "max": 1,
+     "cost": 385,
+     "capNote": "单实例约 1 万次查询/s",
+     "cost0": 755,
+     "svc": "pg.m",
+     "costG": 369
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "bloom",
+     "label": "API 进程内放 Bloom filter（1% 误判）",
+     "desc": "查缓存前先问 filter，「肯定不存在」就直接 404",
+     "on": [
+      "bloom"
+     ],
+     "excl": [
+      "hset"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "hset",
+     "label": "API 进程内装全量 id 的 HashSet（精确）",
+     "desc": "没有误判，每台 API 换 32 GB 内存机型",
+     "on": [
+      "hset"
+     ],
+     "set": {
+      "api": {
+       "cost": 188,
+       "note": "要装 5 GB 的 HashSet，换成大内存机型",
+       "cost0": 367,
+       "svc": "web.m",
+       "scaled": 1.468,
+       "costG": 216
+      }
+     },
+     "excl": [
+      "bloom"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "nullc",
+     "label": "缓存空值（不存在的 id 写 null，TTL 10 分钟）",
+     "desc": "第二次查同一个 id 就不用查库了",
+     "on": [
+      "nullc"
+     ],
+     "set": {
+      "cache": {
+       "hit": 0.88,
+       "capNote": "大量空值把真实热点挤出内存，真实商品命中率掉到约 88%"
+      }
+     },
+     "risk": "随机 id 几乎不重复，空值命中率很低，反而把真实热点挤出 Redis",
+     "cost0": 0
+    },
+    {
+     "id": "iplimit",
+     "label": "按 IP 每秒 10 次限流",
+     "desc": "超过就 429",
+     "on": [
+      "iplimit"
+     ],
+     "risk": "公司出口代理后面几千个真人共用一个 IP，会被成片误封；分散的爬虫 IP 只挡住一半",
+     "cost0": 0
+    },
+    {
+     "id": "dbha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 380,
+     "cost0": 740,
+     "costG": 360
+    },
+    {
+     "id": "replicas",
+     "label": "Postgres 加只读副本",
+     "desc": "读分到多台",
+     "set": {
+      "db": {
+       "max": 6,
+       "capNote": "每台约 1 万次/s；每个副本一份完整的机器费用"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "redisha",
+     "label": "Redis 主从 + 自动故障切换",
+     "desc": "主节点挂了几秒内切到从节点",
+     "set": {
+      "cache": {
+       "ha": true
+      }
+     },
+     "cost": 160,
+     "cost0": 312,
+     "costG": 440
+    }
+   ],
+   "rubric": {
+    "answer": "先算账：×3 时真实读 6 万/s，Redis 命中 95% 后落库 3,000/s；不存在的 id 3 万/s 在 Redis 里也查不到，全部穿透到数据库，合计 3.3 万/s，是单库 1 万/s 的三倍多。在每台 API 进程里放一个 Bloom filter，装全部 1 亿个商品 id：1 亿 × 9.6 bit ≈ 120 MB，误判率 1%，存在的 id 一定通过，不存在的 99% 直接 404，只漏约 300/s 到库里——误判的代价只是多查一次库，完全能接受；新商品上架时同步加进 filter。落库降到约 3,300/s，一台 Postgres 就够，加主备切换去单点。商品 API 9 万 ÷ 5,000 = 18 台，Redis 6 万 ops 一个节点就够、放 2 个为了高可用。合计约 $3,389/月（GCP 约 $4,249），在 $3.8K（AWS 价）/ $4.8K（GCP 价） 以内。精确的 HashSet 要约 5 GB/台，得换大内存机型，约 $4.5K（GCP 约 $5.5K），这里能容忍误判就不值；不挡穿透靠堆只读副本要 4 台库，约 $4.2K（GCP 约 $5.0K）；缓存空值对随机 id 几乎不命中，还把真实热点挤出 Redis；按 IP 限流会成片误封公司出口代理后面的真人。",
+    "must": [
+     "算出 ×3 时不存在的 id 有 3 万/s，全部穿透到数据库，远超单库 1 万/s",
+     "用 Bloom filter 挡住不存在的 id：算出 1 亿 × 9.6 bit ≈ 120 MB，1% 误判只漏约 300/s，并说明误判的代价只是多查一次库",
+     "比较精确 HashSet（约 5 GB/台）和缓存空值，说明这里能容忍误判所以 Bloom filter 更省，空值缓存对随机 id 没用",
+     "按数字定 API 台数和 Redis 节点，Postgres 加备库去单点"
+    ],
+    "traps": [
+     "缓存空值来挡随机 id",
+     "按 IP 限流误封出口代理后的真人",
+     "不挡穿透，靠堆只读副本"
+    ]
+   },
+   "budget0": 7300,
+   "budgetG": 4800
+  }
  ]
 }

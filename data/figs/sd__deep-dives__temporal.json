@@ -1,0 +1,321 @@
+{
+ "chapter": "sd__deep-dives__temporal",
+ "q": {
+  "tmpr-02": {
+   "title": "Workflow 里读时钟、查数据库",
+   "bad": [
+    "clk",
+    "inv"
+   ],
+   "badWhy": "对：Workflow 会被重放，代码必须确定。①读机器时钟：16:59 第一次走了当日取件，崩溃后 17:03 重放走了次日分支，和历史里的「当日取件已完成」对不上，重放失败；②在 Workflow 里直接查库：重放时库存已经变了，分支又不同，而且这是外部调用。",
+   "alt": {
+    "hist": "History 忠实记录了第一次执行的结果，问题是重放时代码走出了不同的路。",
+    "act": "chargeCustomer 和取件请求都是 Activity，结果会记进历史，这部分没错。",
+    "wf": "编排逻辑本身没错，错在它直接读了两个会变的东西。"
+   },
+   "nodes": [
+    {
+     "id": "hist",
+     "t": "db",
+     "label": "History",
+     "sub": "记着：当日取件已完成",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "重放时按历史回放 Activity 结果。"
+     }
+    },
+    {
+     "id": "wf",
+     "t": "worker",
+     "label": "processOrder",
+     "sub": "Workflow 代码 · 会重放",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "clk",
+     "t": "counter",
+     "label": "系统时钟",
+     "sub": "16:59 → 重放时 17:03",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "每次读都不一样。"
+     }
+    },
+    {
+     "id": "inv",
+     "t": "db",
+     "label": "inventory 表",
+     "sub": "Workflow 里直接查",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "trap": "重放时库存已经变了。"
+     }
+    },
+    {
+     "id": "act",
+     "t": "api",
+     "label": "Activities",
+     "sub": "扣款 · 取件 · 补货",
+     "x": 4,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "hist",
+     "b": "wf",
+     "lab": "重放",
+     "hot": true
+    },
+    {
+     "a": "wf",
+     "b": "clk",
+     "lab": "currentTime()",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "wf",
+     "b": "inv",
+     "lab": "select qty",
+     "bad": true
+    },
+    {
+     "a": "wf",
+     "b": "act",
+     "lab": "调度 Activity"
+    }
+   ],
+   "after": {
+    "title": "时间用 Workflow 时间，查询放进 Activity",
+    "set": {
+     "clk": {
+      "label": "Workflow 时间",
+      "sub": "SDK 提供 · 记在历史里",
+      "info": {
+       "why": "重放时返回第一次执行时的同一个值。"
+      }
+     },
+     "inv": {
+      "sub": "经 Activity 查 · 结果入历史"
+     },
+     "wf": {
+      "sub": "只剩确定性编排"
+     }
+    },
+    "eset": {
+     "wf>clk": {
+      "lab": "Workflow.now()",
+      "bad": false
+     },
+     "wf>inv": {
+      "bad": false,
+      "dash": true,
+      "lab": "不再直接查"
+     }
+    },
+    "addE": [
+     {
+      "a": "act",
+      "b": "inv",
+      "lab": "getStock Activity"
+     }
+    ],
+    "note": "Workflow 会重放，必须确定：时间用 SDK 的 Workflow 时间，查库存包成 Activity，结果记进历史，重放时拿到同一个值。"
+   },
+   "follow": {
+    "ask": "Workflow 已经上线跑着几十万个实例，你要改它的分支逻辑，怎么不让老实例重放出错？",
+    "over": [
+     "wf"
+    ],
+    "overLab": "改代码",
+    "opts": [
+     {
+      "text": "用 SDK 的版本标记（GetVersion / patched）：老实例重放时走旧分支，新实例走新分支；等老实例全部跑完再删旧代码。也可以按 worker build-id 做版本路由",
+      "tier": "great",
+      "why": "让同一份代码能同时正确重放两代历史，再安全地收掉旧路径。"
+     },
+     {
+      "text": "直接发布新代码，老实例重放出错就手动重启",
+      "tier": "bad",
+      "why": "几十万个实例同时报非确定性错误，是线上事故。"
+     },
+     {
+      "text": "等所有老实例跑完再发布",
+      "tier": "good",
+      "why": "安全，但长流程可能要跑几周，发布被卡住。"
+     }
+    ],
+    "after": {
+     "set": {
+      "wf": {
+       "sub": "patched() 区分新旧分支"
+      }
+     }
+    },
+    "note": "版本标记让新旧实例各走各的分支，老实例跑完再删旧代码。"
+   }
+  },
+  "tmpr-03": {
+   "title": "Activity 结果会被记录，所以只扣一次？",
+   "bad": [
+    "w1",
+    "w2"
+   ],
+   "badWhy": "对：chargeCustomer 调 Stripe 时没带幂等键。Stripe 扣款成功后、worker 上报完成前崩溃（或网络超时），Temporal 没看到完成事件，按重试策略在另一台 worker 上再执行一次，Stripe 被调两次：重复扣款。",
+   "alt": {
+    "tp": "Temporal 按设计重试：它没看到完成事件，只能再执行一次。",
+    "st": "Stripe 只是照单执行了两个独立的请求。"
+   },
+   "nodes": [
+    {
+     "id": "tp",
+     "t": "db",
+     "label": "Temporal",
+     "sub": "等完成事件",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "只有收到完成事件才会把结果写进历史。"
+     }
+    },
+    {
+     "id": "w1",
+     "t": "worker",
+     "label": "worker #1",
+     "sub": "chargeCustomer",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "扣款成功后、上报前崩溃。"
+     }
+    },
+    {
+     "id": "w2",
+     "t": "worker",
+     "label": "worker #2",
+     "sub": "重试 chargeCustomer",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "st",
+     "t": "api",
+     "label": "Stripe",
+     "sub": "扣了两次",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "tp",
+     "b": "w1",
+     "lab": "执行 Activity"
+    },
+    {
+     "a": "w1",
+     "b": "st",
+     "lab": "① 扣款成功",
+     "hot": true
+    },
+    {
+     "a": "w1",
+     "b": "tp",
+     "lab": "② 上报完成（崩溃没发出）",
+     "dash": true,
+     "bad": true
+    },
+    {
+     "a": "tp",
+     "b": "w2",
+     "lab": "③ 超时重试"
+    },
+    {
+     "a": "w2",
+     "b": "st",
+     "lab": "④ 又扣一次",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "Activity 幂等：带幂等键调支付",
+    "set": {
+     "w1": {
+      "sub": "Idempotency-Key = orderId:charge"
+     },
+     "w2": {
+      "sub": "同一个键重试"
+     },
+     "st": {
+      "sub": "返回第一次的结果",
+      "info": {
+       "why": "同一个幂等键的重试，Stripe 直接返回第一次的结果，不会再扣。",
+       "trap": "写自家数据库的 Activity 也要用唯一约束或「已处理」记录去重。"
+      }
+     }
+    },
+    "eset": {
+     "w2>st": {
+      "lab": "④ 同键 → 原结果",
+      "bad": false
+     }
+    },
+    "note": "重放不会重复已完成的 Activity，但「外部成功、完成没记下」的窗口会触发重试；所以 Activity 要幂等，调支付带 orderId + 步骤名做幂等键。"
+   },
+   "follow": {
+    "ask": "如果下游接口不支持幂等键，你在 Activity 里怎么自己做去重？",
+    "over": [
+     "st"
+    ],
+    "overLab": "无幂等",
+    "opts": [
+     {
+      "text": "调用前先在自家库写一条意图记录（orderId + 步骤唯一约束），调用时把 orderId 放进下游能查的字段；重试时先按 orderId 查下游有没有这笔，有就直接用结果，没有才调用",
+      "tier": "great",
+      "why": "自己记录意图、借下游的查询接口对账，把「调没调过」变成能查清的事实。"
+     },
+     {
+      "text": "Activity 重试次数设成 0",
+      "tier": "bad",
+      "why": "失败就直接丢了，问题没解决。"
+     },
+     {
+      "text": "调用前在 Redis 里加个锁",
+      "tier": "good",
+      "why": "能防并发重复，但崩溃后锁过期，仍然不知道上次到底扣没扣。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "db",
+       "t": "db",
+       "label": "意图记录",
+       "sub": "UNIQUE (orderId, step)",
+       "x": 3,
+       "y": 0,
+       "info": {
+        "why": "先记意图，重试时按 orderId 去下游对账。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "w2",
+       "b": "db",
+       "lab": "先查意图 / 对账",
+       "dash": true
+      }
+     ]
+    },
+    "note": "下游不支持幂等键时：先记意图（唯一约束），重试前按 orderId 向下游查询对账。"
+   }
+  }
+ }
+}

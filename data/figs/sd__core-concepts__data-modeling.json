@@ -1,0 +1,91 @@
+{
+ "chapter": "sd__core-concepts__data-modeling",
+ "q": {
+  "dmod-04": {
+   "title": "email 当主键",
+   "hint": "用户要换邮箱了。先在图上点出问题的根源。",
+   "bad": ["us"],
+   "badWhy": "对：主键用的是会变的业务字段。用户换邮箱、公司合并域名，posts、orders 以及所有引用它的表都要级联更新，大表上就是巨量写入和长时间锁；分片后还可能跨分片。",
+   "alt": {"po": "posts 是被迫跟着改的受害者；根源是谁拿会变的字段当了主键。", "od": "orders 是被迫跟着改的受害者；根源是谁拿会变的字段当了主键。", "u": "换邮箱是正常需求。"},
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户换邮箱", "x": 0, "y": 1},
+    {"id": "us", "t": "db", "label": "users", "sub": "PK = email", "x": 2, "y": 1, "info": {"why": "「email 本来就唯一，不需要再造一个 id」。", "trap": "唯一 ≠ 不变。email 还比整数长，每个外键列和索引都更大。"}},
+    {"id": "po", "t": "db", "label": "posts", "sub": "FK author_email", "x": 4, "y": 0, "info": {"num": "举例：上亿行，每行都存一份邮箱字符串。"}},
+    {"id": "od", "t": "db", "label": "orders", "sub": "FK buyer_email", "x": 4, "y": 2}
+   ],
+   "edges": [
+    {"a": "u", "b": "us", "lab": "UPDATE email", "hot": true},
+    {"a": "us", "b": "po", "lab": "级联更新", "hot": true, "bad": true, "info": "这个用户的每条帖子都要改外键。"},
+    {"a": "us", "b": "od", "lab": "级联更新", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "系统 id 做主键，email 只加唯一约束",
+    "set": {
+     "us": {"sub": "PK id · email UNIQUE", "info": {"why": "系统生成的 id（自增或雪花 ID）稳定不变；email 加 UNIQUE 作为登录查找入口。", "trap": "email 是隐私数据，到处复制成外键会扩大泄露面。"}},
+     "po": {"sub": "FK author_id"},
+     "od": {"sub": "FK buyer_id"}
+    },
+    "eset": {"us>po": {"lab": "引用 id，不用改", "bad": false, "hot": false}, "us>od": {"lab": "引用 id，不用改", "bad": false, "hot": false}, "u>us": {"lab": "只改 users 一行"}},
+    "note": "业务字段会变，主键一变就要级联更新所有引用表；用系统生成的 id 做主键和外键，email 只加 UNIQUE。"
+   },
+   "follow": {
+    "ask": "系统 id 用自增还是 UUID？分片之后会有什么区别？",
+    "over": ["us"],
+    "overLab": "选 id",
+    "opts": [
+     {"text": "单库用自增最省（8 字节、按顺序插入）；分片后自增要中心发号，改用雪花 ID 或 UUIDv7：各节点独立生成、大致按时间有序；随机 UUIDv4 有 16 字节且插入位置随机，B-tree 页分裂多", "tier": "great", "why": "按单库 / 分片两种情况给出选择，并说清了有序性对索引的影响。"},
+     {"text": "UUIDv4，永远不会冲突就是最好的", "tier": "bad", "why": "不冲突没错，但随机插入让索引碎片化，主键和每个外键都翻倍大。"},
+     {"text": "一直用自增，分片时每片用不同的步长", "tier": "good", "why": "能用，但分片数一变步长就要重新规划，扩容麻烦。"}
+    ],
+    "after": {"set": {"us": {"sub": "PK 雪花 ID · email UNIQUE"}}},
+    "note": "单库自增，分片用雪花 ID / UUIDv7：独立生成、按时间有序。"
+   }
+  },
+  "dmod-05": {
+   "title": "一个用户一个大文档",
+   "hint": "posts 数组里套着 comments 和 likes 数组。先在图上点出问题的根源。",
+   "bad": ["doc"],
+   "badWhy": "对：嵌入只适合有界、随父对象一起读写的数据，这里三层都无界。活跃用户几万条帖子、热帖几十万条评论和点赞，文档会撞上 16 MB 上限；每点一次赞都要改这个巨大的文档，并发写互相冲突。",
+   "alt": {"hot": "点赞的人没错；问题是每个赞都落在了哪里。", "feed": "这个查询需求很正常；是数据模型让它做不了。", "app": "主页服务只是在读这个文档。"},
+   "nodes": [
+    {"id": "app", "t": "api", "label": "主页服务", "x": 0, "y": 1},
+    {"id": "doc", "t": "nosql", "label": "users 文档", "sub": "posts[] → comments[] · likes[]", "x": 2, "y": 1, "info": {"why": "「读主页一次就拿到，没有 join」。", "cap": "MongoDB 单文档上限 16 MB。", "trap": "无界的子数组会让文档一直长大。"}},
+    {"id": "hot", "t": "client", "label": "热帖点赞", "sub": "每秒几千次", "x": 4, "y": 0},
+    {"id": "feed", "t": "client", "label": "全站最新帖", "sub": "跨用户查询", "x": 4, "y": 2}
+   ],
+   "edges": [
+    {"a": "app", "b": "doc", "lab": "一次读几 MB", "hot": true},
+    {"a": "hot", "b": "doc", "lab": "每个赞都改大文档", "hot": true, "bad": true},
+    {"a": "feed", "b": "doc", "lab": "几乎做不了", "dash": true, "bad": true, "info": "按时间看所有人的最新帖、某帖评论分页，都要扫遍所有用户文档。"}
+   ],
+   "after": {
+    "title": "无界子集合拆出去，用 id 引用",
+    "drop": ["hot>doc", "feed>doc"],
+    "set": {"doc": {"label": "users 集合", "sub": "只放有界资料", "info": {"why": "规则：有界、总是一起读写的才嵌入（比如作者昵称快照）。"}}},
+    "add": [
+     {"id": "po", "t": "nosql", "label": "posts 集合", "sub": "user_id 引用", "x": 2, "y": 3, "info": {"why": "按 (user_id, created_at) 和 created_at 建索引，主页和全站最新都能查。"}},
+     {"id": "cl", "t": "nosql", "label": "comments / likes", "sub": "post_id 引用", "x": 3, "y": 3, "info": {"why": "按 post_id 分页，点赞是插入一条小文档，不再改大文档。"}}
+    ],
+    "addE": [
+     {"a": "app", "b": "po", "lab": "按 user_id 分页", "hot": true},
+     {"a": "hot", "b": "cl", "lab": "插入小文档", "hot": true},
+     {"a": "feed", "b": "po", "lab": "按 created_at 索引"}
+    ],
+    "eset": {"app>doc": {"lab": "用户资料"}},
+    "note": "posts、comments、likes 都是无界的：拆成独立集合，用 user_id / post_id 引用，只把有界的小数据嵌进去。"
+   },
+   "follow": {
+    "ask": "拆成独立集合以后，用户主页要显示每条帖子的点赞数，怎么避免 N+1 查询？",
+    "over": ["po"],
+    "overLab": "N+1",
+    "opts": [
+     {"text": "在 post 文档上存 like_count 反范式计数，点赞时 $inc 原子加一；主页一次查 20 条帖子就带着计数", "tier": "great", "why": "读路径一次查询，写路径一次原子自增，计数是有界的小字段，适合嵌入。"},
+     {"text": "每条帖子单独 count 一次 likes", "tier": "bad", "why": "这就是 N+1：一页 20 条就是 21 次查询，热帖 count 几十万条还很慢。"},
+     {"text": "用 $in 一次聚合 20 条帖子的点赞数", "tier": "good", "why": "查询次数降到 2 次，但每次都要实时聚合，热帖仍然慢。"}
+    ],
+    "after": {"set": {"po": {"sub": "like_count 反范式"}}},
+    "note": "post 上存 like_count，点赞时原子 $inc，主页一次查询带出计数。"
+   }
+  }
+ }
+}

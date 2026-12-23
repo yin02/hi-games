@@ -1,0 +1,440 @@
+{
+"chapter": "case__oom-and-skew",
+"q": {
+"rvos-01": {
+ "title": "一张维表当 side input，worker 一开跑就 OOM",
+ "hint": "n1-standard-4：4 vCPU、15 GB；每个 vCPU 起一个 SDK 进程。问号是你要算的内存。",
+ "nodes": [
+  {"id": "main", "t": "blob", "label": "主输入", "sub": "GCS", "x": 0, "y": 0},
+  {"id": "side", "t": "blob", "label": "维表 Parquet", "sub": "1 GB 磁盘 → 内存约 3 GB", "x": 0, "y": 2, "info": {"why": "转成 Python dict 后约 3 GB。", "trap": "要按内存里的大小算：Parquet 1 GB 变成 Python 对象会膨胀好几倍。"}},
+  {"id": "vm", "t": "worker", "label": "Worker VM", "sub": "15 GB · 一共占 ? GB", "x": 2, "y": 1, "info": {"why": "n1-standard-4：4 vCPU、15 GB。", "cap": "Dataflow 默认每个 vCPU 一个 SDK 进程。"}},
+  {"id": "p1", "t": "worker", "label": "SDK 进程 #1", "sub": "side input ?", "x": 4, "y": 0},
+  {"id": "p2", "t": "worker", "label": "SDK 进程 #2", "sub": "side input ?", "x": 4, "y": 1},
+  {"id": "p34", "t": "worker", "label": "进程 #3、#4", "sub": "side input ?", "x": 4, "y": 2}
+ ],
+ "edges": [
+  {"a": "main", "b": "vm", "lab": "处理中的数据"},
+  {"a": "side", "b": "vm", "lab": "每个进程各加载一份？", "hot": true},
+  {"a": "vm", "b": "p1"},
+  {"a": "vm", "b": "p2"},
+  {"a": "vm", "b": "p34"}
+ ],
+ "after": {
+  "title": "4 份 × 3 GB，再减到一份",
+  "drop": ["p2", "p34"],
+  "set": {
+   "vm": {"sub": "原来 4 × 3 = 12 GB → OOM", "info": {"why": "每个 SDK 进程各存一份：12 GB，再加每个进程的运行内存和正在处理的数据，超过 15 GB。", "trap": "修法各有代价：highmem-4（26 GB）贵约三成，维表再长还会爆；单进程受 GIL 限制 CPU 用不满；维表几 GB 以上就该改 join 或外部 KV。"}},
+   "p1": {"label": "单 SDK 进程", "sub": "多线程共享一份 3 GB", "info": {"why": "no_use_multiple_sdk_containers 或 Shared 对象：一台机器只存一份。"}}
+  },
+  "eset": {"side>vm": {"lab": "一台只加载一份"}},
+  "note": "4 个进程各一份：4 × 3 GB = 12 GB，加运行内存就爆 15 GB。修法：换 highmem（治标）、一台只起一个进程或用 Shared 共享一份、维表太大就改 CoGroupByKey join 或外部 KV 查找。"
+ },
+ "follow": {
+  "ask": "维表明年会长到 20 GB，你现在就选哪个方案？",
+  "over": ["side"],
+  "overLab": "20 GB",
+  "opts": [
+   {"text": "不再当 side input：改成按 key 的 CoGroupByKey join，或者放进 Bigtable 按 key 查 + 本地 LRU 缓存；代价是多一次 shuffle 或多一次网络调用", "tier": "great", "why": "20 GB 在内存里膨胀后要几十 GB，任何机型每台都存一份都不划算；join 和 KV 查找的内存不随维表增长。"},
+   {"text": "换 n1-highmem-8（52 GB）", "tier": "bad", "why": "20 GB 维表转成 Python 对象约 60 GB，highmem-8 也放不下，而且每台都贵很多。"},
+   {"text": "单进程 + Shared，再换 highmem", "tier": "good", "why": "今年能撑，明年 20 GB 时单份就要约 60 GB 内存，还是会爆。"}
+  ],
+  "after": {
+   "add": [{"id": "bt", "t": "nosql", "label": "Bigtable", "sub": "按 key 查 + 本地缓存", "x": 2, "y": 3, "info": {"why": "维表多大都不进 worker 内存；每次查约几毫秒，热 key 命中本地 LRU。"}}],
+   "drop": ["side>vm"],
+   "addE": [{"a": "side", "b": "bt", "lab": "每天导入"}, {"a": "vm", "b": "bt", "lab": "按 key 查"}]
+  },
+  "note": "维表会长到 20 GB：改成 CoGroupByKey join 或 Bigtable 按 key 查 + 本地缓存。"
+ }
+},
+"rvos-02": {
+ "title": "2 TB 的 shuffle 只分 200 个分区",
+ "hint": "executor 16 GB 堆、4 core，spark.memory.fraction = 0.6。问号是你要算的数。",
+ "nodes": [
+  {"id": "map", "t": "worker", "label": "Map 阶段", "sub": "join 两张大表", "x": 0, "y": 1},
+  {"id": "sh", "t": "fs", "label": "shuffle 数据", "sub": "2 TB ÷ 200 = 每个 ?", "x": 1, "y": 1, "info": {"why": "spark.sql.shuffle.partitions 还是默认的 200。", "trap": "分区数不会自动跟着数据量走（没开 AQE 时）。"}},
+  {"id": "ex", "t": "worker", "label": "Executor", "sub": "16 GB · 4 task · 每个 ?", "x": 3, "y": 1, "info": {"why": "统一内存 = (堆 − 300 MB) × 0.6，4 个 task 分。"}},
+  {"id": "spill", "t": "blob", "label": "本地磁盘", "sub": "疯狂 spill", "x": 3, "y": 3},
+  {"id": "out", "t": "blob", "label": "输出", "x": 4, "y": 0}
+ ],
+ "edges": [
+  {"a": "map", "b": "sh", "lab": "写 2 TB", "hot": true},
+  {"a": "sh", "b": "ex", "lab": "每个 task 读一个分区 ?", "hot": true, "bad": true},
+  {"a": "ex", "b": "spill", "lab": "装不下就 spill / OOM", "bad": true},
+  {"a": "ex", "b": "out"}
+ ],
+ "after": {
+  "title": "分区调到约 1 万个 + AQE",
+  "set": {
+   "sh": {"sub": "200 × 10 GB → 1 万 × 200 MB", "info": {"why": "按每分区 128–256 MB 的经验值：2 TB ÷ 200 MB ≈ 1 万个分区。", "trap": "分区多了 task 调度和小文件变多，写出前要合并文件。"}},
+   "ex": {"sub": "每 task 约 2.3 GB 执行内存", "info": {"why": "(16 GB − 300 MB) × 0.6 ≈ 9.4 GB ÷ 4 ≈ 2.3 GB；原来一个 task 要处理 10 GB（解码后更大），排序和哈希表装不下。", "trap": "把 executor 加到 64 GB 只是治标。"}},
+   "spill": {"sub": "基本不再 spill"}
+  },
+  "eset": {"sh>ex": {"lab": "每个 task 约 200 MB", "bad": false}, "ex>spill": {"lab": "偶尔", "bad": false}},
+  "note": "2 TB ÷ 200 = 每分区约 10 GB，而每个 task 只有约 2.3 GB 执行内存，只能狂 spill 或 OOM。调到约 1 万个分区（每个约 200 MB），并打开 AQE 自动合并小分区、拆倾斜分区。"
+ },
+ "follow": {
+  "ask": "调到 1 万个分区后，大部分 task 秒完，但有 3 个 task 跑了 40 分钟。这又是什么问题？",
+  "over": ["ex"],
+  "overLab": "倾斜",
+  "opts": [
+   {"text": "数据倾斜：少数几个 join key 的数据量巨大，都落在那 3 个分区里。打开 AQE 的倾斜 join 拆分（skewJoin），或者对热 key 加盐、另一侧复制对应份数", "tier": "great", "why": "分区数解决的是平均大小，解决不了单个 key 过大；要拆的是那几个热 key。"},
+   {"text": "再把分区数调到 10 万", "tier": "bad", "why": "同一个 key 永远落在同一个分区，分区再多热 key 也拆不开，还多出大量小 task。"},
+   {"text": "给这 3 个 task 换更大的 executor", "tier": "good", "why": "能避免 OOM，但它们还是串行处理，40 分钟不会少多少。"}
+  ],
+  "after": {
+   "add": [{"id": "aqe", "t": "counter", "label": "AQE 倾斜拆分", "sub": "热分区切成多份", "x": 1, "y": 3, "info": {"why": "运行时发现明显大于中位数的分区，把它切开，另一侧对应复制。"}}],
+   "addE": [{"a": "sh", "b": "aqe", "lab": "检测倾斜"}]
+  },
+  "note": "3 个拖尾 task 是 key 倾斜：AQE skewJoin 拆分或对热 key 加盐。"
+ }
+},
+"rvos-03": {
+ "title": "前 5 小时做完 90%，剩下 10% 又跑 10 小时",
+ "hint": "最后只有 1–2 个 worker 在干活。问号是你要算的数。",
+ "nodes": [
+  {"id": "in", "t": "blob", "label": "输入", "sub": "GCS", "x": 0, "y": 1},
+  {"id": "w50", "t": "worker", "label": "50 个 worker", "sub": "5 小时做完 90%", "n": "×50", "x": 2, "y": 0, "info": {"why": "大部分数据摊得很均匀。", "num": "50 × 5 = 250 worker·小时做了 90%。"}},
+  {"id": "tail", "t": "worker", "label": "拖尾 worker", "sub": "1–2 台 · 10+ 小时", "n": "×2", "x": 2, "y": 2, "info": {"why": "最后的 10% 只有它们在跑。", "trap": "加到 200 个 worker 也没用：卡住的东西分不出去。"}},
+  {"id": "out", "t": "blob", "label": "输出", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "in", "b": "w50", "lab": "90%", "hot": true},
+  {"a": "in", "b": "tail", "lab": "10% = ? worker·小时", "hot": true, "bad": true},
+  {"a": "w50", "b": "out", "lab": "均匀摊开整体要 ? 小时"},
+  {"a": "tail", "b": "out"}
+ ],
+ "after": {
+  "title": "工作量只有 28 worker·小时，卡在分不开",
+  "set": {
+   "tail": {"sub": "28 worker·小时压在 2 台", "info": {"why": "28 ÷ 2 = 14 小时，压在 1 台上是 28 小时，正好对上。", "trap": "根因：①hot key：GroupByKey 后一个 key 只能在一台上；②不可切分的大文件（几十 GB 的 gzip）；③单个元素很贵（大对象、慢的外部调用）。动态再平衡切得开字节范围，切不开单个 key 和单个元素。"}},
+   "w50": {"sub": "总量约 278 worker·小时"}
+  },
+  "eset": {"in>tail": {"lab": "10% ≈ 28 worker·小时"}, "w50>out": {"lab": "均摊约 5.6 小时"}},
+  "note": "250 ÷ 0.9 ≈ 278 worker·小时，剩余约 28；摊到 50 台只要约 34 分钟，整个作业约 5.6 小时而不是 15 小时。拖尾来自 hot key、不可切分的大文件或昂贵的单个元素。"
+ },
+ "follow": {
+  "ask": "你怎么在作业跑完之前，就知道是哪个 key 或哪个文件拖住了？",
+  "over": ["tail"],
+  "overLab": "定位",
+  "opts": [
+   {"text": "看拖尾 stage 里每个 worker 正在处理的工作项：打开 Dataflow 的热 key 日志，按 key / 文件打计数器指标，长时间不结束的元素记下 key、文件名和大小", "tier": "great", "why": "作业还在跑就能从监控和日志里直接读出是哪个 key、哪个文件，不用等它跑完。"},
+   {"text": "等作业跑完再看输出数据的分布", "tier": "bad", "why": "要再等 10 个小时，而且 SLA 已经违约了。"},
+   {"text": "看 worker 的 CPU 和网络监控", "tier": "good", "why": "能看出哪台在忙，但看不出它忙的是哪个 key 或文件。"}
+  ],
+  "after": {
+   "add": [{"id": "hk", "t": "counter", "label": "热 key 日志", "sub": "按 key / 文件计数", "x": 1, "y": 3, "info": {"why": "运行中就能看到哪个 key、哪个文件占了大头。"}}],
+   "addE": [{"a": "tail", "b": "hk", "lab": "上报正在处理的 key"}]
+  },
+  "note": "运行中看热 key 日志和按 key / 文件的计数器，直接定位拖尾的源头。"
+ }
+},
+"rvos-04": {
+ "title": "一个测试账号占了 25% 的事件",
+ "hint": "按 customer_id 做 GroupByKey 再求统计值，那个 key 的 reduce 跑了好几个小时。",
+ "nodes": [
+  {"id": "in", "t": "blob", "label": "事件", "sub": "GCS", "x": 0, "y": 1},
+  {"id": "gbk", "t": "worker", "label": "GroupByKey", "sub": "按 customer_id", "x": 1, "y": 1},
+  {"id": "hot", "t": "worker", "label": "测试账号的 key", "sub": "25% 数据 · 一台跑几小时", "x": 3, "y": 0, "info": {"why": "一个 key 的所有值只能在一个 worker 上串行处理。", "trap": "动态再平衡切的是输入字节范围，GroupByKey 之后单个 key 的值切不开；换大机器只是让它不 OOM。"}},
+  {"id": "rest", "t": "worker", "label": "其余 key", "sub": "几分钟就完", "n": "×N", "x": 3, "y": 2},
+  {"id": "out", "t": "blob", "label": "客户统计", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "in", "b": "gbk", "hot": true},
+  {"a": "gbk", "b": "hot", "lab": "25% 都到一台", "hot": true, "bad": true},
+  {"a": "gbk", "b": "rest", "lab": "75% 摊开"},
+  {"a": "hot", "b": "out", "lab": "几小时后", "hot": true},
+  {"a": "rest", "b": "out"}
+ ],
+ "after": {
+  "title": "加盐两阶段聚合",
+  "set": {
+   "gbk": {"label": "阶段一", "sub": "(id, rand % 64) 局部聚合"},
+   "hot": {"label": "热 key × 64 份", "sub": "并行局部 sum/count", "n": "×64", "info": {"why": "一个热 key 的工作摊到 64 个并行任务。", "trap": "前提：聚合要可结合（sum、count、max、HLL）；中位数要换近似算法。多一轮 shuffle，可以只对已知热 key 加盐。"}}
+  },
+  "add": [{"id": "st2", "t": "worker", "label": "阶段二", "sub": "去盐合并 64 条", "x": 4, "y": 3, "info": {"why": "每个热 key 只合并 64 条部分结果，几乎没成本。"}}],
+  "drop": ["hot>out"],
+  "addE": [{"a": "hot", "b": "st2", "lab": "64 条部分结果", "hot": true}, {"a": "st2", "b": "out"}],
+  "eset": {"gbk>hot": {"lab": "热 key 摊到 64 份", "bad": false}},
+  "note": "热 key 加 0–63 的随机后缀先局部聚合，再去盐合并 64 条（Beam 的 hot key fanout）。前提是聚合可结合；过滤测试账号可以作为补充。"
+ },
+ "follow": {
+  "ask": "如果不是聚合而是 join——热 key 在大表上，小表那边只有一行——你怎么加盐？",
+  "over": ["hot"],
+  "overLab": "join",
+  "opts": [
+   {"text": "大表一侧给热 key 加随机后缀 0–63，小表那一行复制 64 份、各带一个后缀，按 (key, 后缀) join；小表整体很小时也可以直接广播", "tier": "great", "why": "join 要求两边 key 对得上：一边打散、另一边复制，热 key 被摊开且结果不变。"},
+   {"text": "两边都随机加后缀", "tier": "bad", "why": "两边后缀对不上，大部分行 join 不到，结果是错的。"},
+   {"text": "只对大表加盐，小表不动", "tier": "good", "why": "方向对了一半，但小表那行没有对应的后缀，join 不上。"}
+  ],
+  "after": {"set": {"gbk": {"sub": "大表加盐 · 小表复制 64 份"}}},
+  "note": "大表热 key 打散到 64 个后缀，小表那行复制 64 份，按 (key, 后缀) join。"
+ }
+},
+"rvos-05": {
+ "title": "20 亿行的热 key 要跑多久",
+ "hint": "每行约 200 B，单 worker 约 50 MB/s。问号是你要算的数。",
+ "nodes": [
+  {"id": "in", "t": "blob", "label": "事件", "sub": "70 亿行/天 · 200 B/行", "x": 0, "y": 1},
+  {"id": "hot", "t": "worker", "label": "热 key（单台）", "sub": "20 亿行 · ? 小时", "x": 2, "y": 0, "info": {"cap": "单 worker 约 50 MB/s。"}},
+  {"id": "salt", "t": "worker", "label": "加盐 64 份", "sub": "每份 ? GB · ? 秒", "opt": true, "n": "×64", "x": 2, "y": 2},
+  {"id": "mg", "t": "worker", "label": "第二阶段合并", "sub": "成本 ?", "opt": true, "x": 3, "y": 3},
+  {"id": "out", "t": "blob", "label": "输出", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "in", "b": "hot", "lab": "? GB 压在一台", "hot": true},
+  {"a": "in", "b": "salt", "dash": true},
+  {"a": "salt", "b": "mg", "dash": true},
+  {"a": "hot", "b": "out", "hot": true},
+  {"a": "mg", "b": "out", "dash": true}
+ ],
+ "after": {
+  "title": "2 个多小时 → 两分钟",
+  "set": {
+   "hot": {"sub": "400 GB ÷ 50 MB/s ≈ 2.2 小时", "info": {"why": "20 亿 × 200 B = 400 GB；8000 秒。其它 key 几分钟就完，整个作业被这一个 key 拖住。"}},
+   "salt": {"sub": "每份 6.25 GB · 约 125 秒", "opt": false, "info": {"why": "前提是有足够的 worker 并行。", "trap": "份数按「热 key 大小 ÷ 单任务目标几 GB」估，取 10000 份会产生大量小任务和更大的 shuffle。"}},
+   "mg": {"sub": "只合并 64 条 ≈ 0", "opt": false}
+  },
+  "eset": {"in>hot": {"lab": "原来：400 GB 压在一台", "hot": false, "dash": true}, "hot>out": {"hot": false, "dash": true}, "in>salt": {"dash": false, "hot": true, "lab": "64 × 6.25 GB"}, "salt>mg": {"dash": false, "hot": true}, "mg>out": {"dash": false, "hot": true}},
+  "note": "400 GB ÷ 50 MB/s ≈ 8000 秒 ≈ 2.2 小时；加盐 64 份每份 6.25 GB、约 125 秒；第二阶段只合并 64 条。作业时间由最大的那个任务决定。"
+ },
+ "follow": {
+  "ask": "热 key 每天都在变，你不知道明天是哪个，盐怎么加？",
+  "over": ["salt"],
+  "overLab": "动态",
+  "opts": [
+   {"text": "运行时动态判断：先采样一遍（或用 count-min / 近似 top-K）找出当天的热 key，作为 side input 交给加盐步骤，只给它们加盐；或者直接用 Combine.perKey 的 hot key fanout，让 runner 自动扇出", "tier": "great", "why": "不需要提前知道是哪个 key；只给热 key 加盐，不浪费普通 key 的 shuffle。"},
+   {"text": "每天人工看一下前一天的热 key，写进配置", "tier": "bad", "why": "今天的热 key 明天可能变了，配置永远慢一天。"},
+   {"text": "所有 key 都加盐 64 份", "tier": "good", "why": "一定能拆开热 key，但普通 key 也被拆成 64 份，shuffle 和合并成本大幅增加。"}
+  ],
+  "after": {
+   "add": [{"id": "tk", "t": "counter", "label": "采样 top-K", "sub": "当天热 key", "x": 0, "y": 3, "info": {"why": "先扫一小部分数据估算 key 频率，热 key 列表作为 side input。"}}],
+   "addE": [{"a": "tk", "b": "salt", "lab": "只给热 key 加盐"}]
+  },
+  "note": "运行时采样找出当天热 key（或用 hot key fanout），只给它们加盐。"
+ }
+},
+"rvos-06": {
+ "title": "一个 150 GB 的 .json.gz",
+ "hint": "300 个文件大多几百 MB，只有一个合作方每天交 150 GB。候选人说动态再平衡会自动拆。",
+ "nodes": [
+  {"id": "small", "t": "blob", "label": "299 个文件", "sub": "几百 MB .json.gz", "x": 0, "y": 0},
+  {"id": "big", "t": "blob", "label": "合作方文件", "sub": "150 GB .json.gz", "x": 0, "y": 2, "info": {"why": "合作方每天只交一个大文件。", "trap": "gzip 不可切分：必须从头顺序解压。"}},
+  {"id": "w49", "t": "worker", "label": "49 个 worker", "sub": "早就空闲了", "n": "×49", "x": 2, "y": 0},
+  {"id": "w1", "t": "worker", "label": "1 个 worker", "sub": "从头解压到尾", "x": 2, "y": 2, "info": {"why": "解压 + 解析每秒几十 MB。", "num": "150 GB ÷ 约 30 MB/s ≈ 5000 秒，一两个小时。"}},
+  {"id": "out", "t": "blob", "label": "输出", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "small", "b": "w49", "lab": "很快读完", "hot": true},
+  {"a": "big", "b": "w1", "lab": "只能一台顺序读", "hot": true, "bad": true, "info": "动态再平衡也拆不开不可切分的文件。"},
+  {"a": "w49", "b": "out"},
+  {"a": "w1", "b": "out", "lab": "一两个小时后", "hot": true}
+ ],
+ "bad": ["big"],
+ "badWhy": "对：gzip 不可切分，150 GB 的文件只能一个 worker 从头读到尾，动态再平衡也拆不开；其它 299 个文件早处理完了，这就是拖尾。",
+ "alt": {"w1": "这个 worker 没偷懒，它只能从头顺序解压。问题出在输入本身。", "w49": "它们空闲是因为没有活可分。", "small": "几百 MB 的文件处理得很快，没问题。"},
+ "after": {
+  "title": "让输入可切分",
+  "set": {
+   "big": {"sub": "改交 Parquet / 切成 1 GB 分片", "info": {"why": "Parquet 按 row group 天然可切分；或按 256 MB–1 GB 切成多个 gzip。"}},
+   "w1": {"label": "50 个 worker", "sub": "均匀分到大文件的片", "n": "×50"},
+   "w49": {"label": "小文件", "sub": "照常"}
+  },
+  "add": [
+   {"id": "pre", "t": "worker", "label": "预处理拆分", "sub": "改不了上游时", "opt": true, "x": 1, "y": 3, "info": {"why": "提前把大文件转成 Parquet 或拆成小文件；这步也是单线程，但和主作业解耦、可以提前跑。"}},
+   {"id": "mon", "t": "counter", "label": "文件大小监控", "sub": "异常大就告警", "x": 4, "y": 3}
+  ],
+  "addE": [{"a": "big", "b": "pre", "dash": true}, {"a": "big", "b": "mon"}],
+  "eset": {"big>w1": {"lab": "按片并行读", "bad": false}},
+  "note": "上游改交可切分格式（Parquet，或切成 256 MB–1 GB 的多个文件）；改不了就加预处理拆分，并监控输入文件大小。"
+ },
+ "follow": {
+  "ask": "如果合作方坚持只能交一个文件，你在合同或数据约定里会写什么？",
+  "over": ["big"],
+  "overLab": "约定",
+  "opts": [
+   {"text": "写明格式和大小：可切分格式（Parquet / Avro / 不压缩或 bgzip），单个 row group 或块的上限；交付截止时间（留出预处理的时间）；schema、校验和与 manifest；违约时我们的处理 SLA 不适用并会告警", "tier": "great", "why": "把可切分、时间、校验这些技术前提变成双方的约定，违约有明确后果。"},
+   {"text": "什么都不写，我们自己想办法", "tier": "bad", "why": "格式随时会变，大文件越来越大，SLA 却全压在我们身上。"},
+   {"text": "只要求文件小于 10 GB", "tier": "good", "why": "能减轻拖尾，但 10 GB 的 gzip 仍要单台读几分钟，也没约定交付时间和校验。"}
+  ],
+  "after": {"set": {"big": {"sub": "约定：可切分 · 有截止时间"}}},
+  "note": "约定可切分格式、块大小上限、交付截止时间、schema 与校验和，违约不承担 SLA。"
+ }
+},
+"rvos-07": {
+ "title": "OOM 了，全换 highmem？",
+ "hint": "换机型简单、马上见效。它什么时候管用，什么时候只是延后爆炸？",
+ "nodes": [
+  {"id": "in", "t": "blob", "label": "输入", "x": 0, "y": 1},
+  {"id": "w", "t": "worker", "label": "Worker 15 GB", "sub": "被 OOM kill", "x": 2, "y": 1, "info": {"why": "某个 stage 的内存超了。", "trap": "还不知道是固定开销太大，还是内存随数据在涨。"}},
+  {"id": "hm", "t": "worker", "label": "highmem-4", "sub": "26 GB · 贵约三成", "opt": true, "x": 2, "y": 3, "info": {"why": "提议：全部换成高内存机型。"}},
+  {"id": "out", "t": "blob", "label": "输出", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "in", "b": "w", "hot": true},
+  {"a": "w", "b": "out", "hot": true, "bad": true},
+  {"a": "w", "b": "hm", "lab": "直接全换？", "dash": true}
+ ],
+ "after": {
+  "title": "先诊断，再按类型修",
+  "add": [
+   {"id": "mon", "t": "counter", "label": "内存监控", "sub": "哪个 stage · 曲线形状", "x": 2, "y": 0, "info": {"why": "一开始就高 = 固定开销；越跑越高 = 随数据增长或泄漏。"}},
+   {"id": "grow", "t": "worker", "label": "增长型", "sub": "改代码：加盐 / 分批 / join", "x": 4, "y": 3, "info": {"why": "热 key 把值攒在一个 iterable、单个元素几个 GB、代码把所有行收进 list——加内存只是延后爆炸。"}}
+  ],
+  "set": {"hm": {"label": "固定型", "sub": "换机型 / 减进程", "opt": false, "info": {"why": "每台需求固定、只是略超：如每进程一份几 GB 的 side input、固定大小的模型。"}}},
+  "addE": [{"a": "w", "b": "mon", "lab": "先看"}, {"a": "mon", "b": "grow", "lab": "越跑越高"}],
+  "eset": {"w>hm": {"lab": "一开始就高", "dash": false}, "w>out": {"bad": false}},
+  "note": "固定型内存需求（side input、模型）换 highmem 或减少每台进程；随数据增长型（热 key 攒值、大对象、代码累积）要改代码。判断方法：看哪个 stage、内存曲线是一开始就高还是越跑越高。"
+ },
+ "follow": {
+  "ask": "内存曲线是越跑越高的锯齿状，GC 之后也回不来，你下一步查什么？",
+  "over": ["grow"],
+  "overLab": "泄漏",
+  "opts": [
+   {"text": "当成泄漏或累积查：打开内存 profiling（heap dump / tracemalloc），看是哪类对象在涨；重点查 DoFn 里的实例级 list、无上限的缓存、把 GroupByKey 的 iterable 整个 list() 化的代码", "tier": "great", "why": "GC 回不来说明有引用一直被持有，要找到持有者，而不是加内存。"},
+   {"text": "换更大内存的机器再观察", "tier": "bad", "why": "泄漏只会更晚爆，还更贵。"},
+   {"text": "减少每台的线程数", "tier": "good", "why": "能延缓，但泄漏的那段代码还在，跑得够久照样爆。"}
+  ],
+  "after": {"set": {"grow": {"sub": "heap dump · 查累积引用"}}},
+  "note": "锯齿上涨且 GC 回不来是泄漏或累积：用内存 profiling 找持有引用的代码。"
+ }
+},
+"rvos-08": {
+ "title": "100 个 worker 上限，只有 10 来个在忙",
+ "hint": "manifest 1000 行 → 每行展开约 100 万条 → 重特征计算 → 写出。CPU 也没打满。",
+ "nodes": [
+  {"id": "man", "t": "blob", "label": "manifest", "sub": "1000 行", "x": 0, "y": 1, "info": {"why": "每行是一个数据集的路径。"}},
+  {"id": "s2", "t": "worker", "label": "② 展开", "sub": "每行 → 100 万条", "x": 1, "y": 0, "info": {"why": "一个元素变成 100 万个元素。", "trap": "和下一步被融合（fusion）成同一个 stage。"}},
+  {"id": "s3", "t": "worker", "label": "③ 重特征计算", "sub": "和 ② 融合在一起", "x": 3, "y": 0, "info": {"why": "最耗 CPU 的一步。", "trap": "并行度被上游的 1000 个元素决定，一个元素展开的 100 万条都在同一个 worker 上串行算。"}},
+  {"id": "w", "t": "worker", "label": "Worker", "sub": "上限 100 · 只有 10 来个忙", "x": 2, "y": 2},
+  {"id": "out", "t": "blob", "label": "写出", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "man", "b": "s2", "lab": "1000 个元素", "hot": true},
+  {"a": "s2", "b": "s3", "lab": "融合：不重新分发", "hot": true, "bad": true},
+  {"a": "s3", "b": "out", "hot": true},
+  {"a": "s2", "b": "w", "lab": "活只分给少数几台", "dash": true}
+ ],
+ "bad": ["s2", "s3"],
+ "badWhy": "对：Dataflow 把相邻的 ParDo 融合成一个 stage，第 2、3 步绑在一起，并行度由第 1 步的 1000 个元素决定，一个元素展开的 100 万条都在同一个 worker 上串行算。",
+ "alt": {"w": "把上限调到 500 也没用：活根本分不出去。", "man": "manifest 本身没问题，问题是它的 1000 个元素决定了后面的并行度。", "out": "写出不是瓶颈。"},
+ "after": {
+  "title": "展开后加 Reshuffle",
+  "add": [{"id": "rs", "t": "queue", "label": "Reshuffle", "sub": "打断融合", "x": 2, "y": 1, "info": {"why": "把展开后的 10 亿条记录重新分发到所有 worker。", "trap": "代价是多一次 shuffle 的 IO。"}}],
+  "drop": ["s2>s3"],
+  "addE": [{"a": "s2", "b": "rs", "lab": "10 亿条", "hot": true}, {"a": "rs", "b": "s3", "lab": "均匀分到所有 worker", "hot": true}],
+  "set": {"s3": {"sub": "独立 stage · 细粒度并行"}, "w": {"sub": "100 个都在忙", "n": "×100"}},
+  "eset": {"s2>w": {"lab": "活分给所有 worker"}},
+  "note": "在「一变多」的展开步骤后加 Reshuffle（或 GroupByKey 再展开）打断融合：并行度从 1000 个大块变成 10 亿条细粒度元素，代价是多一次 shuffle。"
+ },
+ "follow": {
+  "ask": "什么情况下加 Reshuffle 反而会让作业变慢？",
+  "over": ["rs"],
+  "overLab": "反效果",
+  "opts": [
+   {"text": "步骤不扩张数据（1:1 或在减少）、元素本来就多且均匀、或者单个元素很大时：重新分发的序列化、网络和 shuffle 存储成本超过它带来的并行收益", "tier": "great", "why": "Reshuffle 只在「元素少、展开多、下游重」时划算，其它时候是纯开销。"},
+   {"text": "Reshuffle 永远不会变慢，越多越好", "tier": "bad", "why": "每加一次就多一次完整的 shuffle IO，数据大时可能比计算还贵。"},
+   {"text": "worker 很多的时候", "tier": "good", "why": "worker 数不是关键，关键是数据有没有扩张、元素大不大。"}
+  ],
+  "after": {"set": {"rs": {"sub": "只放在 1→多 之后"}}},
+  "note": "数据没扩张、元素已均匀或单个元素很大时，Reshuffle 是纯开销。"
+ }
+},
+"rvos-09": {
+ "title": "PCollection 里直接放视频字节",
+ "hint": "每个元素约 2 GB，解码抽帧时约占 3 倍内存；每台 4 个线程同时处理。问号是你要算的峰值。",
+ "nodes": [
+  {"id": "in", "t": "blob", "label": "视频文件", "sub": "GCS · 每个约 2 GB", "x": 0, "y": 1},
+  {"id": "pc", "t": "queue", "label": "PCollection", "sub": "元素 = 原始字节", "x": 1, "y": 0, "info": {"why": "读进来就把整段视频字节塞进元素。", "trap": "大对象进 PCollection 会让 shuffle 和 checkpoint 也非常贵。"}},
+  {"id": "w", "t": "worker", "label": "Worker 15 GB", "sub": "4 线程 · 峰值 ? GB", "x": 3, "y": 1, "info": {"why": "4 vCPU / 15 GB，每台 4 个线程同时处理元素。", "num": "解码时约占元素大小的 3 倍内存。"}},
+  {"id": "out", "t": "blob", "label": "帧 / 特征", "x": 4, "y": 3}
+ ],
+ "edges": [
+  {"a": "in", "b": "pc", "lab": "整段读进内存", "hot": true},
+  {"a": "pc", "b": "w", "lab": "4 个元素同时解码", "hot": true, "bad": true},
+  {"a": "w", "b": "out"}
+ ],
+ "after": {
+  "title": "元素里只放引用，分段处理",
+  "set": {
+   "w": {"sub": "原来 4 × 6 = 24 GB > 15 GB", "info": {"why": "每个元素 2 GB × 3 = 6 GB，4 个线程同时就是 24 GB，必然 OOM。", "trap": "只算 2 × 4 = 8 GB 会以为不会爆。"}},
+   "pc": {"sub": "只放 gs:// URI + 元数据", "info": {"why": "处理时再流式读取、分段解码；shuffle 的数据量也一下子小了。"}}
+  },
+  "eset": {"in>pc": {"lab": "只传路径"}, "pc>w": {"lab": "按 30 秒一段流式解码", "bad": false}},
+  "note": "2 GB × 3 × 4 线程 = 24 GB，远超 15 GB。修法：PCollection 只放 URI，处理时流式/分段解码；或降低每台并发、换 highmem；或把大文件切成 30 秒的片段作为元素。"
+ },
+ "follow": {
+  "ask": "改成每台 1 个线程后不 OOM 了，但 CPU 只用了 25%。怎么把利用率提上去？",
+  "over": ["w"],
+  "overLab": "CPU 25%",
+  "opts": [
+   {"text": "把视频切成 30 秒左右的片段作为元素，每个片段解码只要几百 MB，就能放心开回 4 个线程；或者让 ffmpeg 这类原生解码器在一个元素内部多线程跑", "tier": "great", "why": "根子是单元素太大；元素变小后，内存和并发可以同时兼顾。"},
+   {"text": "把线程开回 4 个，祈祷不 OOM", "tier": "bad", "why": "24 GB 的峰值没变，还是会爆。"},
+   {"text": "换 highmem-4（26 GB）再开 4 线程", "tier": "good", "why": "24 GB 勉强装下，但没有余量、每台更贵，视频再大一点又爆。"}
+  ],
+  "after": {"set": {"pc": {"sub": "元素 = 30 秒片段"}, "w": {"sub": "4 线程 · 每段几百 MB"}}},
+  "note": "切成 30 秒片段当元素，每段几百 MB，4 线程既不 OOM 又跑满 CPU。"
+ }
+},
+"rvos-10": {
+ "title": "要多少 worker？OOM 了怎么办？",
+ "hint": "两个子问题。图上的问号是你要给出的估算。",
+ "nodes": [
+  {"id": "in", "t": "blob", "label": "输入", "sub": "每天约 330 GB 压缩", "x": 0, "y": 1},
+  {"id": "w", "t": "worker", "label": "Dataflow worker", "sub": "单台约 50 MB/s", "n": "× ?", "x": 2, "y": 1, "info": {"why": "按吞吐估台数。", "num": "要求 1 小时内跑完。"}},
+  {"id": "out", "t": "blob", "label": "输出", "x": 4, "y": 1},
+  {"id": "oom", "t": "counter", "label": "OOM 告警", "sub": "然后呢？", "x": 2, "y": 3}
+ ],
+ "edges": [
+  {"a": "in", "b": "w", "lab": "? worker·小时", "hot": true},
+  {"a": "w", "b": "out", "hot": true},
+  {"a": "w", "b": "oom", "lab": "被 OOM kill", "dash": true}
+ ],
+ "after": {
+  "title": "按吞吐估台数，按曲线修 OOM",
+  "set": {
+   "w": {"n": "×5–6 · 上限 10", "info": {"why": "330 GB ÷ 50 MB/s ≈ 6,600 秒 ≈ 2 worker·小时；1 小时内跑完理论 2 台，留 2–3 倍余量开 5–6 台，autoscaling 上限 10。"}},
+   "oom": {"label": "OOM 诊断", "sub": "哪个 stage · 曲线形状", "info": {"why": "一开始就高：大 side input 每进程一份、单个大对象 → highmem、减进程、side input 改 join、只传引用。越跑越高：热 key 攒值、代码累积 → 加盐、分批。"}}
+  },
+  "eset": {"in>w": {"lab": "约 2 worker·小时"}, "w>oom": {"lab": "先诊断再修", "dash": false}},
+  "note": "330 GB ÷ 50 MB/s ≈ 2 worker·小时，1 小时内跑完开 5–6 台、上限 10；OOM 先看哪个 stage、曲线是一开始高还是越跑越高，再对应修。"
+ },
+ "follow": {
+  "ask": "OOM 之后 Dataflow 会自动重试那个 bundle，重试四次都失败了，作业挂了。你第一步做什么？",
+  "over": ["oom"],
+  "overLab": "挂了",
+  "opts": [
+   {"text": "先从日志里找出失败的那个 bundle 和元素（堆栈、key、元素大小），判断是不是每次都死在同一个元素上；是的话就是毒丸 / 超大元素 / 热 key，先把这类记录导到死信输出让作业跑完，再修根因", "tier": "great", "why": "同一个元素重试四次都死，说明问题是确定性的；先定位、隔离，不盲目重跑。"},
+   {"text": "直接重跑整个作业", "tier": "bad", "why": "确定性失败重跑多少次都一样，白白烧钱烧时间。"},
+   {"text": "全部换成 highmem 再重跑", "tier": "good", "why": "如果只是略超可能就过了，但不知道根因，大元素或热 key 照样会爆。"}
+  ],
+  "after": {
+   "add": [{"id": "dl", "t": "blob", "label": "死信输出", "sub": "超大 / 坏元素", "x": 4, "y": 3, "info": {"why": "先隔离让作业跑完，事后单独处理。"}}],
+   "addE": [{"a": "w", "b": "dl", "lab": "隔离坏元素"}]
+  },
+  "note": "先定位死在哪个元素，确定性失败就导到死信输出、让作业跑完，再修根因。"
+ }
+},
+"rvos-11": {
+ "title": "动态再平衡能拆什么",
+ "hint": "它把还没读完的输入切一半分给空闲的 worker。哪种拖尾它切不开？",
+ "nodes": [
+  {"id": "f", "t": "blob", "label": "可切分文件", "sub": "Parquet / 未压缩 CSV", "x": 0, "y": 0, "info": {"why": "按字节范围读，可以从中间切开。"}},
+  {"id": "wa", "t": "worker", "label": "worker A", "sub": "手上范围大 / 机器慢", "x": 2, "y": 0},
+  {"id": "wb", "t": "worker", "label": "worker B", "sub": "空闲", "x": 4, "y": 0},
+  {"id": "gbk", "t": "worker", "label": "GroupByKey 后", "sub": "一个 key 带 25%", "x": 2, "y": 2, "info": {"why": "同一个 key 的所有值必须在一起处理。"}}
+ ],
+ "edges": [
+  {"a": "f", "b": "wa", "lab": "剩余字节范围", "hot": true},
+  {"a": "wa", "b": "wb", "lab": "能分走一半吗？", "dash": true},
+  {"a": "f", "b": "gbk", "lab": "分组"},
+  {"a": "gbk", "b": "wb", "lab": "能拆吗？", "dash": true}
+ ],
+ "after": {
+  "title": "切得开字节范围，切不开单个 key",
+  "set": {"wb": {"sub": "分走后半段字节范围"}, "gbk": {"sub": "切不开 → 只能加盐 / fanout"}},
+  "eset": {"wa>wb": {"lab": "切一半给 B", "dash": false, "hot": true}, "gbk>wb": {"lab": "分不出去", "bad": true}},
+  "note": "选 b：动态再平衡切的是可切分输入的字节范围（a、c、d 都能缓解）；GroupByKey 后单个 key 的值切不开，只能加盐 / fanout。"
+ }
+}
+}
+}

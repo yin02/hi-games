@@ -327,5 +327,137 @@
    "pushback": "共用一份代码时，实时那边的外部调用在回填时会被打爆，怎么办？",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "rvpp-sb1",
+   "kind": "batch",
+   "title": "面试官的痛点：1 TB 跑了一整天",
+   "brief": "面试官快结束时说：「我们处理 1 TB 要跑将近一天。前两个小时 94% 就处理完了，剩下的只有一个 worker 在跑，原来的 50 个都闲着。」你追问后得知：每一行都要同步调一次客户属性服务补字段，最大的那个 customer_id 占 6% 的数据。现在就当场诊断，把它调到 2 小时内、单次不超过 $6。",
+   "facts": [
+    "每天 1 TB，50 个 worker × 4 线程",
+    "SLA 2 小时，单次预算 $6",
+    "每行约 4 KB、同步调一次客户属性服务约 5 ms：单线程只有约 0.8 MB/s；不调服务时纯计算约 8 MB/s",
+    "客户属性表 5 GB，可以作为 side input 每个 worker 装一份；每个线程处理任务约占 2 GB",
+    "客户属性服务是线上服务，限流约 2,000 QPS",
+    "最大的 customer_id 占 6% 的数据，按 customer_id 分组聚合"
+   ],
+   "source": "GCS · 事件 Parquet",
+   "sink": "客户特征表",
+   "dataTB": 1,
+   "slaH": 2,
+   "budget": 6,
+   "workers": {
+    "n": 50,
+    "min": 1,
+    "max": 400,
+    "thr": 0.8
+   },
+   "machines": [
+    {
+     "id": "std4",
+     "label": "n2-standard-4 · 4 vCPU · 16 GB",
+     "mem": 16,
+     "vcpu": 4,
+     "price": 0.19
+    },
+    {
+     "id": "hm4",
+     "label": "n2-highmem-4 · 4 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 4,
+     "price": 0.26
+    },
+    {
+     "id": "std8",
+     "label": "n2-standard-8 · 8 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 8,
+     "price": 0.39
+    }
+   ],
+   "machine": "std4",
+   "threads": {
+    "v": 4,
+    "opts": [
+     1,
+     2,
+     4,
+     8
+    ]
+   },
+   "sideGB": 0.5,
+   "taskGB": 2,
+   "hotShare": 0.06,
+   "upgrades": [
+    {
+     "id": "rebalance",
+     "label": "打开动态工作再平衡",
+     "desc": "把还没处理完的文件 / 范围拆给空闲 worker",
+     "timeX": 0.95
+    },
+    {
+     "id": "batchrpc",
+     "label": "服务调用改成批量 + 异步：每 200 行一次请求，一个线程同时挂 8 个",
+     "desc": "调用次数降 200 倍，等待时间被重叠掉",
+     "set": {
+      "thr": 5
+     },
+     "excl": [
+      "side",
+      "conc"
+     ]
+    },
+    {
+     "id": "side",
+     "label": "客户属性表作为 side input 广播，不再调服务",
+     "desc": "每个 worker 装一份 5 GB，本地查",
+     "set": {
+      "thr": 8,
+      "sideGB": 5
+     },
+     "excl": [
+      "batchrpc",
+      "conc"
+     ]
+    },
+    {
+     "id": "conc",
+     "label": "每个线程开 16 个并发连接去调客户属性服务",
+     "desc": "代码几乎不用改",
+     "set": {
+      "thr": 4
+     },
+     "excl": [
+      "batchrpc",
+      "side"
+     ],
+     "risk": "并发翻 16 倍全打到线上客户属性服务，远超它 2,000 QPS 的限流，会把线上服务打挂"
+    },
+    {
+     "id": "salt",
+     "label": "热 customer_id 加盐拆成 64 份，两阶段聚合",
+     "desc": "先按 key+盐 局部聚合，再按 key 合并",
+     "set": {
+      "hotShare": 0.0005
+     },
+     "timeX": 1.04
+    }
+   ],
+   "rubric": {
+    "answer": "先诊断，不是先加机器。①每 worker 的吞吐：1 TB ÷ 50 worker 跑一天，每个 worker 不到 1 MB/s，常规转换应该每线程几十 MB/s，说明瓶颈不是算力，是每行同步调服务（4 KB ÷ 5 ms ≈ 0.8 MB/s）。②拖尾：最大的 customer_id 占 6% = 60 GB，只能由一个线程处理，0.8 MB/s 要约 21 小时——这就是「只剩一个 worker」。动态再平衡只能拆文件和范围，拆不开同一个 key 的分组，没用。修法：把维表作为 side input 广播（每线程 8 MB/s），或者批量 + 异步调用（约 5 MB/s）；不能直接开 16 倍并发去打线上服务。side input 要注意内存：5 GB + 4 线程 × 2 GB = 13 GB，超过 16 GB 机器可用的约 12.8 GB，所以换 n2-highmem-4 或减线程。热 key 加盐拆 64 份两阶段聚合：60 GB 拆开后拖尾只剩几分钟；不加盐的话即使 8 MB/s 也要约 2.1 小时，超过 SLA。最终约 6 个 n2-highmem-4 × 4 线程 + side input + 加盐，约 1.6 小时、不到 $3；或者约 10 个 n2-standard-4 + 批量调用 + 加盐，约 1.6 小时、约 $3。只加盐不改调用方式，要五十多个 worker、约 $18，超预算。反问可以接：「你们拖尾时有没有看过最后那个 worker 在处理哪个 key？」",
+    "must": [
+     "从每 worker 吞吐不到 1 MB/s 诊断出瓶颈是逐行同步调服务，不是算力",
+     "算出热 key 60 GB 单线程要十几个小时，说明再平衡 / 加 worker 解决不了，用加盐两阶段聚合",
+     "用 side input 或批量异步调用提高单线程吞吐，并算出 side input 的内存（5 GB + 线程 × 2 GB）是否放得下",
+     "不靠暴力加并发去打线上服务"
+    ],
+    "traps": [
+     "开更多并发直接打线上客户属性服务",
+     "只说加 worker / 打开再平衡",
+     "接完痛点转去问团队氛围"
+    ]
+   }
+  }
  ]
 }

@@ -1,0 +1,73 @@
+{
+ "chapter": "sd__patterns__large-blobs",
+ "q": {
+  "blob-04": {
+   "title": "头像上传：客户端定 key，7 天有效，上传即公开",
+   "hint": "先在图上点出所有有问题的组件（不止一个），再写答案。点开它们看签名里到底写了什么。",
+   "bad": ["api", "s3"],
+   "badWhy": "对：①上传服务签的 URL 用客户端给的 filename 当 key，同名就互相覆盖，恶意用户能覆盖别人的文件；②签名里没有 content-length-range / content-type，拿头像 URL 能传 10 GB 视频或可执行文件；③有效期 7 天，泄露了谁都能用；④桶上传完立刻公开，恶意内容马上能传播。",
+   "alt": {
+    "c": "正常用户只是传了个头像。",
+    "att": "恶意用户总会有。问题是系统给了他什么能力？",
+    "view": "看头像的人没做错什么，但他们看到的东西没经过任何检查。"
+   },
+   "nodes": [
+    {"id": "c", "t": "client", "label": "用户", "sub": "filename=avatar.jpg", "x": 0, "y": 0.5,
+     "info": {"why": "传一张头像。"}},
+    {"id": "att", "t": "client", "label": "恶意用户", "sub": "也叫 avatar.jpg", "x": 0, "y": 2.6,
+     "info": {"why": "拿到一个签名 URL 就能做很多事。"}},
+    {"id": "api", "t": "api", "label": "上传服务", "sub": "签 PUT · 7 天", "x": 1.5, "y": 0,
+     "info": {"why": "签一个 PUT 到 s3://avatars/{filename} 的预签名 URL。", "trap": "key 由客户端决定；不限大小、不限类型；有效期 7 天。", "cap": "签名是内存里算 HMAC，不碰字节，本身很便宜。"}},
+    {"id": "s3", "t": "blob", "label": "avatars 桶", "sub": "公开读", "x": 2.5, "y": 1.6,
+     "info": {"why": "存头像。", "trap": "上传完立刻是公开地址，没有扫描、没有校验。"}},
+    {"id": "view", "t": "client", "label": "所有访客", "sub": "永久公开链接", "x": 4, "y": 1.6,
+     "info": {"why": "看别人的头像。"}}
+   ],
+   "edges": [
+    {"a": "c", "b": "api", "lab": "给我 avatar.jpg 的 URL", "hot": true},
+    {"a": "c", "b": "s3", "lab": "PUT avatars/avatar.jpg", "hot": true},
+    {"a": "att", "b": "s3", "lab": "同 key 覆盖 / 传 10 GB", "hot": true, "bad": true, "info": "同名覆盖别人的头像；没有大小限制，存储费用被刷爆。"},
+    {"a": "s3", "b": "view", "lab": "上传完立即公开", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "服务器定 key + 签名带条件 + 隔离扫描后再公开",
+    "set": {
+     "api": {"sub": "服务器生成 key · 15 分钟", "info": {"why": "key = uploads/{userId}/{时间}/{uuid}，客户端改不了；签名带 content-length-range ≤ 5 MB、content-type = image/*，有效期 15 分钟。", "cap": "签名是内存里算 HMAC，不碰字节。"}},
+     "s3": {"label": "隔离桶", "sub": "私有 · 待扫描", "info": {"why": "上传先落在私有的隔离桶，状态 pending。"}},
+     "att": {"sub": "覆盖不了 · 超限被拒"},
+     "view": {"sub": "CDN 签名 URL"}
+    },
+    "eset": {
+     "c>api": {"lab": "要上传 URL"},
+     "c>s3": {"lab": "PUT uploads/{uid}/{uuid}"},
+     "att>s3": {"lab": "签名条件不符 → 403", "bad": false, "dash": true, "hot": false}
+    },
+    "drop": ["s3>view"],
+    "add": [
+     {"id": "scan", "t": "worker", "label": "扫描/校验", "sub": "格式 · 尺寸 · 内容审核", "x": 2.5, "y": 3,
+      "info": {"why": "上传事件触发：校验真实格式、重新编码、内容审核，通过才放行。", "num": "通常几秒到几分钟。"}},
+     {"id": "pub", "t": "blob", "label": "公开桶", "sub": "状态 = 可用", "x": 4, "y": 3,
+      "info": {"why": "扫描通过的文件移到这里，元数据状态改成可用。"}}
+    ],
+    "addE": [
+     {"a": "s3", "b": "scan", "lab": "上传事件", "hot": true},
+     {"a": "scan", "b": "pub", "lab": "通过才移过去", "hot": true},
+     {"a": "pub", "b": "view", "lab": "限时签名 URL", "hot": true}
+    ],
+    "note": "key 由服务器生成（带 userId + uuid）；签名限制大小、类型，有效期 15 分钟；先进私有隔离桶扫描，通过后才移到公开位置，下载走 CDN 限时签名。"
+   },
+   "follow": {
+    "ask": "隔离扫描要几秒到几分钟，用户想马上看到自己的新头像怎么办？",
+    "over": ["scan"],
+    "overLab": "要等",
+    "opts": [
+     {"text": "客户端先在本地显示自己选的图（乐观 UI），或给本人发一个指向隔离桶的短期签名 URL，只有本人可见；扫描通过后才对其他人生效，失败就回退旧头像并提示", "tier": "great", "why": "本人立刻看到，其他人看到的永远是扫描过的版本，安全和体验都不牺牲。"},
+     {"text": "跳过扫描，先公开，事后再扫", "tier": "bad", "why": "恶意内容在扫描完成前已经被所有人看到、被缓存到 CDN 上。"},
+     {"text": "上传后让用户等着，页面转圈直到扫描完成", "tier": "good", "why": "安全，但扫描慢的时候用户要等几分钟，体验差。"}
+    ],
+    "after": {"set": {"c": {"sub": "本地预览 · 仅自己可见"}}},
+    "note": "乐观 UI：本人先看到本地预览（或隔离桶的短期链接），扫描通过后才对所有人生效。"
+   }
+  }
+ }
+}

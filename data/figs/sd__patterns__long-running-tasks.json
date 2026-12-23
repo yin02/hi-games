@@ -1,0 +1,394 @@
+{
+ "chapter": "sd__patterns__long-running-tasks",
+ "q": {
+  "lrtk-02": {
+   "title": "45 秒的报告塞在一个请求里",
+   "bad": [
+    "api"
+   ],
+   "badWhy": "对：API 在请求里同步干 45 秒的重活。LB 30 秒就超时，用户拿到 504；没有进度反馈，用户约 30 秒后再点一次，重复生成；45 秒占着线程和 CPU，并发一高普通请求也被拖死。",
+   "alt": {
+    "lb": "30 秒超时是合理的保护；调到 120 秒只是把问题藏起来。",
+    "pg": "聚合几百万行本来就要几十秒，问题是在哪儿做。",
+    "u": "用户点按钮没错。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "点「生成报告」",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "sub": "超时 30 秒",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "API",
+     "sub": "同步生成 45 秒",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "trap": "查多张表、聚合几百万行、画图、生成 PDF 全在请求里。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "几百万行",
+     "x": 4,
+     "y": 3
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "lb",
+     "lab": "POST /reports",
+     "hot": true
+    },
+    {
+     "a": "lb",
+     "b": "api",
+     "lab": "等 45 秒",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "api",
+     "b": "pg",
+     "lab": "聚合"
+    },
+    {
+     "a": "lb",
+     "b": "u",
+     "lab": "30 秒 → 504",
+     "bad": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户点生成"
+    },
+    {
+     "at": "lb",
+     "ms": 5,
+     "note": "转给 API"
+    },
+    {
+     "at": "api",
+     "ms": 30000,
+     "note": "API 查表聚合画图，30 秒时还没做完"
+    },
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "LB 超时返回 504；用户再点一次，又一个 45 秒的任务开始"
+    }
+   ],
+   "after": {
+    "title": "入队 + 立即返回 jobId + worker 生成",
+    "set": {
+     "api": {
+      "sub": "建 job · 立即返回 jobId",
+      "info": {
+       "why": "校验后在库里建 job（pending），把 jobId 推进队列，几十毫秒内返回。",
+       "trap": "提交接口加幂等键，防重复点击产生多个任务。"
+      }
+     }
+    },
+    "eset": {
+     "lb>api": {
+      "lab": "约 50 ms 返回 jobId",
+      "bad": false
+     },
+     "lb>u": {
+      "lab": "202 + jobId",
+      "bad": false
+     }
+    },
+    "add": [
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "任务队列",
+      "sub": "jobId",
+      "x": 3,
+      "y": 3
+     },
+     {
+      "id": "wk",
+      "t": "worker",
+      "label": "报告 worker",
+      "sub": "生成 PDF 约 45 秒",
+      "x": 2,
+      "y": 3
+     },
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3",
+      "sub": "PDF",
+      "x": 1,
+      "y": 3
+     }
+    ],
+    "addE": [
+     {
+      "a": "api",
+      "b": "q",
+      "lab": "推 jobId",
+      "hot": true
+     },
+     {
+      "a": "q",
+      "b": "wk",
+      "lab": "取任务"
+     },
+     {
+      "a": "wk",
+      "b": "s3",
+      "lab": "存 PDF · 标 completed"
+     },
+     {
+      "a": "wk",
+      "b": "pg",
+      "lab": "聚合"
+     }
+    ],
+    "drop": [
+     "api>pg"
+    ],
+    "note": "API 建 job、入队、立刻返回 jobId；worker 生成 PDF 存 S3 并更新状态；客户端轮询状态或收 WebSocket/邮件通知。只调大超时解决不了。"
+   },
+   "follow": {
+    "ask": "客户端怎么知道报告好了？轮询多久一次？",
+    "over": [
+     "api"
+    ],
+    "overLab": "好了吗",
+    "opts": [
+     {
+      "text": "拿到 jobId 后每 2–5 秒 GET /jobs/:id（可逐步退避），完成时状态里带 S3 预签名下载链接；任务常常要几分钟的，改 SSE/WebSocket 推送或发邮件",
+      "tier": "great",
+      "why": "按任务时长选通知方式：秒级到一分钟轮询最简单，更长就推送。"
+     },
+     {
+      "text": "每 100 ms 轮询一次，越快越好",
+      "tier": "bad",
+      "why": "45 秒的任务要轮询 450 次，绝大多数都是浪费。"
+     },
+     {
+      "text": "让用户过一会儿自己刷新页面",
+      "tier": "good",
+      "why": "能用，但用户不知道等多久，体验差。"
+     }
+    ],
+    "after": {
+     "set": {
+      "api": {
+       "sub": "GET /jobs/:id 轮询 2–5 秒"
+      }
+     }
+    },
+    "note": "每 2–5 秒轮询 job 状态，完成后给预签名下载链接；更长的任务用推送或邮件。"
+   }
+  },
+  "lrtk-05": {
+   "title": "连点三次 + worker 崩溃一次",
+   "bad": [
+    "api",
+    "wk"
+   ],
+   "badWhy": "对：提交端每次都新建 jobId，三次点击 = 三个任务、扣三次钱、三封邮件；执行端的副作用不可重入，worker 在标记完成前崩溃，任务重投后扣费和邮件又各做一遍。",
+   "alt": {
+    "q": "队列重投是「至少一次」的正常语义，问题是两端没做幂等。",
+    "pay": "支付方只是照着收到的请求扣款。",
+    "mail": "邮件服务只是照着收到的请求发信。",
+    "u": "网慢连点很正常。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "网慢连点 3 次",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "POST /exports",
+     "sub": "每次新 jobId",
+     "x": 1,
+     "y": 0
+    },
+    {
+     "id": "q",
+     "t": "queue",
+     "label": "任务队列",
+     "sub": "至少一次投递",
+     "x": 1,
+     "y": 2
+    },
+    {
+     "id": "wk",
+     "t": "worker",
+     "label": "导出 worker",
+     "sub": "PDF → 扣费 → 邮件 → 标完成",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "发完邮件、标完成之前崩溃，重投后全部重来。"
+     }
+    },
+    {
+     "id": "pay",
+     "t": "api",
+     "label": "支付方",
+     "sub": "扣了 4 次",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "mail",
+     "t": "api",
+     "label": "邮件服务",
+     "sub": "发了 4 封",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "×3",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "api",
+     "b": "q",
+     "lab": "3 个 job"
+    },
+    {
+     "a": "q",
+     "b": "wk",
+     "lab": "崩溃后重投",
+     "hot": true
+    },
+    {
+     "a": "wk",
+     "b": "pay",
+     "lab": "扣导出费",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "wk",
+     "b": "mail",
+     "lab": "发邮件",
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "提交端幂等键 + 执行端每步可重入",
+    "set": {
+     "api": {
+      "sub": "幂等键 → 已有就返回原 jobId",
+      "info": {
+       "why": "键 = userId + 操作 + 按时间窗口取整的时间戳，或客户端生成的请求 ID；提交前查是否已有 job。"
+      }
+     },
+     "wk": {
+      "sub": "每步记完成 · 可重入"
+     },
+     "pay": {
+      "sub": "带幂等键 · 只扣一次"
+     },
+     "mail": {
+      "sub": "已发就跳过 · 一封"
+     }
+    },
+    "eset": {
+     "u>api": {
+      "lab": "×3 → 同一个 jobId",
+      "bad": false
+     },
+     "api>q": {
+      "lab": "1 个 job"
+     },
+     "wk>pay": {
+      "lab": "Idempotency-Key",
+      "bad": false
+     },
+     "wk>mail": {
+      "lab": "先查是否已发",
+      "bad": false
+     }
+    },
+    "note": "提交端用幂等键去重、已存在就返回原 jobId；执行端每个副作用步骤可重入：扣费带幂等键、发邮件前查已发送记录。前端置灰挡不住。"
+   },
+   "follow": {
+    "ask": "幂等键存在哪？存多久？",
+    "over": [
+     "api"
+    ],
+    "overLab": "存哪",
+    "opts": [
+     {
+      "text": "存在 jobs 表上做唯一索引（和建 job 同一事务），或 Redis SET NX 带 TTL；保留时长至少覆盖想去重的时间窗口和客户端重试窗口，比如 24 小时",
+      "tier": "great",
+      "why": "和建 job 原子地一起写才不会两个请求都查到「不存在」；保留期由业务去重窗口决定。"
+     },
+     {
+      "text": "存在客户端 localStorage",
+      "tier": "bad",
+      "why": "换设备、清缓存、并发请求都绕过去了。"
+     },
+     {
+      "text": "永久保存",
+      "tier": "good",
+      "why": "安全，但表无限增长；按窗口过期就够了。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "jobs",
+       "t": "db",
+       "label": "jobs 表",
+       "sub": "唯一 (幂等键) · 留 24 小时",
+       "x": 2,
+       "y": 3,
+       "info": {
+        "why": "建 job 与幂等键同一事务写入。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "api",
+       "b": "jobs",
+       "lab": "INSERT … ON CONFLICT"
+      }
+     ]
+    },
+    "note": "幂等键作为 jobs 表唯一索引、同一事务写入，保留约 24 小时。"
+   }
+  }
+ }
+}

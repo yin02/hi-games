@@ -1,0 +1,1405 @@
+{
+ "chapter": "sd__problem-breakdowns__strava",
+ "q": {
+  "strava-04": {
+   "title": "一个活动的一生：开始、记录、结束、被好友看到",
+   "hint": "点连线看每一步请求带什么。答完题会把接口名补上。",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "跑者 App",
+     "sub": "开始 / 暂停 / 结束",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API 网关",
+     "sub": "鉴权",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "n": "×N",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "管活动的创建、状态变化和查询。",
+      "num": "平时 10 万人同时在跑，高峰 1,000 万。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "活动库",
+     "sub": "Activity · Route",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "活动元数据约 100 B，路线一条约 15 KB。",
+      "trap": "列表如果把路线一起返回，一页 20 条就是几百 KB。"
+     }
+    },
+    {
+     "id": "fr",
+     "t": "client",
+     "label": "好友",
+     "sub": "刷好友动态",
+     "x": 0,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "gw",
+     "lab": "HTTPS",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "as",
+     "lab": "创建 / 改状态 / 加点",
+     "hot": true,
+     "info": "状态：STARTED → PAUSED → COMPLETE。"
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "写活动",
+     "hot": true
+    },
+    {
+     "a": "fr",
+     "b": "gw",
+     "lab": "看列表 / 看详情",
+     "info": "分享给好友要不要单独一个接口？"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "eset": {
+     "gw>as": {
+      "lab": "POST · PATCH /activities",
+      "info": "POST /activities {type} 创建；PATCH /activities/:id {state: STARTED|PAUSED|COMPLETE} 改状态；POST /activities/:id/routes {location} 加点（后面会被本地记录替代）。"
+     },
+     "fr>gw": {
+      "lab": "GET /activities?mode=FRIENDS",
+      "info": "GET /activities?mode=USER|FRIENDS&page&pageSize → Partial<Activity>[]（只有距离、用时、日期）；GET /activities/:id → 完整活动含路线。"
+     }
+    },
+    "set": {
+     "db": {
+      "sub": "状态 = COMPLETE 才对好友可见"
+     }
+    },
+    "note": "分享是保存的副作用：PATCH 成 COMPLETE 就对好友可见，不需要单独接口；列表只回摘要，路线点进详情再取。"
+   },
+   "follow": {
+    "ask": "POST /routes 每 3 秒调用一次，这个接口在 1,000 万人同时跑的时候还留得住吗？",
+    "over": [
+     "as",
+     "db"
+    ],
+    "overLab": "写爆",
+    "opts": [
+     {
+      "text": "留不住：1,000 万 ÷ 3 秒是每秒几百万次写。改成手机本地记录、本地算距离，暂停或结束时一次上传整段轨迹",
+      "tier": "great",
+      "why": "距离和路线手机自己就能算，服务器只需要最终结果；请求降约 100 倍。"
+     },
+     {
+      "text": "给活动库多加几个分片",
+      "tier": "bad",
+      "why": "每片约 8,000 次/秒、最多 32 片，加满也只有约 26 万次/秒，差一个数量级。"
+     },
+     {
+      "text": "改成每 30 秒上报一次",
+      "tier": "good",
+      "why": "写入降 10 倍，但还是百万级的十分之一，而且离线时照样不行。"
+     }
+    ],
+    "after": {
+     "set": {
+      "app": {
+       "sub": "本地记录 · 结束一次上传"
+      }
+     },
+     "eset": {
+      "gw>as": {
+       "lab": "结束时上传整段轨迹"
+      }
+     }
+    },
+    "note": "去掉每 3 秒一次的 POST /routes：手机本地记录和计算，结束时一次上传，后端请求降约 100 倍。"
+   }
+  },
+  "strava-05": {
+   "title": "用时 = 结束时间 − 开始时间",
+   "hint": "跑 10 分钟、停 5 分钟、再跑 5 分钟。找出算错的那一环。",
+   "bad": [
+    "as"
+   ],
+   "badWhy": "对：计时只用了 startTimestamp 和结束时间，暂停期间时间照样在走。跑 10 + 停 5 + 跑 5，算出来 20 分钟，实际只运动了 15 分钟，多算 5 分钟。要改成记录每次状态变化的时间戳日志，把「运动中」的区间加起来。",
+   "alt": {
+    "app": "App 只是按按钮，问题出在用时怎么算。",
+    "db": "库里只存了一个 startTimestamp：存得太少是表现，算法是在哪儿写错的？"
+   },
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "跑者 App",
+     "sub": "开始 → 暂停 → 继续 → 结束",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "sub": "用时 = now − start",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "点结束时用当前时间减开始时间。",
+      "trap": "暂停和继续只改 state 字段，暂停的时间没有被扣掉。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Activity",
+     "sub": "startTimestamp · state",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "只有一个开始时间，多次暂停根本记不下来。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "as",
+     "lab": "PATCH state",
+     "hot": true,
+     "info": "10:00 开始，10:10 暂停，10:15 继续，10:20 结束。"
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "只改 state",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "app",
+     "lab": "用时 20 分钟",
+     "bad": true,
+     "info": "实际只跑了 15 分钟。"
+    }
+   ],
+   "after": {
+    "title": "状态 + 时间戳日志",
+    "set": {
+     "db": {
+      "sub": "+ 状态日志表",
+      "info": {
+       "why": "每次 STARTED/PAUSED/RESUMED/STOPPED 都记一条 (activityId, state, ts)。",
+       "num": "一次活动通常几条到几十条，很小。"
+      }
+     },
+     "as": {
+      "sub": "累加运动区间"
+     }
+    },
+    "eset": {
+     "as>db": {
+      "lab": "追加一条 (state, ts)"
+     },
+     "as>app": {
+      "lab": "运动 15 分 · 总 20 分",
+      "bad": false
+     }
+    },
+    "note": "存状态日志，结束时把每段「运动中」区间加起来：10 + 5 = 15 分钟；还能同时给出总时间、在哪里停了多久。"
+   },
+   "follow": {
+    "ask": "这些时间戳用手机时间还是服务器时间？离线时呢？",
+    "over": [
+     "app"
+    ],
+    "overLab": "时钟",
+    "opts": [
+     {
+      "text": "用手机的单调时钟记每段时长（不受改系统时间影响），墙上时间只用来标日期；离线时照样记，上传时服务器只做合理性校验",
+      "tier": "great",
+      "why": "用时要的是两次事件之间的差，单调时钟最准；离线时服务器根本不在场，只能信设备再加校验。"
+     },
+     {
+      "text": "全部用服务器时间",
+      "tier": "bad",
+      "why": "离线时根本连不上服务器；有网时网络延迟也会让每次按键的时间偏几百毫秒。"
+     },
+     {
+      "text": "用手机墙上时间",
+      "tier": "good",
+      "why": "大多数时候没问题，但用户改时区或系统时间时会算出负数或超长用时。"
+     }
+    ],
+    "after": {
+     "set": {
+      "app": {
+       "sub": "单调时钟记时长"
+      }
+     }
+    },
+    "note": "时长用手机单调时钟，墙上时间只标日期；离线照记，服务器做合理性校验。"
+   }
+  },
+  "strava-06": {
+   "title": "每 3 秒一个 GPS 点打到服务器",
+   "hint": "图上的问号是你要算的数。答完题会填上，并给出改法。",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "1,000 万跑者",
+     "sub": "每 3 秒一个点",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "高峰同时进行的活动数。"
+     }
+    },
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "sub": "Haversine 算距离",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "收点、写库、算距离。",
+      "trap": "距离和路线手机自己就能算。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Route 表",
+     "sub": "一行一个点",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "每个分片约 8,000 次写/秒，最多 32 片。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "lb",
+     "lab": "POST /routes",
+     "hot": true
+    },
+    {
+     "a": "lb",
+     "b": "as",
+     "lab": "? 次/s",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "? 次写/s",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "本地记录，结束一次上传",
+    "set": {
+     "app": {
+      "sub": "本地记点 · 本地算距离",
+      "info": {
+       "why": "距离、用时、路线都在手机上算和显示，定期落到本地存储。",
+       "num": "30 分钟活动从约 600 次请求变成约 1 次。"
+      }
+     },
+     "db": {
+      "sub": "一次写整段轨迹"
+     }
+    },
+    "eset": {
+     "app>lb": {
+      "lab": "结束时上传整段"
+     },
+     "lb>as": {
+      "lab": "约 5,500 次/s"
+     },
+     "as>db": {
+      "lab": "约 5,500 次写/s",
+      "bad": false
+     }
+    },
+    "note": "1,000 万 ÷ 3 ≈ 330 万次写/秒，任何库都吃不消。改成手机本地记录、结束时一次上传：约 1,000 万 ÷ 1,800 秒 ≈ 5,500 次/秒，降约 100 倍以上。"
+   },
+   "follow": {
+    "ask": "本地记录以后，手机没电关机了，轨迹会丢多少？",
+    "over": [
+     "app"
+    ],
+    "overLab": "关机",
+    "opts": [
+     {
+      "text": "内存缓冲每约 10 秒落一次本地存储（SQLite / Room / Core Data），重开 App 先恢复；最坏丢最近约 10 秒",
+      "tier": "great",
+      "why": "落盘间隔就是最坏丢失量，10 秒在电量和数据安全之间是合理的折中。"
+     },
+     {
+      "text": "只放内存，结束时一起传",
+      "tier": "bad",
+      "why": "关机或 App 被杀，整段轨迹全丢。"
+     },
+     {
+      "text": "每个点都立刻写本地存储",
+      "tier": "good",
+      "why": "最多丢 3 秒，但频繁写闪存更耗电。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "disk",
+       "t": "fs",
+       "label": "本地存储",
+       "sub": "每 10 秒落盘",
+       "x": 0,
+       "y": 2,
+       "info": {
+        "why": "重开 App 先从这里恢复。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "app",
+       "b": "disk",
+       "lab": "每 10 秒",
+       "dash": true
+      }
+     ]
+    },
+    "note": "每 10 秒落盘一次，重启恢复，最坏丢 10 秒。"
+   }
+  },
+  "strava-07": {
+   "title": "看自己和好友的已完成活动",
+   "hint": "两种 mode：只看我的、看好友的。点 Friend 表想想它的主键。",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "App",
+     "sub": "mode=USER / FRIENDS",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "sub": "查列表",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "fr",
+     "t": "db",
+     "label": "Friend 表",
+     "sub": "userId · friendId",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "好友关系是双向的。",
+      "trap": "只存一行 A→B，查「谁是我好友」要两个方向都扫。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Activity 表",
+     "sub": "摘要 + 路线",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "why": "路线一条约 15 KB。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "as",
+     "lab": "看列表",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "fr",
+     "lab": "我的好友是谁？",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "取已完成活动",
+     "hot": true,
+     "info": "一页 20 条，要不要把路线也带上？"
+    }
+   ],
+   "after": {
+    "title": "双向两行 + 列表 / 详情分开",
+    "set": {
+     "fr": {
+      "sub": "PK (userId, friendId)",
+      "info": {
+       "why": "加好友写两行 A→B、B→A；复合主键防重复，按 userId 前缀查我的好友很快。"
+      }
+     },
+     "db": {
+      "sub": "索引 (userId, state, completedAt)"
+     }
+    },
+    "eset": {
+     "as>fr": {
+      "lab": "WHERE userId = 我"
+     },
+     "as>db": {
+      "lab": "这些人 COMPLETE 的摘要",
+      "info": "列表只取距离、用时、日期；点进某条再 GET /activities/:id 取完整路线。"
+     }
+    },
+    "add": [
+     {
+      "id": "det",
+      "t": "api",
+      "label": "详情",
+      "sub": "GET /activities/:id",
+      "x": 1,
+      "y": 3,
+      "info": {
+       "why": "只有点进来才取约 15 KB 的路线。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "app",
+      "b": "det",
+      "lab": "点进一条"
+     }
+    ],
+    "note": "USER：按 userId + COMPLETE 分页；FRIENDS：先查好友 id 再取他们的已完成活动。Friend 表双向两行、复合主键；列表只给摘要，详情另取。"
+   },
+   "follow": {
+    "ask": "一个人有 5,000 个好友，FRIENDS 模式的查询会怎样？",
+    "over": [
+     "db"
+    ],
+    "overLab": "大 IN",
+    "opts": [
+     {
+      "text": "WHERE userId IN (5,000 个) 再按时间排序会很慢；改成写扩散：活动完成时写进每个好友的 feed 表（或 Redis 列表），读时直接按 feed 分页；超大号读时再合并",
+      "tier": "great",
+      "why": "和新闻流一样：普通用户写扩散读很快，好友极多的账号走读扩散，两者混合。"
+     },
+     {
+      "text": "没问题，数据库会优化 IN",
+      "tier": "bad",
+      "why": "5,000 个 userId 各自取最近活动再归并排序，每次刷新都是一次大查询。"
+     },
+     {
+      "text": "限制最多显示 100 个好友的活动",
+      "tier": "good",
+      "why": "能缓解，但等于改需求，用户会发现有好友的动态看不到。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "feed",
+       "t": "cache",
+       "label": "好友动态 feed",
+       "sub": "完成时写扩散",
+       "x": 4,
+       "y": 1,
+       "info": {
+        "why": "每人一个按时间排序的 feed，读时直接分页。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "as",
+       "b": "feed",
+       "lab": "按 feed 分页",
+       "hot": true
+      }
+     ]
+    },
+    "note": "活动完成时写进好友的 feed（写扩散），读时直接分页；好友特别多的账号读时合并。"
+   }
+  },
+  "strava-08": {
+   "title": "山里没信号跑了一小时",
+   "hint": "现在的方案依赖每 3 秒上报。点组件看断网时哪一环先失效。",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "跑者 App",
+     "sub": "山里 · 没信号",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "距离、配速要实时显示给自己看。"
+     }
+    },
+    {
+     "id": "net",
+     "t": "lb",
+     "label": "移动网络",
+     "sub": "断了",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "trap": "请求全部失败。"
+     }
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "sub": "收不到点",
+     "x": 3,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "活动库",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "net",
+     "lab": "每 3 秒上报",
+     "hot": true,
+     "bad": true,
+     "info": "一小时 1,200 个点，全部失败。"
+    },
+    {
+     "a": "net",
+     "b": "as",
+     "lab": "×",
+     "dash": true
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "写",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "本地缓冲 + 定期落盘 + 结束上传",
+    "add": [
+     {
+      "id": "disk",
+      "t": "fs",
+      "label": "本地存储",
+      "sub": "每 10 秒落盘",
+      "x": 0,
+      "y": 2,
+      "info": {
+       "why": "SQLite / Room / Core Data；App 重开先从这里恢复。",
+       "trap": "落盘间隔越短越耗电。"
+      }
+     },
+     {
+      "id": "mem",
+      "t": "cache",
+      "label": "内存缓冲",
+      "sub": "攒 GPS 点",
+      "x": 0,
+      "y": 0,
+      "info": {
+       "why": "本地实时算距离、配速。"
+      }
+     }
+    ],
+    "set": {
+     "app": {
+      "sub": "离线照常记录"
+     }
+    },
+    "eset": {
+     "app>net": {
+      "lab": "有网时上传 · 长活动分块",
+      "bad": false,
+      "hot": true
+     },
+     "net>as": {
+      "lab": "上传",
+      "dash": false
+     },
+     "as>db": {
+      "lab": "写入成功 → 回执",
+      "dash": false
+     }
+    },
+    "addE": [
+     {
+      "a": "mem",
+      "b": "app",
+      "lab": "实时统计"
+     },
+     {
+      "a": "app",
+      "b": "disk",
+      "lab": "每 10 秒",
+      "hot": true
+     }
+    ],
+    "note": "内存攒点、每 10 秒落盘、重启先恢复；有网且结束时上传（长活动分块），服务器确认后才删本地。最坏丢最近约 10 秒。"
+   },
+   "follow": {
+    "ask": "同一个活动的某个分块上传了两次，服务端怎么保证不重复？",
+    "over": [
+     "as"
+    ],
+    "overLab": "重复",
+    "opts": [
+     {
+      "text": "每个分块带 (activityId, chunkSeq)，服务端以它为唯一键 upsert；重复上传撞上唯一键直接返回成功",
+      "tier": "great",
+      "why": "幂等键让重试变得安全：客户端没收到回执就放心重传。"
+     },
+     {
+      "text": "客户端保证只传一次",
+      "tier": "bad",
+      "why": "网络超时时客户端不知道服务器是否收到，只能重传。"
+     },
+     {
+      "text": "服务端按 GPS 点的时间戳去重",
+      "tier": "good",
+      "why": "能去掉重复点，但要逐点比较，不如分块级唯一键便宜。"
+     }
+    ],
+    "after": {
+     "set": {
+      "db": {
+       "sub": "唯一键 (activityId, chunkSeq)"
+      }
+     }
+    },
+    "note": "分块带 (activityId, chunkSeq) 做唯一键 upsert，重传幂等。"
+   }
+  },
+  "strava-09": {
+   "title": "轨迹一年存多少",
+   "hint": "问号是你要估的数。答完题会填上，并给出存法。",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "1 亿日活",
+     "sub": "每人每天 1 次活动",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "sub": "结束时上传",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "hot",
+     "t": "db",
+     "label": "热存储",
+     "sub": "每条 ? KB",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "每条约 600 个点，每点 24 字节；元数据约 100 B。"
+     }
+    },
+    {
+     "id": "cold",
+     "t": "blob",
+     "label": "S3 归档",
+     "sub": "一年 ? TB",
+     "x": 3,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "as",
+     "lab": "每天 1 亿条",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "hot",
+     "lab": "写入 ? 条/s",
+     "hot": true
+    },
+    {
+     "a": "hot",
+     "b": "cold",
+     "lab": "多久后归档？",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "算出来：难的是存储成本，不是吞吐",
+    "set": {
+     "hot": {
+      "label": "活动库",
+      "sub": "约 15 KB/条 · 按完成时间分片",
+      "info": {
+       "why": "600 × 24 B ≈ 15 KB；最近几个月放快的存储。",
+       "cap": "写入平均约 1,200 条/秒，峰值几千，主流数据库都行。",
+       "trap": "全放热存储每片约 $1.5K/月，放不起一年的量。"
+      }
+     },
+     "cold": {
+      "sub": "约 550 TB/年 · 一年以上归档"
+     }
+    },
+    "eset": {
+     "as>hot": {
+      "lab": "平均约 1,200 条/s"
+     },
+     "hot>cold": {
+      "lab": "冷热分层",
+      "dash": false
+     }
+    },
+    "add": [
+     {
+      "id": "warm",
+      "t": "db",
+      "label": "温存储",
+      "sub": "3–12 个月 · 便宜",
+      "x": 4,
+      "y": 1,
+      "info": {
+       "why": "较少访问，换便宜的介质。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "hot",
+      "b": "warm",
+      "lab": "3 个月后"
+     },
+     {
+      "a": "warm",
+      "b": "cold",
+      "lab": "1 年后"
+     }
+    ],
+    "note": "15 KB × 365 亿条/年 ≈ 550 TB。写入只有约 1,200 条/秒；按完成时间分片 + 热/温/冷分层，一年以上归档到 S3。"
+   },
+   "follow": {
+    "ask": "按完成时间分片，最新的那个分片会不会成为写热点？",
+    "over": [
+     "hot"
+    ],
+    "overLab": "热点",
+    "opts": [
+     {
+      "text": "会：所有新写入都落在「本月」分片。用复合分片键 (时间桶, hash(activityId))，最新时间段内再按哈希分散到多个分片",
+      "tier": "great",
+      "why": "时间桶保证冷热分层和按时间归档，哈希把当期写入摊开。"
+     },
+     {
+      "text": "不会，写入才每秒一千多条",
+      "tier": "good",
+      "why": "平均确实不高，单片能扛；但峰值几千、再加读最近活动的压力，提前分散更稳。"
+     },
+     {
+      "text": "改成纯按 userId 分片",
+      "tier": "bad",
+      "why": "写热点没了，但冷热分层和按时间归档就做不了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "hot": {
+       "sub": "分片键 (月, hash(id))"
+      }
+     }
+    },
+    "note": "分片键用 (时间桶, hash(activityId))：按时间分层归档，当期写入按哈希分散。"
+   }
+  },
+  "strava-10": {
+   "title": "好友实时围观跑步",
+   "hint": "跑者的位置要出现在好友屏幕上。点组件想想：更新节奏是什么样的？",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "跑者",
+     "sub": "开启围观",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "只有开了围观的活动才需要上报位置。"
+     }
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "sub": "存最新位置",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "rc",
+     "t": "cache",
+     "label": "Redis",
+     "sub": "activityId → 最新位置",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "cap": "单实例约 10 万次/秒。"
+     }
+    },
+    {
+     "id": "fr",
+     "t": "client",
+     "label": "围观的好友",
+     "sub": "看位置在动",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "不需要秒级精度，几秒延迟可以接受。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "as",
+     "lab": "位置上报",
+     "hot": true,
+     "info": "下一点一定在几秒后到，节奏是可预测的。"
+    },
+    {
+     "a": "as",
+     "b": "rc",
+     "lab": "写最新位置"
+    },
+    {
+     "a": "as",
+     "b": "fr",
+     "lab": "怎么送到好友？",
+     "hot": true,
+     "info": "推送？轮询？P2P？"
+    }
+   ],
+   "after": {
+    "title": "周期上报 + 错开轮询 + 故意延迟",
+    "set": {
+     "app": {
+      "sub": "每 2–5 秒上报"
+     },
+     "fr": {
+      "sub": "同间隔轮询 · 插值动画",
+      "info": {
+       "why": "画面故意落后一两个周期，在两个点之间插值，人物连续移动，也吸收网络抖动。"
+      }
+     }
+    },
+    "eset": {
+     "app>as": {
+      "lab": "每 2–5 秒"
+     },
+     "as>fr": {
+      "lab": "好友按同样间隔轮询",
+      "info": "GET /activities/:id/live，错开几秒，读 Redis。"
+     }
+    },
+    "note": "更新节奏可预测、几秒延迟可接受，轮询就够，效率和推送差不多却简单得多；WebSocket + Pub/Sub 在这里是过度设计。"
+   },
+   "follow": {
+    "ask": "如果有个职业选手比赛时 50 万人同时围观，轮询还行吗？",
+    "over": [
+     "as",
+     "rc"
+    ],
+    "overLab": "热 key",
+    "opts": [
+     {
+      "text": "还用轮询，但让这个活动的位置走 CDN：每次上报后生成一份小 JSON，TTL 2 秒，50 万人读边缘缓存",
+      "tier": "great",
+      "why": "所有人看的是同一份数据，CDN 天然一对多；回源每 2 秒每个边缘一次。"
+     },
+     {
+      "text": "改成 WebSocket 推给 50 万人",
+      "tier": "good",
+      "why": "能做，但要维护 50 万连接和扇出，成本高得多，好处只是少 1–2 秒延迟。"
+     },
+     {
+      "text": "没问题，Redis 扛得住",
+      "tier": "bad",
+      "why": "50 万 ÷ 3 秒 ≈ 17 万次/秒全打在同一个 key 上，超过单实例。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "cdn",
+       "t": "cdn",
+       "label": "CDN",
+       "sub": "位置 JSON · TTL 2 秒",
+       "x": 3,
+       "y": 2,
+       "info": {
+        "why": "热门围观走边缘缓存。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "cdn",
+       "b": "fr",
+       "lab": "50 万人读边缘",
+       "hot": true
+      },
+      {
+       "a": "as",
+       "b": "cdn",
+       "lab": "回源"
+      }
+     ]
+    },
+    "note": "热门围观的位置做成 TTL 2 秒的小 JSON 走 CDN，Redis 和服务几乎没压力。"
+   }
+  },
+  "strava-11": {
+   "title": "按类型、距离、国家的排行榜",
+   "hint": "现在每次请求现算。点活动库看它每秒能扛几次。",
+   "nodes": [
+    {
+     "id": "app",
+     "t": "client",
+     "label": "App",
+     "sub": "看跑步榜 · 美国",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "排行榜服务",
+     "sub": "每次现算",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "活动库",
+     "sub": "几百亿条活动",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "activities JOIN users，GROUP BY userId 求总距离再排序。",
+      "cap": "现算一次要扫全部活动，库每秒只扛约 3 次。",
+      "trap": "越存越多，越来越慢。"
+     }
+    },
+    {
+     "id": "up",
+     "t": "api",
+     "label": "活动上传",
+     "sub": "每天 1 亿条",
+     "x": 3,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "as",
+     "lab": "GET 排行榜",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "JOIN + GROUP BY + 排序",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "up",
+     "b": "db",
+     "lab": "写活动"
+    }
+   ],
+   "after": {
+    "title": "写时增量更新 Redis sorted set",
+    "add": [
+     {
+      "id": "zs",
+      "t": "cache",
+      "label": "Redis ZSET",
+      "sub": "全局 + 每国一份",
+      "x": 1,
+      "y": 2,
+      "info": {
+       "why": "leaderboard:run:global、leaderboard:run:USA。",
+       "cap": "ZINCRBY / ZRANGE 都是 O(log N)，亚毫秒。",
+       "trap": "维度组合多了内存膨胀；和主库一致要靠重试/对账。"
+      }
+     }
+    ],
+    "drop": [
+     "as>db"
+    ],
+    "addE": [
+     {
+      "a": "up",
+      "b": "zs",
+      "lab": "ZINCRBY 全局 + 国家",
+      "hot": true,
+      "info": "活动保存成功后，给这个用户加上本次距离。"
+     },
+     {
+      "a": "as",
+      "b": "zs",
+      "lab": "ZREVRANGE 取 Top N",
+      "hot": true
+     }
+    ],
+    "note": "活动保存时对全局榜和国家榜各 ZINCRBY 一次，读时取 Top N，实时且是内存操作；时间范围榜另用时间 sorted set + hash + 短 TTL 缓存。"
+   },
+   "follow": {
+    "ask": "ZINCRBY 成功了但主库写失败（或反过来），怎么办？",
+    "over": [
+     "zs"
+    ],
+    "overLab": "不一致",
+    "opts": [
+     {
+      "text": "以主库为准：主库写成功后发事件（或 CDC），消费者带活动 ID 做幂等的 ZINCRBY；再定期从主库重算对账修正",
+      "tier": "great",
+      "why": "主库是真相来源，事件驱动保证最终一致，幂等防止重放时加两次，对账兜底。"
+     },
+     {
+      "text": "两边都写，失败了就算了",
+      "tier": "bad",
+      "why": "排行榜会慢慢漂离真实数据，而且永远修不回来。"
+     },
+     {
+      "text": "用分布式事务同时写两边",
+      "tier": "good",
+      "why": "能保证一致，但 Redis 不支持两阶段提交，代价和复杂度都太高。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "k",
+       "t": "queue",
+       "label": "活动完成事件",
+       "sub": "带 activityId 幂等",
+       "x": 2,
+       "y": 3,
+       "info": {
+        "why": "主库写成功才发；消费者记已处理的 activityId。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "k",
+       "b": "zs",
+       "lab": "幂等 ZINCRBY"
+      }
+     ]
+    },
+    "note": "主库为准，写成功后发事件，消费者幂等地 ZINCRBY；定期重算对账。"
+   }
+  },
+  "strava-12": {
+   "title": "排行榜放进 Redis 要多大内存",
+   "hint": "问号是你要估的数。答完题会填上。",
+   "nodes": [
+    {
+     "id": "as",
+     "t": "api",
+     "label": "排行榜服务",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "g",
+     "t": "cache",
+     "label": "全局跑步榜",
+     "sub": "1 亿条 · ? GB",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "每个条目约 100 字节（含跳表/哈希开销）。"
+     }
+    },
+    {
+     "id": "c",
+     "t": "cache",
+     "label": "国家榜合计",
+     "sub": "? GB",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "每人只属于一个国家。"
+     }
+    },
+    {
+     "id": "rd",
+     "t": "cache",
+     "label": "一台 Redis？",
+     "sub": "合计 ? GB",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "as",
+     "b": "g",
+     "lab": "ZRANGE",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "c",
+     "lab": "ZRANGE"
+    },
+    {
+     "a": "g",
+     "b": "rd",
+     "lab": "?",
+     "dash": true
+    },
+    {
+     "a": "c",
+     "b": "rd",
+     "lab": "?",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "算出来：放得下，但要小心维度",
+    "set": {
+     "g": {
+      "sub": "约 10 GB"
+     },
+     "c": {
+      "sub": "约 10 GB"
+     },
+     "rd": {
+      "label": "大内存 Redis",
+      "sub": "约 20 GB + 副本",
+      "info": {
+       "why": "1 亿 × 100 B ≈ 10 GB，国家榜再 10 GB，合计 20 GB；跑步/骑行分开翻倍到约 40 GB。",
+       "trap": "持久化和重启加载变慢；类型 × 国家 × 城市 × 时间一多就成倍膨胀。"
+      }
+     }
+    },
+    "eset": {
+     "g>rd": {
+      "lab": "约 10 GB",
+      "dash": false
+     },
+     "c>rd": {
+      "lab": "约 10 GB",
+      "dash": false
+     }
+    },
+    "add": [
+     {
+      "id": "rep",
+      "t": "cache",
+      "label": "副本",
+      "sub": "防宕机",
+      "x": 4,
+      "y": 2,
+      "info": {
+       "why": "主挂了自动切换。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "rd",
+      "b": "rep",
+      "lab": "复制"
+     }
+    ],
+    "note": "1 亿 × 100 B ≈ 10 GB，加国家榜约 20 GB；单台大内存 Redis 放得下，要配副本；冷门维度组合按需计算并短时缓存。"
+   },
+   "follow": {
+    "ask": "如果要加「最近 7 天」榜，每条活动都进 sorted set + hash，内存会怎么变？",
+    "over": [
+     "rd"
+    ],
+    "overLab": "膨胀",
+    "opts": [
+     {
+      "text": "7 天约 7 亿条活动 × 每条（ZSET 约 100 B + hash 约 100 B）≈ 140 GB，单台放不下；改成按天预聚合每人的距离（7 个按天的 ZSET，读时 ZUNIONSTORE 合并并短时缓存），约 7 × 10 GB",
+      "tier": "great",
+      "why": "按人按天聚合，条目数从活动数降到活跃人数；合并结果缓存几分钟。"
+     },
+     {
+      "text": "差不多，再加 10 GB",
+      "tier": "bad",
+      "why": "按活动存是按条数算的：每天 1 亿条 × 7 天，量级是现在的几倍到十几倍。"
+     },
+     {
+      "text": "最近 7 天榜改成每小时离线算一次",
+      "tier": "good",
+      "why": "能控内存，但排名延迟最多 1 小时。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "d7",
+       "t": "cache",
+       "label": "按天 ZSET × 7",
+       "sub": "读时合并 · 缓存 5 分钟",
+       "x": 2,
+       "y": 3,
+       "info": {
+        "why": "每天一个按人聚合的 ZSET，过期自动删。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "as",
+       "b": "d7",
+       "lab": "ZUNIONSTORE"
+      }
+     ]
+    },
+    "note": "按人按天预聚合，7 个日榜读时合并并缓存，内存约 70 GB，可分到多个实例。"
+   }
+  },
+  "strava-14": {
+   "title": "后端请求为什么少了两个数量级",
+   "hint": "左边是原来的上报方式，右边是本地记录。点连线看一次活动要发几次请求。",
+   "nodes": [
+    {
+     "id": "old",
+     "t": "client",
+     "label": "原来的 App",
+     "sub": "30 分钟活动",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "new",
+     "t": "client",
+     "label": "本地记录的 App",
+     "sub": "30 分钟活动",
+     "x": 0,
+     "y": 2,
+     "info": {
+      "why": "GPS 照样每 3 秒采一个点。"
+     }
+    },
+    {
+     "id": "as",
+     "t": "api",
+     "label": "Activity 服务",
+     "x": 3,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "活动库",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "old",
+     "b": "as",
+     "lab": "约 600 次请求",
+     "hot": true,
+     "info": "每 3 秒一个点，每个点一次 POST。"
+    },
+    {
+     "a": "new",
+     "b": "as",
+     "lab": "? 次请求",
+     "hot": true
+    },
+    {
+     "a": "as",
+     "b": "db",
+     "lab": "写"
+    }
+   ],
+   "after": {
+    "title": "采样没变，上报次数变了",
+    "eset": {
+     "new>as": {
+      "lab": "结束时 1 次（长活动分几块）",
+      "info": "点照样采，都攒在本地，暂停或结束时一次上传。"
+     }
+    },
+    "set": {
+     "new": {
+      "sub": "采样不变 · 上传 1–2 次"
+     }
+    },
+    "note": "GPS 采样频率没变，变的是上报次数：约 600 次请求变成 1–2 次，后端请求降约 100 倍以上。"
+   }
+  }
+ }
+}

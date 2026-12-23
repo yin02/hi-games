@@ -255,5 +255,211 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "ihpr-sb1",
+   "kind": "flow",
+   "title": "先自己做：Pastebin 被转上 HN",
+   "brief": "面试官（你给自己约的 45 分钟限时 mock）：设计 Pastebin。你先不看解析，10 分钟画出第一版：LB → Paste 服务 → Postgres，paste 正文直接存在 TEXT 列里。今天读峰值约 1,500/s；一个爆款 paste 被转上 Hacker News，加上自然增长，要扛住 ×20。改到能扛住、不超预算、没有单点；交卷后再对照解析，看自己漏了哪一步。",
+   "facts": [
+    "今天：读峰值约 1,500/s，新建约 15/s；目标 ×20（读约 3 万/s）",
+    "每天新建约 100 万个 paste，平均 20 KB、最大 10 MB，一年约 7 TB 正文",
+    "Postgres 读 20 KB 的 TEXT 行单实例约 4,000 次/s；正文挪走、只查元数据约 1.5 万次/s",
+    "paste 创建后不可修改（只会过期或被删），热门 paste 高度集中：CDN 命中约 85%",
+    "Paste 服务单台约 1,500 req/s",
+    "月预算 $8.4K（AWS 价）/ $8.4K（GCP 价）"
+   ],
+   "target": 20,
+   "budget": 8400,
+   "classes": [
+    {
+     "id": "read",
+     "label": "看 paste",
+     "rate": 1500,
+     "path": [
+      "users",
+      "cdn",
+      "lb",
+      "api",
+      "db",
+      "s3"
+     ]
+    },
+    {
+     "id": "write",
+     "label": "新建 paste",
+     "rate": 15,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "db",
+      "s3"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cdn",
+     "type": "cdn",
+     "label": "CDN（缓存 paste 页面）",
+     "x": 1,
+     "y": 0,
+     "off": true,
+     "hit": 0.85,
+     "cap": 100000000,
+     "n": 1,
+     "cost": 2500,
+     "note": "paste 不可变，按 pasteId 缓存；过期或删除时主动 purge，TTL 兜底",
+     "cost0": 2500,
+     "svc": "cdn",
+     "costG": 2500
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "LB",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 10,
+     "cost": 104,
+     "cost0": 250,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "Paste 服务",
+     "x": 3,
+     "y": 1,
+     "n": 2,
+     "cap": 1500,
+     "max": 40,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres",
+     "x": 4,
+     "y": 1,
+     "n": 1,
+     "cap": 4000,
+     "max": 1,
+     "cost": 770,
+     "capNote": "正文 20 KB 一行，读主要卡在 IO；一年 7 TB 正文还让备份和主备切换越来越慢",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "s3",
+     "type": "blob",
+     "label": "S3（paste 正文）",
+     "x": 5,
+     "y": 0,
+     "off": true,
+     "cap": 100000000,
+     "n": 1,
+     "ha": true,
+     "cost": 1500,
+     "note": "key = pasteId；存储约 $0.023/GB·月，再加 GET 请求费",
+     "cost0": 1500,
+     "svc": "blob",
+     "costG": 1500
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "s3",
+     "label": "正文放 S3，Postgres 只存元数据",
+     "desc": "库里只剩作者、过期时间、S3 key，一行几百字节",
+     "on": [
+      "s3"
+     ],
+     "set": {
+      "db": {
+       "cap": 15000,
+       "capNote": "只查元数据，单实例约 1.5 万次/s"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "cdn",
+     "label": "接 CDN 缓存 paste 页面",
+     "desc": "热门 paste 在边缘节点直接返回",
+     "on": [
+      "cdn"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到同步备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "shard",
+     "label": "Postgres 按 pasteId 分 32 片",
+     "desc": "数据量和读量一起摊开",
+     "set": {
+      "db": {
+       "max": 32,
+       "capNote": "每片约 4,000 次/s，正文还在库里"
+      }
+     },
+     "risk": "正文仍压在数据库里，7 TB/年照样涨；32 个分片的运维成本翻几十倍，而不可变的热门内容本该在 CDN 边缘就返回",
+     "cost0": 0
+    },
+    {
+     "id": "search",
+     "label": "加 Elasticsearch 做 paste 全文搜索",
+     "desc": "顺手把搜索也做了",
+     "cost": 2000,
+     "risk": "需求里没有搜索；面试时间花在它上面，核心的读路径还没扩",
+     "cost0": 2000,
+     "costG": 2000
+    }
+   ],
+   "rubric": {
+    "answer": "先算：×20 时读约 3 万/s，每次 20 KB，单库只扛 4,000/s，而且 7 TB/年的正文不该放在关系库里。两步：①正文搬到 S3，Postgres 只存元数据，单库能力从 4,000 涨到约 1.5 万/s；②paste 不可变、热点集中，接 CDN 命中 85%，回源只剩约 4,500/s 读 + 300/s 写 = 4,800/s，一台 Postgres（开主备防单点）足够，Paste 服务 4,800 ÷ 1,500 ≈ 4 台，LB 2 台。两步缺一不可：只上 CDN，4,800/s 压在存正文的库上（上限 4,000）；只上 S3，3 万/s 回源远超 1.5 万。总成本约 $6.3K（GCP 约 $6.3K），在 $8.4K（AWS 价）/ $8.4K（GCP 价）预算内。分 32 片是拿运维复杂度换本该由 CDN 和对象存储解决的问题；搜索不在需求里。做完再对照解析，重点看自己有没有先想到「正文是 blob」。",
+    "must": [
+     "算出 ×20 后读约 3 万/s，指出单库（读 20 KB 行约 4,000/s）扛不住",
+     "正文放对象存储，数据库只存元数据，并说出年存储量约 7 TB",
+     "利用 paste 不可变接 CDN，按 85% 命中算出回源约 4,500/s，并据此定服务台数",
+     "处理数据库单点（主备切换），说明为什么不分片"
+    ],
+    "traps": [
+     "把 Postgres 分片当成扩展手段，正文还留在库里",
+     "加上需求里没有的全文搜索"
+    ]
+   },
+   "budget0": 15000,
+   "budgetG": 8400
+  }
  ]
 }

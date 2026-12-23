@@ -1,0 +1,392 @@
+{
+"chapter": "sd__problem-breakdowns__ad-click-aggregator",
+"q": {
+"adc-04": {
+ "title": "系统边界：点击进，指标出",
+ "hint": "左边是用户点广告，右边是广告主查数字。答完题会把两个接口的形状补上。",
+ "nodes": [
+  {"id": "u", "t": "browser", "label": "用户浏览器", "sub": "点了一个广告", "x": 0, "y": 0, "info": {"why": "输入：广告点击。用户点完在等跳转，接口要快。", "num": "平均约 1,000 次/秒，峰值约 1 万次/秒。"}},
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "记录点击", "x": 1, "y": 0, "info": {"why": "每次点击都要先经过它记一笔。"}},
+  {"id": "st", "t": "queue", "label": "点击流", "sub": "Kinesis", "x": 2, "y": 0, "info": {"why": "把写入和后面的聚合解耦。"}},
+  {"id": "fl", "t": "worker", "label": "Flink", "sub": "分钟级聚合", "x": 3, "y": 1, "info": {"why": "按 adId + 分钟把点击数加起来。"}},
+  {"id": "ol", "t": "db", "label": "OLAP", "sub": "预聚合指标", "x": 2, "y": 2, "info": {"why": "存每支广告每分钟的点击数，查询亚秒级。", "cap": "每节点约 600 次查询/秒。"}},
+  {"id": "adv", "t": "client", "label": "广告主", "sub": "看点击指标", "x": 0, "y": 2, "info": {"why": "输出：给广告主的点击指标。", "num": "查询峰值约 1,500 次/秒。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "cp", "lab": "点击", "hot": true, "info": "要带什么参数才能防重复、防伪造？"},
+  {"a": "cp", "b": "st", "lab": "写一条事件", "hot": true},
+  {"a": "st", "b": "fl"},
+  {"a": "fl", "b": "ol", "lab": "每分钟一行"},
+  {"a": "adv", "b": "ol", "lab": "查指标", "hot": true, "info": "按什么维度查？"}
+ ],
+ "after": {
+  "title": "两个接口",
+  "eset": {
+   "u>cp": {"lab": "GET /click?impId&adId&sig", "info": "impressionId 是幂等键：同一次展示连点只算一次；sig 是 HMAC 签名，防伪造。服务端记完返回 302 到广告主网站。"},
+   "adv>ol": {"lab": "GET /metrics?adId&from&to", "info": "granularity=minute，返回时间序列；只查预聚合的结果，不开放对原始点击的任意 SQL。"}
+  },
+  "set": {"cp": {"sub": "验签 → 写流 → 302"}},
+  "note": "GET /click 带 impressionId（幂等）和 HMAC 签名（防伪造），记完返回 302；GET /metrics 按 adId、时间范围、粒度查。"
+ },
+ "follow": {
+  "ask": "广告主一次要查 10 万支广告的指标，这个接口怎么设计？",
+  "over": ["adv"],
+  "overLab": "10 万支",
+  "opts": [
+   {"text": "按 advertiserId / campaignId 查并分页；真要全量就走异步导出：提交任务，结果写到 S3，完成后给下载链接", "tier": "great", "why": "不把 10 万个 id 塞进 URL，也不让一个请求扫几十分钟；在线查询和批量导出各走各的路。"},
+   {"text": "GET /metrics?adId=1,2,3…… 把 10 万个 id 拼在 URL 里", "tier": "bad", "why": "URL 有长度上限，一个请求要扫 10 万支广告，超时几乎是必然。"},
+   {"text": "改成 POST /metrics/query，body 里放 10 万个 id，同步返回", "tier": "good", "why": "解决了 URL 长度，但同步扫 10 万支广告还是很慢，要分页或异步。"}
+  ],
+  "after": {
+   "add": [{"id": "s3", "t": "blob", "label": "S3 导出", "sub": "异步任务结果", "x": 1, "y": 3, "info": {"why": "大批量导出写成文件，广告主拿链接下载。"}}],
+   "addE": [{"a": "ol", "b": "s3", "lab": "导出任务写文件"}, {"a": "adv", "b": "s3", "lab": "下载链接", "dash": true}],
+   "eset": {"adv>ol": {"lab": "按 campaign 查 · 分页"}}
+  },
+  "note": "按广告主 / campaign 查并分页；全量走异步导出到 S3。"
+ }
+},
+"adc-05": {
+ "title": "点了广告：怎么跳、怎么记",
+ "hint": "既要把用户送到广告主的网站，又要保证每次点击都被记下来（这是要结算的钱）。",
+ "nodes": [
+  {"id": "u", "t": "browser", "label": "用户浏览器", "sub": "点了 Nike 广告", "x": 0, "y": 1, "info": {"why": "用户只关心尽快到 nike.com。", "trap": "用户能拷贝链接、装扩展，浏览器上的东西都不可信。"}},
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "要记下这次点击", "x": 2, "y": 0, "info": {"why": "点击是结算依据，不能漏。", "cap": "单实例约 2,500 次/秒，无状态可水平扩。"}},
+  {"id": "st", "t": "queue", "label": "点击流", "sub": "Kinesis", "x": 4, "y": 0},
+  {"id": "site", "t": "api", "label": "广告主网站", "sub": "nike.com", "x": 2, "y": 2, "info": {"why": "第三方的网站，我们控制不了。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "site", "lab": "怎么跳过去？", "dash": true, "hot": true},
+  {"a": "u", "b": "cp", "lab": "怎么记下来？", "dash": true},
+  {"a": "cp", "b": "st", "lab": "写事件"}
+ ],
+ "after": {
+  "title": "服务端记录 + 302",
+  "set": {"cp": {"sub": "先记录，再 302"}},
+  "eset": {
+   "u>cp": {"lab": "① GET /click", "dash": false, "hot": true, "info": "每次点击都必须先到我们这里。"},
+   "cp>st": {"lab": "② 写流 ~5 ms", "hot": true},
+   "u>site": {"lab": "③ 按 302 Location 跳", "dash": false, "info": "用 302 不用 301，避免浏览器缓存跳转、以后的点击绕过我们。还可以在 URL 上追加追踪参数。"}
+  },
+  "walk": [
+   {"at": "u", "ms": 0, "note": "用户点广告"},
+   {"at": "cp", "ms": 30, "note": "到 Click Processor 约 30 ms"},
+   {"at": "st", "ms": 5, "note": "验签、写进点击流，约 5 ms"},
+   {"at": "u", "ms": 30, "note": "返回 302 + Location，我们这一跳总共约 65 ms"},
+   {"at": "site", "ms": 80, "note": "浏览器自动跳到 nike.com，用户几乎无感"}
+  ],
+  "note": "点击先请求我们的 /click，记完再 302 到广告主：每次点击都必经我们，不会被绕过；代价是多一跳，服务要快、能水平扩。"
+ },
+ "follow": {
+  "ask": "用户点击后服务器宕机了，用户应该怎么跳转？",
+  "over": ["cp"],
+  "overLab": "宕机",
+  "opts": [
+   {"text": "Click Processor 无状态、多可用区部署，LB 健康检查剔除坏实例并重试到健康实例；整体不可用时前端超时降级为直接跳转 + 异步上报，宁可少记几次也不让用户卡住", "tier": "great", "why": "先靠冗余让单机宕机无感，再给全挂时的降级方案；降级丢的点击由对账发现。"},
+   {"text": "返回 500，让用户自己再点一次", "tier": "bad", "why": "用户直接流失，广告主也白白损失了这次点击。"},
+   {"text": "每台机器都配一个热备，主挂了切过去", "tier": "good", "why": "能扛单机故障，但无状态服务直接多实例 + LB 更简单，热备浪费一半机器。"}
+  ],
+  "after": {"set": {"cp": {"sub": "多 AZ ×N · LB 剔除坏实例", "n": "×N"}}},
+  "note": "无状态多实例 + LB 健康检查重试；全挂时前端降级直接跳转，丢的点击靠对账补。"
+ }
+},
+"adc-06": {
+ "title": "峰值 1 万点击/秒，写和查挤在一个库",
+ "hint": "现在点击直接写 Postgres，广告主的统计也是对它 GROUP BY。点数据库看它能扛多少。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "用户点击", "sub": "峰值 1 万/s", "x": 0, "y": 0},
+  {"id": "cp", "t": "api", "label": "Click Processor", "n": "×4", "x": 1, "y": 0, "info": {"why": "收点击、写库、返回 302。", "cap": "单实例约 2,500 次/秒。"}},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "原始点击 + 统计", "x": 3, "y": 1, "info": {"why": "现在什么都放在这一个库里。", "cap": "写入加聚合查询，约 1,200 次/秒就到顶；单主不能水平扩。", "trap": "GROUP BY 扫原始点击，和写入抢同一份 IO 和锁。"}},
+  {"id": "adv", "t": "client", "label": "广告主", "sub": "查询峰值 1,500/s", "x": 0, "y": 2, "info": {"why": "要分钟级、近实时、亚秒级返回。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "cp", "lab": "1 万/s", "hot": true},
+  {"a": "cp", "b": "pg", "lab": "INSERT 1 万/s", "hot": true, "bad": true, "info": "单库约 1,200 次/秒就到顶，差了 8 倍。"},
+  {"a": "adv", "b": "pg", "lab": "GROUP BY 扫原始点击", "hot": true, "bad": true, "info": "每次查询都现场聚合，几秒到几十秒。"}
+ ],
+ "after": {
+  "title": "流 + 窗口聚合 + OLAP",
+  "drop": ["pg"],
+  "add": [
+   {"id": "ks", "t": "queue", "label": "Kinesis", "sub": "按 AdId 分片", "n": "×13", "x": 2, "y": 0, "info": {"why": "写进流就返回，削峰、可重放。", "cap": "单分片约 1,000 条/秒。"}},
+   {"id": "fl", "t": "worker", "label": "Flink", "sub": "事件时间 1 分钟窗口", "n": "×3", "x": 4, "y": 0, "info": {"why": "在内存里按 (adId, 分钟) 累加，水位线处理乱序，每隔几秒就刷新结果。", "cap": "每个并行任务约 4,000 事件/秒。"}},
+   {"id": "ol", "t": "db", "label": "OLAP 列存", "sub": "预聚合 · 亚秒级", "n": "×3", "x": 3, "y": 2, "info": {"why": "查询只扫预聚合的行，不碰原始点击。", "cap": "每节点约 600 次查询/秒，1,500/s 要 3 个。", "trap": "比批处理复杂，所以后面要补对账。"}}
+  ],
+  "addE": [
+   {"a": "cp", "b": "ks", "lab": "写流 1 万/s", "hot": true},
+   {"a": "ks", "b": "fl", "hot": true},
+   {"a": "fl", "b": "ol", "lab": "每分钟一行 / adId", "hot": true},
+   {"a": "adv", "b": "ol", "lab": "查预聚合 <1 s", "hot": true}
+  ],
+  "note": "写进流立刻返回；Flink 按事件时间做分钟窗口聚合，写进列存 OLAP；广告主只查预聚合结果，亚秒级。批处理的延迟受批间隔和作业启动开销限制。"
+ },
+ "follow": {
+  "ask": "广告主要多维度切片（设备、地区）时，聚合表怎么设计？",
+  "over": ["ol"],
+  "overLab": "多维",
+  "opts": [
+   {"text": "Flink 按 (adId, 分钟, 设备, 地区) 这些常用维度预聚合，列存 OLAP 再按需 GROUP BY 上卷；另外维护小时、天的汇总表", "tier": "great", "why": "维度基数可控时预聚合成本小，OLAP 的列存擅长在预聚合表上再切片和上卷。"},
+   {"text": "每种维度组合各建一张表", "tier": "bad", "why": "组合数指数爆炸，写入放大几十倍。"},
+   {"text": "需要切片时直接扫原始点击", "tier": "good", "why": "最灵活，但又回到了扫原始数据的老问题，只适合偶尔的临时分析。"}
+  ],
+  "after": {"set": {"ol": {"sub": "(ad, 分钟, 设备, 地区)"}}, "eset": {"fl>ol": {"lab": "按常用维度预聚合"}}},
+  "note": "常用维度一起预聚合，OLAP 在上面再切片、上卷；另有小时 / 天汇总表。"
+ }
+},
+"adc-07": {
+ "title": "一支广告占了 30% 的点击",
+ "hint": "同一个 AdId 只能落在同一个分片上。点那个分片看它的上限。",
+ "nodes": [
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "峰值 1 万/s", "x": 0, "y": 1},
+  {"id": "s1", "t": "queue", "label": "普通分片", "sub": "按 AdId 哈希", "n": "×10", "x": 2, "y": 0, "info": {"why": "其它广告的 7,000/s 摊在这些分片上。", "cap": "单分片约 1,000 条/秒。"}},
+  {"id": "hot", "t": "queue", "label": "Nike 所在分片", "sub": "上限 1,000/s", "x": 2, "y": 2, "info": {"why": "Nike 的所有点击都哈希到这一个分片。", "cap": "单分片约 1,000 条/秒。", "num": "1 万 × 30% = 3,000 条/秒，超了 3 倍。", "trap": "加普通分片没用：同一个 AdId 永远落在同一个分片。"}},
+  {"id": "fl", "t": "worker", "label": "Flink", "sub": "按 AdId 聚合", "x": 3, "y": 1, "info": {"cap": "每个并行任务约 4,000 事件/秒。"}},
+  {"id": "ol", "t": "db", "label": "OLAP", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "cp", "b": "s1", "lab": "7,000/s"},
+  {"a": "cp", "b": "hot", "lab": "Nike 3,000/s", "hot": true, "bad": true, "info": "写入被限流，点击堆积甚至丢失。"},
+  {"a": "s1", "b": "fl"},
+  {"a": "hot", "b": "fl", "hot": true},
+  {"a": "fl", "b": "ol", "lab": "每分钟一行"}
+ ],
+ "after": {
+  "title": "只给热门广告加随机后缀",
+  "set": {
+   "hot": {"label": "Nike:0–7", "sub": "8 个子分片", "n": "×8", "info": {"why": "分区键改成 AdId:随机 0–7，3,000/s 摊到 8 个分片，每片约 375/s。", "trap": "要判断哪些广告热门、后缀数要调。"}},
+   "fl": {"sub": "去掉后缀再合并"}
+  },
+  "eset": {"cp>hot": {"lab": "Nike:rand(8)", "bad": false}, "fl>ol": {"lab": "upsert SUM 合并", "hot": true, "info": "8 个子分片各自算出部分和，写 OLAP 时按 (adId, 分钟) SUM。"}},
+  "note": "只对热门广告把分区键加上 0–7 的随机后缀，分散到 8 个分片；Flink 写 OLAP 时去掉后缀、SUM 合并。普通广告不变。"
+ },
+ "follow": {
+  "ask": "怎么在广告刚开始变热的几分钟里就发现它，而不是等分片已经堵了？",
+  "over": ["cp"],
+  "overLab": "早发现",
+  "opts": [
+   {"text": "Click Processor 按 AdId 维护滑动窗口计数（本地 + 定期汇总），超过阈值（比如单广告 500/s）就把它标成热门、切到加后缀的分区键；大预算的新广告上线前直接预先标热", "tier": "great", "why": "在写流之前就看到流量，阈值低于单分片上限，有提前量；预算信号还能在流量来之前就做准备。"},
+   {"text": "等 Kinesis 报写入限流再处理", "tier": "bad", "why": "报警时分片已经堵了，点击在堆积甚至丢。"},
+   {"text": "每天离线统计一次前一天的热门广告", "tier": "good", "why": "能抓到长期热门，但新广告当天爆了就抓不到。"}
+  ],
+  "after": {
+   "add": [{"id": "hc", "t": "counter", "label": "热度计数", "sub": "AdId 滑动窗口", "x": 0, "y": 3, "info": {"why": "超过 500/s 就标热门，Click Processor 切换分区键。"}}],
+   "addE": [{"a": "cp", "b": "hc", "lab": "每次点击 +1"}]
+  },
+  "note": "在 Click Processor 按 AdId 滑动窗口计数，过阈值就切成加后缀的分区键；大预算广告预先标热。"
+ }
+},
+"adc-08": {
+ "title": "流处理器会挂、会算错",
+ "hint": "点击是钱。图里哪几处出了事会让数字丢失或不准？",
+ "nodes": [
+  {"id": "cp", "t": "api", "label": "Click Processor", "x": 0, "y": 1},
+  {"id": "ks", "t": "queue", "label": "Kinesis", "sub": "保留期 ?", "x": 1, "y": 1, "info": {"why": "分布式、多副本。", "trap": "保留期太短，处理器宕机久了就没法回放。"}},
+  {"id": "fl", "t": "worker", "label": "Flink", "sub": "1 分钟窗口", "x": 2, "y": 1, "info": {"why": "实时算每分钟的点击数。", "trap": "会挂；代码会有 bug；乱序事件可能落错窗口。"}},
+  {"id": "ol", "t": "db", "label": "OLAP", "sub": "广告主看的数", "x": 4, "y": 1, "info": {"why": "结算用的就是这里的数字。", "trap": "现在没有任何手段发现它算错了。"}}
+ ],
+ "edges": [
+  {"a": "cp", "b": "ks", "lab": "1 万/s", "hot": true},
+  {"a": "ks", "b": "fl", "hot": true},
+  {"a": "fl", "b": "ol", "lab": "实时结果 = 最终结果？", "hot": true, "bad": true}
+ ],
+ "after": {
+  "title": "流重放 + 数据湖对账",
+  "set": {"ks": {"sub": "保留 7 天 · 可重放", "info": {"why": "处理器宕机后回到某个时间点重放；窗口只有 1 分钟，最多重算一分钟，所以 checkpoint 不是关键。", "num": "7 天约 70 GB，很便宜。"}}, "ol": {"sub": "每天被对账纠偏"}},
+  "add": [
+   {"id": "fh", "t": "worker", "label": "Firehose", "sub": "原样落盘", "x": 1, "y": 3, "info": {"why": "Kafka Connect / Firehose 直接把原始事件写 S3，不增加 Flink 负担。"}},
+   {"id": "s3", "t": "blob", "label": "S3 数据湖", "sub": "原始点击", "x": 2, "y": 3, "info": {"num": "每天约 10 GB。"}},
+   {"id": "sp", "t": "worker", "label": "Spark 对账", "sub": "每天重算", "x": 4, "y": 3, "info": {"why": "从原始事件重算一遍，和 OLAP 比对，有差异就修。", "cap": "单 worker 约 100 MB/s，10 GB 约 100 秒。"}}
+  ],
+  "addE": [
+   {"a": "ks", "b": "fh", "lab": "原始事件"},
+   {"a": "fh", "b": "s3"},
+   {"a": "s3", "b": "sp", "lab": "每天 10 GB"},
+   {"a": "sp", "b": "ol", "lab": "比对 + 纠偏", "hot": true}
+  ],
+  "eset": {"fl>ol": {"lab": "速度层：近实时", "bad": false}},
+  "note": "宕机靠流保留 7 天重放；bug、乱序造成的错算靠原始事件落 S3、Spark 每天重算对账兜底——速度层 + 批层（Lambda）。"
+ },
+ "follow": {
+  "ask": "对账发现差异之后，怎么更新 OLAP 里已经被广告主看过的数字？",
+  "over": ["ol"],
+  "overLab": "改数",
+  "opts": [
+   {"text": "对账结果按 (adId, 分钟) 幂等覆盖写回，同时记一条修正日志；结算只用对账后标为 final 的 T+1 数字，看板上标出「已修正」", "tier": "great", "why": "实时数给人看、对账数给钱算，两种口径分开；覆盖写幂等，修正可追溯。"},
+   {"text": "已经展示过的数字就不改了，免得广告主困惑", "tier": "bad", "why": "错的数字会进结算，静默错误累积成真实损失。"},
+   {"text": "在 OLAP 里加一列 delta，查询时 实时值 + delta", "tier": "good", "why": "能修正，但每次查询都要合并两列，口径也更难解释。"}
+  ],
+  "after": {"set": {"ol": {"sub": "覆盖写 · 结算只用 final"}}},
+  "note": "按 (adId, 分钟) 幂等覆盖 + 修正日志；结算只用对账后的 final 数字。"
+ }
+},
+"adc-09": {
+ "title": "连点三次、伪造点击",
+ "hint": "现在没有任何去重，同一次展示被连点会算三次，也有人直接伪造请求。",
+ "nodes": [
+  {"id": "u", "t": "browser", "label": "用户", "sub": "同一个广告连点 3 次", "x": 0, "y": 0},
+  {"id": "bot", "t": "client", "label": "刷点击脚本", "sub": "伪造请求", "x": 0, "y": 2, "info": {"why": "直接构造 /click 请求，冒充真实点击。"}},
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "来一个记一个", "x": 1, "y": 1, "info": {"why": "收到就写流。", "trap": "分不清哪几次是同一次展示，也分不清真假。"}},
+  {"id": "ks", "t": "queue", "label": "Kinesis", "x": 2, "y": 1},
+  {"id": "fl", "t": "worker", "label": "Flink", "sub": "1 分钟窗口", "x": 3, "y": 1, "info": {"trap": "在窗口里去重挡不住跨分钟边界的重复：12:00:59 和 12:01:01 落在两个窗口。"}},
+  {"id": "ol", "t": "db", "label": "OLAP", "sub": "点击数偏高", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "u", "b": "cp", "lab": "×3", "hot": true, "bad": true},
+  {"a": "bot", "b": "cp", "lab": "假点击", "bad": true},
+  {"a": "cp", "b": "ks", "lab": "全部写入", "hot": true},
+  {"a": "ks", "b": "fl", "hot": true},
+  {"a": "fl", "b": "ol", "lab": "算了 3 次", "hot": true}
+ ],
+ "after": {
+  "title": "签名的 impression ID + 进流前去重",
+  "add": [
+   {"id": "ap", "t": "api", "label": "Ad Placement", "sub": "发 impression ID", "x": 1, "y": 3, "info": {"why": "每次展示生成唯一 impression ID，和 adId 一起做 HMAC 签名。", "cap": "HMAC 只是哈希计算，微秒级。"}},
+   {"id": "rd", "t": "cache", "label": "Redis", "sub": "见过的 impression", "x": 2, "y": 3, "info": {"why": "记录已经计过的 impression ID。", "num": "1 亿 × 16 B ≈ 1.6 GB，单实例放得下。", "trap": "顺序：先写流再记缓存；反过来流写失败点击就永久丢了。"}}
+  ],
+  "addE": [
+   {"a": "ap", "b": "u", "lab": "展示时带上 ID + sig", "dash": true},
+   {"a": "cp", "b": "rd", "lab": "见过？→ 写流后 SET", "hot": true}
+  ],
+  "set": {"cp": {"sub": "验签 → 查重 → 写流"}, "ol": {"sub": "一次展示只算一次"}},
+  "eset": {"u>cp": {"lab": "×3 → 只算 1", "bad": false}, "bot>cp": {"lab": "签名不对 → 拒绝", "bad": false}, "cp>ks": {"lab": "只写第一次"}, "fl>ol": {"lab": "每分钟一行"}},
+  "walk": [
+   {"at": "u", "ms": 0, "note": "用户第二次点同一个广告"},
+   {"at": "cp", "ms": 30, "note": "到 Click Processor 约 30 ms；HMAC 验签，微秒级"},
+   {"at": "rd", "ms": 0.5, "note": "Redis 里已有这个 impression ID：是重复点击"},
+   {"at": "u", "ms": 30, "note": "不写流，照样 302 让用户跳走"}
+  ],
+  "note": "impression ID 做幂等键、HMAC 签名防伪造；去重放在进流之前（窗口内去重挡不住跨窗口重复），先写流再记缓存。"
+ },
+ "follow": {
+  "ask": "Redis 缓存整个挂了，会发生什么？",
+  "over": ["rd"],
+  "overLab": "缓存挂",
+  "opts": [
+   {"text": "放行（fail open）：照样写流、照样 302，只是这段时间的重复点击会漏进来；每天对账按 impression ID 去重修正。平时靠主从 + AOF 让它很少丢", "tier": "great", "why": "宁可短暂多计、事后修正，也不丢点击、不挡用户；对账本来就有。"},
+   {"text": "缓存挂了就拒绝所有点击", "tier": "bad", "why": "点击全丢、用户跳不过去，比偶尔多计几次严重得多。"},
+   {"text": "退回到查 OLAP 判重", "tier": "good", "why": "OLAP 里是聚合后的数，查不到单个 impression，而且扛不住 1 万次/秒的点查。"}
+  ],
+  "after": {"set": {"rd": {"sub": "主从 + AOF · 挂了放行"}}, "eset": {"cp>rd": {"lab": "挂了放行，对账去重"}}},
+  "note": "缓存挂了就放行，重复靠对账修；平时主从 + AOF。"
+ }
+},
+"adc-11": {
+ "title": "要多少个分片",
+ "hint": "问号就是你要算的数：总分片数、热门广告拆几份。",
+ "nodes": [
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "峰值 1 万/s", "x": 0, "y": 1, "info": {"num": "每个点击事件约 100 字节。"}},
+  {"id": "ks", "t": "queue", "label": "普通分片", "sub": "单片 1,000 条/s", "n": "× ?", "x": 2, "y": 0, "info": {"cap": "单分片约 1,000 条/秒或 1 MB/秒，哪个先到算哪个。"}},
+  {"id": "hot", "t": "queue", "label": "热门广告", "sub": "占 30% · 拆几份？", "n": "× ?", "x": 2, "y": 2, "info": {"why": "同一个 AdId 只能落在同一个分片。"}},
+  {"id": "fl", "t": "worker", "label": "Flink", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "cp", "b": "ks", "lab": "? 条/s · ? MB/s", "hot": true},
+  {"a": "cp", "b": "hot", "lab": "? 条/s", "hot": true},
+  {"a": "ks", "b": "fl"},
+  {"a": "hot", "b": "fl"}
+ ],
+ "after": {
+  "title": "按峰值配，热门广告单独拆",
+  "set": {
+   "ks": {"n": "×13–15", "sub": "至少 10 片 + 余量", "info": {"why": "10,000 ÷ 1,000 = 10 片，留 30–50% 余量。", "num": "字节：1 万 × 100 B = 1 MB/s，远低于总带宽，瓶颈是条数。"}},
+   "hot": {"label": "热门 AdId:0–7", "sub": "至少 3 片，取 8", "n": "×8", "info": {"why": "3,000/s ÷ 1,000 = 3 片起，留余量取 4–8。"}},
+   "fl": {"sub": "去后缀 SUM"}
+  },
+  "eset": {"cp>ks": {"lab": "峰值 1 万条/s · 1 MB/s"}, "cp>hot": {"lab": "3,000/s 加随机后缀"}},
+  "note": "10,000 ÷ 1,000 = 10 片（条数是瓶颈，1 MB/s 不是），留余量 13–15；热门广告 3,000/s 至少拆 3 份，取 8。按峰值配，不按平均 1k/s。"
+ },
+ "follow": {
+  "ask": "如果热门广告占到 80%，你的数字和设计怎么变？",
+  "over": ["hot"],
+  "overLab": "80%",
+  "opts": [
+   {"text": "热门广告 8,000/s，至少拆 8 份、留余量取 12–16；其余 2,000/s 只要 2–3 片。总分片数差不多，但几乎全给了一支广告，Flink 那边这支广告也要 2–3 个并行任务（每个约 4,000/s）", "tier": "great", "why": "重新算一遍，并看到瓶颈从分片延伸到了下游聚合任务。"},
+   {"text": "总量没变还是 1 万/s，设计不用动", "tier": "bad", "why": "总量没变，但单个 AdId 的量从 3,000 涨到 8,000，原来 8 个子分片只剩一半余量。"},
+   {"text": "把所有广告都改成随机分区", "tier": "good", "why": "能扛，但普通广告也被迫多一次 shuffle，没必要。"}
+  ],
+  "after": {"set": {"hot": {"n": "×16", "sub": "8,000/s"}, "ks": {"n": "×3", "sub": "其余 2,000/s"}, "fl": {"n": "×3"}}, "eset": {"cp>hot": {"lab": "8,000/s"}, "cp>ks": {"lab": "2,000/s"}}},
+  "note": "热门 8,000/s → 16 个子分片，其余只要 3 片；下游 Flink 也要加并行。"
+ }
+},
+"adc-12": {
+ "title": "去重缓存要多大",
+ "hint": "问号是你要算的数：内存多少、每秒多少次访问，单机还是集群。",
+ "nodes": [
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "峰值 1 万点击/s", "x": 0, "y": 1},
+  {"id": "rd", "t": "cache", "label": "Redis 去重", "sub": "? GB", "n": "× ?", "x": 2, "y": 0, "info": {"num": "每天约 1 亿个不同的 impression ID，每个 16 字节。", "cap": "单实例约 10 万次/秒。"}},
+  {"id": "ks", "t": "queue", "label": "Kinesis", "x": 2, "y": 2},
+  {"id": "fl", "t": "worker", "label": "Flink", "x": 4, "y": 2}
+ ],
+ "edges": [
+  {"a": "cp", "b": "rd", "lab": "查 + 写 ? 次/s", "hot": true},
+  {"a": "cp", "b": "ks", "lab": "写流", "hot": true},
+  {"a": "ks", "b": "fl"}
+ ],
+ "after": {
+  "title": "单机放得下，但要高可用",
+  "set": {"rd": {"sub": "1.6 GB 原始 · 实际 3–5 GB", "n": "主 + 从", "info": {"why": "容量上单机就够，不用分片。", "num": "1 亿 × 16 B = 1.6 GB，加哈希表和对象开销约 3–5 GB；TTL 一两天。", "trap": "挂了重复点击会被重复计数：要主从副本 + RDB/AOF 持久化。"}}},
+  "eset": {"cp>rd": {"lab": "读 1 万/s + 写 1 万/s"}},
+  "note": "1 亿 × 16 B = 1.6 GB（实际 3–5 GB）；读写各约 1 万/s，远低于单实例 10 万/s。不用为容量分片，要副本 + 持久化 + TTL。"
+ },
+ "follow": {
+  "ask": "缓存数据丢了之后，对账怎么发现并修正重复点击？",
+  "over": ["rd"],
+  "overLab": "丢数据",
+  "opts": [
+   {"text": "每天的 Spark 对账从 S3 原始事件按 impressionId 分组，count > 1 的只留第一条，重算 (adId, 分钟) 的点击数并覆盖 OLAP", "tier": "great", "why": "原始事件里每条都带 impressionId，批处理去重不受缓存影响，修正可以精确到每分钟。"},
+   {"text": "缓存丢了就没办法了，接受误差", "tier": "bad", "why": "点击是结算依据，原始事件明明都在，能修就要修。"},
+   {"text": "从 Kinesis 重放一遍让 Flink 重算", "tier": "good", "why": "能重算，但 Flink 窗口内去重挡不住跨窗口重复，结果仍可能偏高。"}
+  ],
+  "after": {
+   "add": [
+    {"id": "s3", "t": "blob", "label": "S3 原始点击", "x": 1, "y": 3},
+    {"id": "sp", "t": "worker", "label": "Spark 对账", "sub": "按 impressionId 去重", "x": 3, "y": 3}
+   ],
+   "addE": [{"a": "ks", "b": "s3", "lab": "落盘"}, {"a": "s3", "b": "sp", "lab": "每天"}]
+  },
+  "note": "对账在原始事件上按 impressionId 去重，重算每分钟点击数覆盖 OLAP。"
+ }
+},
+"adc-13": {
+ "title": "保留 7 天 + 每天对账，贵不贵",
+ "hint": "问号是你要算的数：流里存多少、对账读多少、一个 worker 要多久。",
+ "nodes": [
+  {"id": "cp", "t": "api", "label": "Click Processor", "sub": "平均 1k/s", "x": 0, "y": 1, "info": {"num": "一天约 1 亿次点击，每个事件约 100 字节。"}},
+  {"id": "ks", "t": "queue", "label": "Kinesis", "sub": "保留 7 天 · ? GB", "x": 1, "y": 0},
+  {"id": "fl", "t": "worker", "label": "Flink", "x": 3, "y": 0},
+  {"id": "ol", "t": "db", "label": "OLAP", "x": 4, "y": 1},
+  {"id": "s3", "t": "blob", "label": "S3 数据湖", "sub": "每天 ? GB", "x": 1, "y": 2},
+  {"id": "sp", "t": "worker", "label": "Spark 对账", "sub": "要几台？多久？", "x": 3, "y": 2, "info": {"cap": "单 worker 约 100 MB/s。"}}
+ ],
+ "edges": [
+  {"a": "cp", "b": "ks", "lab": "1 亿条/天", "hot": true},
+  {"a": "ks", "b": "fl"},
+  {"a": "fl", "b": "ol"},
+  {"a": "ks", "b": "s3", "lab": "原始事件"},
+  {"a": "s3", "b": "sp", "lab": "每天读 ?", "hot": true},
+  {"a": "sp", "b": "ol", "lab": "纠偏"}
+ ],
+ "after": {
+  "title": "都很便宜，别省",
+  "set": {
+   "ks": {"sub": "7 天约 70 GB", "info": {"num": "1 亿 × 100 B = 10 GB/天 × 7 = 70 GB，带副本也就百 GB 量级。"}},
+   "s3": {"sub": "每天 10 GB"},
+   "sp": {"sub": "单 worker 约 100 秒", "info": {"why": "一台就够；用 Spark 是为了以后数据变大时能并行。", "num": "峰值满跑一天的最坏情况约 86 GB，也就十几分钟。"}}
+  },
+  "eset": {"s3>sp": {"lab": "10 GB ÷ 100 MB/s ≈ 100 s"}},
+  "note": "10 GB/天 × 7 = 70 GB；对账读 10 GB、单 worker 约 100 秒。成本很低，不该省，还可以每小时跑；难点在对账和纠偏逻辑，不在算力。"
+ },
+ "follow": {
+  "ask": "如果对账差异来自某个小时的 bug，你怎么只重算那一个小时？",
+  "over": ["s3"],
+  "overLab": "重算",
+  "opts": [
+   {"text": "S3 按 dt=/hour= 分区存原始事件，Spark 只读那个小时的分区（平均约 360 MB），重算后按 (adId, 分钟) 幂等覆盖 OLAP 里那 60 分钟", "tier": "great", "why": "分区让重算范围和数据量都精确到小时，覆盖写幂等，可以放心重跑。"},
+   {"text": "重跑一整天的对账", "tier": "bad", "why": "能修，但多读 23 倍数据，也可能误改其它小时已经确认的数字。"},
+   {"text": "把那个小时的 OLAP 数据删掉，等 Flink 从流里重放", "tier": "good", "why": "7 天内可以，但重放的期间广告主看到的是空数据。"}
+  ],
+  "after": {"set": {"s3": {"sub": "按 dt=/hour= 分区"}}, "eset": {"s3>sp": {"lab": "只读一个小时 ~360 MB"}}},
+  "note": "S3 按小时分区，只重算那个分区，再幂等覆盖 OLAP 的那 60 分钟。"
+ }
+}
+}
+}

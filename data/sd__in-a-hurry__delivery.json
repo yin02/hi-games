@@ -395,5 +395,190 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "ihdl-sb1",
+   "kind": "flow",
+   "title": "只扩 Feed 读这一条热路径",
+   "brief": "面试官：你按框架在 25 分钟内交出了能跑的类 Twitter 设计：客户端 → LB → Tweet/Feed 服务 → Postgres，Feed 在读的时候按关注列表实时拼。现在 100 万 DAU 一切正常，产品说一年内要到 1 亿 DAU（×100）。非功能需求里只有一条硬指标：Feed 200 ms 内返回。只扩需求逼你扩的那条路径，别把能想到的组件全加上；改到能扛 ×100、不超预算、没有单点故障。",
+   "facts": [
+    "现在 100 万 DAU：Feed 峰值约 350 次/s，发推峰值约 17 次/s；目标 ×100",
+    "1 亿 DAU × 每天刷 10 次 ÷ 86,400 ≈ 1.2 万/s，峰值 ×3 ≈ 3.5 万/s；发推 1 亿 × 0.5 条 ÷ 86,400 × 3 ≈ 1,700/s",
+    "Postgres 拉模式拼一次 Feed（关注 200 人、按时间合并）单实例约 3,000 次/s，发推写入也算在这台上",
+    "服务单台约 1,500 req/s；Redis 单实例约 10 万 ops/s；Feed 缓存（TTL 30 秒）命中约 90%",
+    "月预算 $6.8K（AWS 价）/ $8K（GCP 价）"
+   ],
+   "target": 100,
+   "budget": 6800,
+   "classes": [
+    {
+     "id": "feed",
+     "label": "刷 Feed",
+     "rate": 350,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "fcache",
+      "db"
+     ]
+    },
+    {
+     "id": "post",
+     "label": "发推",
+     "rate": 17,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "db"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "LB",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 10,
+     "cost": 104,
+     "cost0": 250,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "Tweet/Feed 服务",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 1500,
+     "max": 60,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "fcache",
+     "type": "cache",
+     "label": "Redis Feed 缓存",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "hit": 0.9,
+     "n": 2,
+     "cap": 100000,
+     "max": 10,
+     "cost": 160,
+     "note": "cache-aside：key = userId，存拼好的前 200 条推文 id，TTL 30 秒",
+     "cost0": 500,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres",
+     "x": 4,
+     "y": 1,
+     "n": 1,
+     "cap": 3000,
+     "max": 1,
+     "cost": 770,
+     "capNote": "拉模式拼 Feed 很重，单实例约 3,000 次/s；发推写也只能走这台主库",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "fcache",
+     "label": "加 Redis Feed 缓存",
+     "desc": "先查缓存里拼好的 Feed，未命中再去库里拼并回填",
+     "on": [
+      "fcache"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "replica",
+     "label": "Postgres 加读副本",
+     "desc": "Feed 读分到副本上，发推写仍走主库",
+     "set": {
+      "db": {
+       "max": 4,
+       "capNote": "每个副本约 3,000 次 Feed 查询/s；副本有亚秒级复制延迟，刚发的推可能晚一点出现在别人 Feed 里"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到同步备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "shard",
+     "label": "Postgres 按 userId 分 16 片",
+     "desc": "一步到位，以后再也不用担心数据库",
+     "set": {
+      "db": {
+       "max": 16,
+       "capNote": "每片约 3,000 次/s，但拼一个人的 Feed 要去十几个分片 scatter-gather"
+      }
+     },
+     "risk": "写只有 1,700/s，单主就扛得住；按 userId 分片后拼 Feed 要跨十几个分片，Feed 更慢更难维护，是在解决一个不存在的写瓶颈",
+     "cost0": 0
+    },
+    {
+     "id": "bigbang",
+     "label": "一次性加上 Kafka + Elasticsearch + 拆 5 个微服务",
+     "desc": "把面试里见过的组件都画上，显得可扩展",
+     "cost": 6000,
+     "risk": "需求里没有搜索，也没有要异步解耦的下游；新组件只增加运维和面试时间，Feed 读那条热路径一点没变快",
+     "cost0": 6000,
+     "costG": 6000
+    }
+   ],
+   "rubric": {
+    "answer": "先只算会改变设计的数：×100 时 Feed 读约 3.5 万/s、发推约 1,700/s，读写比 20:1，热路径就是 Feed 读。直接拼 Feed 单库 3,000/s，读副本最多 4 个也只有 1.2 万/s，所以必须在读路径上加缓存：Redis Feed 缓存命中 90%，回源只剩 3,500/s，加上 1,700/s 的写约 5,200/s，主库 + 1 个读副本（2 台）刚好扛住，顺便消掉数据库单点；Redis 3.5 万 ops 1 台就够，留 2 台防单点。服务 3.67 万 ÷ 1,500 ≈ 25 台，LB 2 台。总成本约 $5.3K（GCP 约 $6.2K），其中 25 台 EC2 c6i.xlarge × $128 ≈ $3.2K 是大头，在 $6.8K（AWS 价）/ $8K（GCP 价）预算内。写路径不用动：1,700/s 单主就够，不要分片；Kafka、ES、拆微服务都不对应任何需求，只会占掉深挖时间。",
+    "must": [
+     "算出 ×100 后 Feed 读约 3.5 万/s、发推约 1,700/s，指出热路径是 Feed 读",
+     "说明只加读副本（最多约 1.2 万/s）不够，在读路径加缓存，并按 90% 命中算出回源约 3,500/s",
+     "按单实例容量定出服务约 25 台、数据库主库 + 读副本 2 台，处理掉数据库单点",
+     "说明写路径和其它组件现在不需要扩：不分片、不加 Kafka/ES"
+    ],
+    "traps": [
+     "一上来就分片或把 Kafka、ES、微服务全加上",
+     "不算读写比，平均用力地扩每一个组件"
+    ]
+   },
+   "budget0": 16000,
+   "budgetG": 8000
+  }
  ]
 }

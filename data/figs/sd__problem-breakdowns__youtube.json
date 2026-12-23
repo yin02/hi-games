@@ -1,0 +1,1313 @@
+{
+ "chapter": "sd__problem-breakdowns__youtube",
+ "q": {
+  "yt-05": {
+   "title": "上传和播放的接口",
+   "hint": "视频动辄几十 GB。问号是接口，以及视频字节该走哪条路——答完补上。",
+   "nodes": [
+    {
+     "id": "up",
+     "t": "client",
+     "label": "上传者",
+     "sub": "几十 GB 的视频",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "vw",
+     "t": "client",
+     "label": "观众",
+     "sub": "每天 1 亿次观看",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "vs",
+     "t": "api",
+     "label": "Video Service",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "管元数据：标题、状态、manifest 地址。",
+      "trap": "视频字节穿过它，连接、内存、带宽全被大上传占满。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "原始视频 + 分段",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "Cassandra",
+     "sub": "VideoMetadata",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "按 videoId 分区，读写比约 100:1。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "up",
+     "b": "vs",
+     "lab": "上传 → ?",
+     "hot": true
+    },
+    {
+     "a": "up",
+     "b": "s3",
+     "lab": "视频字节 → ?",
+     "dash": true
+    },
+    {
+     "a": "vw",
+     "b": "vs",
+     "lab": "播放 → ?",
+     "hot": true
+    },
+    {
+     "a": "vs",
+     "b": "cas",
+     "lab": "读写元数据"
+    }
+   ],
+   "after": {
+    "title": "预签名直传 + 播放只给元数据",
+    "eset": {
+     "up>vs": {
+      "lab": "POST /presigned_url",
+      "info": "请求体只带 VideoMetadata；服务端建元数据记录，返回 S3 预签名 URL（multipart）。"
+     },
+     "up>s3": {
+      "lab": "multipart 直传 S3",
+      "dash": false,
+      "hot": true
+     },
+     "vw>vs": {
+      "lab": "GET /videos/{id} → 元数据",
+      "info": "只返回 VideoMetadata，里面有 manifest URL，不返回视频字节。"
+     }
+    },
+    "add": [
+     {
+      "id": "cdn",
+      "t": "cdn",
+      "label": "CDN",
+      "sub": "manifest + 分段",
+      "x": 2,
+      "y": 3
+     }
+    ],
+    "addE": [
+     {
+      "a": "vw",
+      "b": "cdn",
+      "lab": "按 manifest 拉分段",
+      "hot": true
+     },
+     {
+      "a": "cdn",
+      "b": "s3",
+      "lab": "回源"
+     }
+    ],
+    "note": "最初的 POST /upload 让几十 GB 穿过应用服务器，改成 POST /presigned_url（只带元数据）+ 客户端 multipart 直传 S3；GET /videos/{id} 只返回含 manifest URL 的元数据。"
+   },
+   "follow": {
+    "ask": "预签名 URL 泄露了怎么办？有效期怎么定？",
+    "over": [
+     "vs"
+    ],
+    "overLab": "泄露",
+    "opts": [
+     {
+      "text": "有效期短（如 15 分钟，每个 part 单独签），绑定具体 object key、方法 PUT 和大小；只能往这个用户这个视频的 key 写，传完由服务端校验",
+      "tier": "great",
+      "why": "泄露的 URL 只能在几分钟内往一个固定位置写一个文件，危害有限。"
+     },
+     {
+      "text": "有效期设 7 天，方便慢网用户",
+      "tier": "bad",
+      "why": "泄露后 7 天内谁都能往你的桶里写。"
+     },
+     {
+      "text": "不用预签名，改回经过服务器上传",
+      "tier": "good",
+      "why": "安全面变小了，但大文件的瓶颈又回来了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "vs": {
+       "sub": "签名 15 分钟 · 绑定 key"
+      }
+     }
+    },
+    "note": "短有效期、每个 part 单独签、绑定 key 和大小。"
+   }
+  },
+  "yt-06": {
+   "title": "整个视频塞进 POST 请求体",
+   "bad": [
+    "vs"
+   ],
+   "badWhy": "对：几十 GB 的文件穿过应用服务器，一个请求占着连接、内存和带宽几十分钟，网络一断全部重来；几个大上传就能把服务器占满，而它只是个多余的中转。",
+   "alt": {
+    "s3": "S3 存大文件正合适，问题是文件怎么到它这儿。",
+    "cas": "元数据存 Cassandra 没问题。",
+    "tc": "S3 事件触发转码是对的。",
+    "up": "用户传大视频很正常。"
+   },
+   "nodes": [
+    {
+     "id": "up",
+     "t": "client",
+     "label": "上传者",
+     "sub": "POST /upload · 20 GB",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "vs",
+     "t": "api",
+     "label": "Video Service",
+     "sub": "整文件经过",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "收下整个文件再写 S3。",
+      "trap": "一个 20 GB 上传在 100 Mbps 下要约 27 分钟，全程占着一条连接和缓冲。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "Cassandra",
+     "sub": "元数据",
+     "x": 4,
+     "y": 2
+    },
+    {
+     "id": "tc",
+     "t": "worker",
+     "label": "转码服务",
+     "sub": "S3 事件触发",
+     "x": 2,
+     "y": 3
+    }
+   ],
+   "edges": [
+    {
+     "a": "up",
+     "b": "vs",
+     "lab": "20 GB 请求体",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "vs",
+     "b": "s3",
+     "lab": "再转写一遍",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "vs",
+     "b": "cas",
+     "lab": "写元数据"
+    },
+    {
+     "a": "s3",
+     "b": "tc",
+     "lab": "事件"
+    }
+   ],
+   "after": {
+    "title": "预签名 URL + multipart 直传",
+    "set": {
+     "vs": {
+      "sub": "只发预签名 · 管元数据"
+     }
+    },
+    "eset": {
+     "up>vs": {
+      "lab": "只要预签名 URL",
+      "bad": false
+     },
+     "s3>tc": {
+      "lab": "CompleteMultipartUpload 事件"
+     }
+    },
+    "drop": [
+     "vs>s3"
+    ],
+    "addE": [
+     {
+      "a": "up",
+      "b": "s3",
+      "lab": "multipart 直传",
+      "hot": true
+     }
+    ],
+    "note": "服务端只生成 S3 预签名 URL，客户端 multipart 直传 S3、断了只重传一块；服务端只管元数据，传完由 S3 事件触发转码。"
+   },
+   "follow": {
+    "ask": "预签名 URL 之后，你怎么知道客户端真的传完了？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "传完？",
+    "opts": [
+     {
+      "text": "以 S3 的 CompleteMultipartUpload 事件为准：事件进队列，消费者把元数据标成 UPLOADED 并启动转码；不信客户端自己说传完了",
+      "tier": "great",
+      "why": "S3 是唯一知道对象真的完整落盘的一方。"
+     },
+     {
+      "text": "让客户端传完调一个 /done 接口",
+      "tier": "bad",
+      "why": "客户端可能崩在调用前，也可能谎报；可以作提示，不能作依据。"
+     },
+     {
+      "text": "定时扫 S3 桶看有没有新文件",
+      "tier": "good",
+      "why": "最终能发现，但有延迟，桶大了扫描很贵。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "q",
+       "t": "queue",
+       "label": "事件队列",
+       "sub": "SQS",
+       "x": 4,
+       "y": 3,
+       "info": {
+        "why": "S3 完成事件进队列，消费者更新状态并启动转码。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "s3",
+       "b": "q",
+       "lab": "完成事件"
+      },
+      {
+       "a": "q",
+       "b": "tc",
+       "lab": "触发"
+      }
+     ],
+     "drop": [
+      "s3>tc"
+     ]
+    },
+    "note": "以 S3 完成事件为准，经队列更新元数据并触发转码。"
+   }
+  },
+  "yt-07": {
+   "title": "下载完整个 mp4 才开播",
+   "bad": [
+    "s3",
+    "vw"
+   ],
+   "badWhy": "对：视频存成一个 10 GB、只有 1080p 的文件，播放器要整段下载完才开播——100 Mbps 下要等 13 分钟以上；中途断了进度全丢；网络变差没法降档；不是所有设备都支持这一种格式。",
+   "alt": {
+    "vs": "Video Service 只是返回一个地址；问题在视频怎么存、怎么播。"
+   },
+   "nodes": [
+    {
+     "id": "vw",
+     "t": "client",
+     "label": "观众",
+     "sub": "下载完才播 · 100 Mbps",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "trap": "10 GB ÷ 12.5 MB/s ≈ 13 分钟才能看到第一帧。"
+     }
+    },
+    {
+     "id": "vs",
+     "t": "api",
+     "label": "Video Service",
+     "sub": "返回 mp4 地址",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "一个 10 GB mp4 · 只有 1080p",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "一种码率、一种格式：弱网卡死、老设备放不了。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "vw",
+     "b": "vs",
+     "lab": "GET /videos/{id}"
+    },
+    {
+     "a": "vw",
+     "b": "s3",
+     "lab": "下载整个文件",
+     "hot": true,
+     "bad": true,
+     "info": "断在 80% 也要从头来。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "vw",
+     "ms": 0,
+     "note": "用户点播放"
+    },
+    {
+     "at": "vs",
+     "ms": 50,
+     "note": "拿到一个 mp4 地址"
+    },
+    {
+     "at": "s3",
+     "ms": 800000,
+     "note": "下载整个 10 GB 文件，约 13 分钟"
+    },
+    {
+     "at": "vw",
+     "ms": 0,
+     "note": "这才开始播放；网络一差 1080p 一直卡"
+    }
+   ],
+   "after": {
+    "title": "多档分段 + manifest + 自适应码率",
+    "set": {
+     "s3": {
+      "sub": "多档 × 几秒分段 + manifest",
+      "info": {
+       "why": "转码成多档多格式，切成几秒一段；主 manifest 列出各档，每档 media manifest 列出各段。"
+      }
+     },
+     "vw": {
+      "sub": "先播第一段 · 按带宽切档",
+      "info": {
+       "why": "先拿 manifest 和第一段就开播，后台预取；按当前带宽在段之间切档。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "cdn",
+      "t": "cdn",
+      "label": "CDN",
+      "sub": "边缘缓存分段",
+      "x": 2,
+      "y": 2
+     },
+     {
+      "id": "tc",
+      "t": "worker",
+      "label": "转码",
+      "sub": "多档 · 切段",
+      "x": 4,
+      "y": 3
+     }
+    ],
+    "addE": [
+     {
+      "a": "vw",
+      "b": "cdn",
+      "lab": "manifest + 第一段",
+      "hot": true
+     },
+     {
+      "a": "cdn",
+      "b": "s3",
+      "lab": "回源"
+     },
+     {
+      "a": "tc",
+      "b": "s3",
+      "lab": "写分段"
+     }
+    ],
+    "drop": [
+     "vw>s3"
+    ],
+    "walk": [
+     {
+      "at": "vw",
+      "ms": 0,
+      "note": "用户点播放"
+     },
+     {
+      "at": "vs",
+      "ms": 50,
+      "note": "拿到元数据和 manifest URL"
+     },
+     {
+      "at": "cdn",
+      "ms": 30,
+      "note": "从最近的边缘拿 manifest"
+     },
+     {
+      "at": "cdn",
+      "ms": 200,
+      "note": "拿第一段（几秒视频，约 1–2 MB）"
+     },
+     {
+      "at": "vw",
+      "ms": 0,
+      "note": "约 0.3 秒开播，后台继续预取"
+     }
+    ],
+    "note": "转码成多档多格式并切成几秒的小段，用 manifest 描述；客户端先拿第一段开播、后台预取，按带宽切档（自适应码率流）。换更快的存储或只加 CDN 都解决不了「整段下载」。"
+   },
+   "follow": {
+    "ask": "客户端是怎么决定下一段用哪一档的？",
+    "over": [
+     "vw"
+    ],
+    "overLab": "选档",
+    "opts": [
+     {
+      "text": "看最近几段的实测下载吞吐和缓冲区水位：选码率不超过吞吐的约 80% 的最高档，缓冲快见底就先降档，缓冲充足再慢慢升",
+      "tier": "great",
+      "why": "吞吐决定能拉多快，缓冲决定还能撑多久；两者一起看才不会频繁卡顿或来回跳档。"
+     },
+     {
+      "text": "服务端统一给每个用户指定一档",
+      "tier": "bad",
+      "why": "服务端不知道用户此刻的网络，弱网照样卡。"
+     },
+     {
+      "text": "一直用最高档，卡了再降",
+      "tier": "good",
+      "why": "能用，但每次都先卡一下才降，体验差。"
+     }
+    ],
+    "after": {
+     "set": {
+      "vw": {
+       "sub": "按吞吐 × 缓冲选档"
+      }
+     }
+    },
+    "note": "按最近吞吐和缓冲水位选档，缓冲低先降档。"
+   }
+  },
+  "yt-08": {
+   "title": "转码怎么执行",
+   "hint": "要转成多种格式、切段、生成 manifest。一个几小时的视频也不能转几小时。",
+   "nodes": [
+    {
+     "id": "up",
+     "t": "client",
+     "label": "上传者",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "raw",
+     "t": "blob",
+     "label": "S3 原始文件",
+     "sub": "几十 GB",
+     "x": 1,
+     "y": 0
+    },
+    {
+     "id": "tc",
+     "t": "worker",
+     "label": "转码",
+     "sub": "怎么执行 = ?",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "CPU 密集：每一档都要完整处理一遍源数据。",
+      "trap": "整条视频一台机器串行，耗时随视频长度线性增长。"
+     }
+    },
+    {
+     "id": "out",
+     "t": "blob",
+     "label": "S3 输出",
+     "sub": "多档分段 + manifest",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "元数据",
+     "sub": "状态：处理中 → 完成",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "up",
+     "b": "raw",
+     "lab": "multipart 直传"
+    },
+    {
+     "a": "raw",
+     "b": "tc",
+     "lab": "上传完成",
+     "hot": true
+    },
+    {
+     "a": "tc",
+     "b": "out",
+     "lab": "?",
+     "hot": true
+    },
+    {
+     "a": "tc",
+     "b": "cas",
+     "lab": "标完成"
+    }
+   ],
+   "after": {
+    "title": "切段 × 每档独立任务，工作流引擎编排",
+    "set": {
+     "tc": {
+      "label": "转码 worker",
+      "sub": "每段 × 每档一个任务",
+      "n": "×400",
+      "info": {
+       "why": "几秒一段 × 4 档 = 大量独立任务，在很多机器、很多核上并行；并行度和视频长度无关。",
+       "trap": "失败只重做那一段那一档。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "tmp",
+      "t": "api",
+      "label": "Temporal",
+      "sub": "编排 DAG · 重试",
+      "x": 2,
+      "y": 3,
+      "info": {
+       "why": "切段 → 各段各档转码 → 音频/字幕并行 → 生成 manifest → 标完成；依赖和重试交给引擎。",
+       "trap": "中间产物放 S3，worker 之间只传 URL，不用 Kafka 搬视频字节。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "tmp",
+      "b": "tc",
+      "lab": "派任务",
+      "hot": true
+     },
+     {
+      "a": "raw",
+      "b": "tmp",
+      "lab": "启动工作流"
+     }
+    ],
+    "note": "转码做成一张 DAG：切成几秒的段，每段 × 每档是独立任务并行；音频、字幕并行；最后生成 manifest。Temporal 编排和重试，中间文件放 S3 只传 URL。整条串行、Lambda（时长/磁盘限制）、按格式分池都解决不了长视频。"
+   },
+   "follow": {
+    "ask": "有一个 worker 在转某一段时挂了，整个视频要重来吗？",
+    "over": [
+     "tc"
+    ],
+    "overLab": "挂了",
+    "opts": [
+     {
+      "text": "不用：Temporal 记录每个任务的状态，只重试这一段这一档；输出写到确定的 S3 key，重试覆盖同一个对象，天然幂等",
+      "tier": "great",
+      "why": "任务粒度小 + 幂等输出，失败的代价就是几秒视频的转码。"
+     },
+     {
+      "text": "要，整条视频重新转",
+      "tier": "bad",
+      "why": "几小时的视频因为一段失败全部重来，浪费巨大。"
+     },
+     {
+      "text": "跳过这一段，manifest 里不写它",
+      "tier": "good",
+      "why": "能完成，但播放到那里会断，等于交付了坏视频。"
+     }
+    ],
+    "after": {
+     "set": {
+      "tmp": {
+       "sub": "失败只重试一段"
+      }
+     }
+    },
+    "note": "只重试失败的那一段那一档，输出 key 固定、幂等覆盖。"
+   }
+  },
+  "yt-09": {
+   "title": "转码集群要多大",
+   "hint": "问号是每天处理量、worker 数，以及内存够不够。",
+   "nodes": [
+    {
+     "id": "src",
+     "t": "blob",
+     "label": "亚太源视频",
+     "sub": "2 万小时/天 · 5 Mbps",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "num": "5 Mbps ≈ 2.25 GB/小时。"
+     }
+    },
+    {
+     "id": "vol",
+     "t": "counter",
+     "label": "要处理",
+     "sub": "? TB/天 · 4 档",
+     "x": 1,
+     "y": 3
+    },
+    {
+     "id": "tc",
+     "t": "worker",
+     "label": "转码 worker",
+     "sub": "8 线程 × 3 MB/s",
+     "n": "× ?",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "8 vCPU，跑 8 个转码线程。",
+      "cap": "单线程约 3 MB/s 源数据。"
+     }
+    },
+    {
+     "id": "mem",
+     "t": "counter",
+     "label": "内存",
+     "sub": "32 GB 够吗？",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "每线程约 2.6 GB（帧缓冲 + lookahead），每 worker 另装 5 GB 素材（水印 + 小模型）。"
+     }
+    },
+    {
+     "id": "out",
+     "t": "blob",
+     "label": "S3 输出",
+     "sub": "SLA 6 小时",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "src",
+     "b": "tc",
+     "lab": "? GB/s 才赶得上",
+     "hot": true
+    },
+    {
+     "a": "src",
+     "b": "vol",
+     "lab": "× 4 档"
+    },
+    {
+     "a": "tc",
+     "b": "out",
+     "lab": "6 小时内转完",
+     "hot": true
+    },
+    {
+     "a": "tc",
+     "b": "mem",
+     "lab": "?",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "约 350 个 worker（取 400），32 GB 会 OOM",
+    "set": {
+     "vol": {
+      "sub": "45 TB × 4 ≈ 180 TB"
+     },
+     "tc": {
+      "n": "×400",
+      "sub": "350 + 余量 15–20%",
+      "info": {
+       "num": "180 TB ÷ 21,600 s ≈ 8.3 GB/s；单 worker 24 MB/s → 约 350 个，留余量取约 400 个。",
+       "trap": "头部频道一条 24 小时回放约 0.2 TB，单线程要约 18 小时，必须切段并行。"
+      }
+     },
+     "mem": {
+      "sub": "25.8 GB > 可用 25.6 GB",
+      "info": {
+       "why": "换 64 GB 机型，或素材放共享只读盘，或减线程（吞吐减半）。",
+       "num": "5 + 8 × 2.6 = 25.8 GB，32 GB 机器扣系统开销约 25.6 GB 可用 → OOM。"
+      }
+     }
+    },
+    "eset": {
+     "src>tc": {
+      "lab": "约 8.3 GB/s"
+     },
+     "tc>mem": {
+      "lab": "OOM → 换 64 GB",
+      "bad": true
+     }
+    },
+    "note": "2 万小时 × 2.25 GB ≈ 45 TB，× 4 档 ≈ 180 TB；÷ 21,600 s ≈ 8.3 GB/s ÷ 24 MB/s ≈ 350 个（取 400）；内存 5 + 8 × 2.6 = 25.8 GB 超出可用，换 64 GB 或共享素材；超长视频切段并行。"
+   },
+   "follow": {
+    "ask": "如果下游要求 3 小时内完成，成本会怎么变？",
+    "over": [
+     "tc"
+    ],
+    "overLab": "3 小时",
+    "opts": [
+     {
+      "text": "总工作量不变，机器·小时是常数：并发翻倍到约 700（含余量约 800）个、跑一半时间，成本基本不变；难点是配额、调度和启动时间",
+      "tier": "great",
+      "why": "按需机器按小时计费，缩短 SLA 改变的是峰值并发，不是总花费。"
+     },
+     {
+      "text": "成本翻倍",
+      "tier": "bad",
+      "why": "只有包月固定机器才会翻倍；按需算力是按用量计费。"
+     },
+     {
+      "text": "成本减半，因为时间短",
+      "tier": "good",
+      "why": "方向反了：处理的数据量一样多，花的算力不会变少。"
+     }
+    ],
+    "after": {
+     "set": {
+      "tc": {
+       "n": "×800",
+       "sub": "并发翻倍 · 机器·小时不变"
+      }
+     }
+    },
+    "note": "3 小时 SLA：并发约翻倍，机器·小时不变，成本基本不变。"
+   }
+  },
+  "yt-10": {
+   "title": "传到 90% 进了隧道",
+   "hint": "10 GB 的视频，用户在地铁上传。断线之后呢？",
+   "nodes": [
+    {
+     "id": "up",
+     "t": "client",
+     "label": "上传者",
+     "sub": "10 GB · 传到 90% 断网",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "vs",
+     "t": "api",
+     "label": "Video Service",
+     "sub": "发预签名 URL",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "支持 multipart：一个对象分成多个 part 上传，每个 part 返回 ETag。",
+      "cap": "每个 part 至少 5 MB（末块除外），最多 1 万个。"
+     }
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "VideoMetadata",
+     "sub": "只有标题和状态",
+     "x": 2,
+     "y": 3,
+     "info": {
+      "trap": "服务端完全不知道传到哪了。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "up",
+     "b": "vs",
+     "lab": "要上传地址"
+    },
+    {
+     "a": "up",
+     "b": "s3",
+     "lab": "一个 PUT？断在 9 GB",
+     "hot": true,
+     "dash": true,
+     "bad": true,
+     "info": "单个 PUT 断了只能从头再来：9 GB 约 12 分钟带宽白费。"
+    },
+    {
+     "a": "vs",
+     "b": "cas",
+     "lab": "建记录"
+    }
+   ],
+   "after": {
+    "title": "分块 multipart + 服务端记录每块状态",
+    "set": {
+     "up": {
+      "sub": "切 5–10 MB 块 · 算指纹"
+     },
+     "cas": {
+      "sub": "块清单 + 每块状态",
+      "info": {
+       "why": "先写整张块清单（NotUploaded）；每块传完客户端回报 ETag，后端向 S3 校验后标 Uploaded。",
+       "trap": "进度在服务端：换设备、清缓存也能续传；只存 localStorage 做不到。"
+      }
+     }
+    },
+    "eset": {
+     "up>s3": {
+      "lab": "逐块 multipart 直传",
+      "bad": false,
+      "dash": false
+     }
+    },
+    "addE": [
+     {
+      "a": "up",
+      "b": "cas",
+      "lab": "回报 ETag → 标 Uploaded"
+     },
+     {
+      "a": "s3",
+      "b": "vs",
+      "lab": "Complete 事件 → 转码"
+     }
+    ],
+    "note": "客户端切 5–10 MB 的块并算指纹，块清单和状态存在 VideoMetadata；multipart 逐块直传、回报 ETag；断线后读元数据跳过已传块，最多损失一块；全部完成触发转码。"
+   },
+   "follow": {
+    "ask": "元数据里一个 10 GB 视频有多少个块？这个列表会不会成为问题？",
+    "over": [
+     "cas"
+    ],
+    "overLab": "大记录",
+    "opts": [
+     {
+      "text": "8 MB 一块约 1,250 块，每块约 100 B，单条记录约 125 KB，每块更新都读写整条；把块状态拆成 (videoId, chunkId) 一行一块，传完就清掉",
+      "tier": "great",
+      "why": "拆行后每次只写一小行，适合 Cassandra 这类按行读写的存储。"
+     },
+     {
+      "text": "几十个块，不会有问题",
+      "tier": "bad",
+      "why": "数量级错了：10 GB ÷ 8 MB 是一千多块。"
+     },
+     {
+      "text": "块清单只放客户端",
+      "tier": "good",
+      "why": "元数据小了，但又回到服务端不知道进度、换设备不能续传。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cas": {
+       "sub": "(videoId, chunkId) 一行一块"
+      }
+     }
+    },
+    "note": "约 1,250 块，块状态拆成一行一块，传完清理。"
+   }
+  },
+  "yt-11": {
+   "title": "分块上传的账",
+   "hint": "问号是块数、断线后的重传量，以及块清单有多大。",
+   "nodes": [
+    {
+     "id": "up",
+     "t": "client",
+     "label": "上传者",
+     "sub": "10 GB · 100 Mbps",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "ck",
+     "t": "counter",
+     "label": "分块",
+     "sub": "8 MB 一块 · ? 块",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "multipart",
+     "x": 4,
+     "y": 1
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "VideoMetadata",
+     "sub": "块清单 ? KB",
+     "x": 2,
+     "y": 3,
+     "info": {
+      "why": "每块约 100 字节（指纹 + 状态 + ETag）。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "up",
+     "b": "ck",
+     "lab": "切块"
+    },
+    {
+     "a": "ck",
+     "b": "s3",
+     "lab": "断在 90%：重传 ?",
+     "hot": true
+    },
+    {
+     "a": "up",
+     "b": "cas",
+     "lab": "每块状态"
+    }
+   ],
+   "after": {
+    "title": "1,250 块；断线只损失一块",
+    "set": {
+     "ck": {
+      "sub": "10 GB ÷ 8 MB ≈ 1,250 块"
+     },
+     "cas": {
+      "sub": "约 125 KB → 拆行",
+      "info": {
+       "num": "1,250 × 100 B ≈ 125 KB。",
+       "trap": "每更新一块都读写 125 KB，对按行读写的 Cassandra 不友好：拆成 (videoId, chunkId) 一行，或批量更新、传完丢弃。"
+      }
+     }
+    },
+    "eset": {
+     "ck>s3": {
+      "lab": "单 PUT 13 分钟 · 分块 0.6 秒"
+     }
+    },
+    "note": "10 GB ÷ 8 MB ≈ 1,250 块；100 Mbps ≈ 12.5 MB/s，单 PUT 断线要重传 10 GB 约 13 分钟，分块只重传一块 8 MB 约 0.6 秒；块清单约 125 KB，要拆行或批量更新。"
+   },
+   "follow": {
+    "ask": "块大小改成 1 MB 或 100 MB，各会带来什么问题？",
+    "over": [
+     "ck"
+    ],
+    "overLab": "块大小",
+    "opts": [
+     {
+      "text": "1 MB：约 1 万块，请求数和元数据多 8 倍，而且 S3 要求非末块至少 5 MB、最多 1 万个 part；100 MB：断线最多重传 100 MB（约 8 秒），弱网下单块更容易失败——所以 5–10 MB 是折中",
+      "tier": "great",
+      "why": "块小管理开销大，块大断线代价大；还要满足 S3 multipart 的限制。"
+     },
+     {
+      "text": "越小越好，断线损失最少",
+      "tier": "bad",
+      "why": "请求和元数据开销线性增长，还会撞上 S3 的最小 part 和 part 数上限。"
+     },
+     {
+      "text": "越大越好，请求最少",
+      "tier": "good",
+      "why": "请求少了，但弱网下一块传几十秒，失败率和重传量都上去了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ck": {
+       "sub": "5–10 MB 是折中"
+      }
+     }
+    },
+    "note": "1 MB 太碎、撞 S3 限制；100 MB 断线代价大；5–10 MB 折中。"
+   }
+  },
+  "yt-12": {
+   "title": "热门视频的元数据节点很烫，远方用户老缓冲",
+   "hint": "两个问题。点 Cassandra 看热点为什么是一个 key 的事。",
+   "nodes": [
+    {
+     "id": "vw",
+     "t": "client",
+     "label": "远方用户",
+     "sub": "开播慢 · 缓冲",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "离美东机房一次往返约 200 ms。"
+     }
+    },
+    {
+     "id": "vs",
+     "t": "api",
+     "label": "Video Service",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "Cassandra",
+     "sub": "热门 videoId 分区烫",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "读写比约 100:1。",
+      "trap": "热点是一个 partition key，所有读都落在同一组副本上，加节点没用。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3（美东）",
+     "sub": "manifest + 分段",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "vw",
+     "b": "vs",
+     "lab": "每天 1 亿次打开",
+     "hot": true
+    },
+    {
+     "a": "vs",
+     "b": "cas",
+     "lab": "全打同一分区",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "vw",
+     "b": "s3",
+     "lab": "跨洋拉分段 · 200 ms",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "元数据加缓存，视频放 CDN",
+    "add": [
+     {
+      "id": "lru",
+      "t": "cache",
+      "label": "LRU 缓存",
+      "sub": "按 videoId 分区",
+      "x": 3,
+      "y": 1,
+      "info": {
+       "why": "分布式 LRU，热门元数据命中后基本不打数据库。"
+      }
+     },
+     {
+      "id": "cdn",
+      "t": "cdn",
+      "label": "CDN",
+      "sub": "边缘缓存分段",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "离用户近，降首包延迟和缓冲，挡掉绝大部分回源。",
+       "cap": "边缘往返约 20 ms。"
+      }
+     }
+    ],
+    "set": {
+     "cas": {
+      "sub": "热门 key 提高副本数"
+     }
+    },
+    "eset": {
+     "vs>cas": {
+      "lab": "只剩未命中",
+      "bad": false,
+      "hot": false
+     }
+    },
+    "addE": [
+     {
+      "a": "vs",
+      "b": "lru",
+      "lab": "先查缓存",
+      "hot": true
+     },
+     {
+      "a": "vw",
+      "b": "cdn",
+      "lab": "就近 20 ms",
+      "hot": true
+     },
+     {
+      "a": "cdn",
+      "b": "s3",
+      "lab": "回源"
+     }
+    ],
+    "drop": [
+     "vw>s3"
+    ],
+    "note": "元数据热点是单个 partition key：加缓存 + 提高热门数据副本数；manifest 和分段放 CDN，离用户近、挡回源。只加机器解决不了一个 key 的热点。"
+   },
+   "follow": {
+    "ask": "CDN 里缓存的是已经下线的视频，怎么处理？",
+    "over": [
+     "cdn"
+    ],
+    "overLab": "已下线",
+    "opts": [
+     {
+      "text": "下线时元数据先标下线，再按 videoId 主动 purge CDN；manifest 设短 TTL，分段 URL 带签名和过期时间，过期后边缘自然拿不到",
+      "tier": "great",
+      "why": "主动清除管快，短 TTL 和签名过期管兜底，两层都在。"
+     },
+     {
+      "text": "等 CDN 缓存自然过期",
+      "tier": "bad",
+      "why": "分段 TTL 可能是几天，下线的内容还会被继续播放。"
+     },
+     {
+      "text": "关掉 CDN 缓存",
+      "tier": "good",
+      "why": "不会有陈旧内容，但延迟和回源流量的问题全回来了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cdn": {
+       "sub": "主动 purge · 签名过期"
+      }
+     }
+    },
+    "note": "下线时主动 purge，manifest 短 TTL、分段签名过期兜底。"
+   }
+  },
+  "yt-14": {
+   "title": "CDN 到底带来什么",
+   "hint": "各地用户从就近的边缘节点取视频分段。点连线看每段的数字。",
+   "nodes": [
+    {
+     "id": "ua",
+     "t": "client",
+     "label": "亚洲用户",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "ue",
+     "t": "client",
+     "label": "欧洲用户",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "ea",
+     "t": "cdn",
+     "label": "边缘 · 东京",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "缓存热门分段。"
+     }
+    },
+    {
+     "id": "ee",
+     "t": "cdn",
+     "label": "边缘 · 法兰克福",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "og",
+     "t": "blob",
+     "label": "源站 S3",
+     "sub": "美东",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "ua",
+     "b": "ea",
+     "lab": "约 20 ms",
+     "hot": true
+    },
+    {
+     "a": "ue",
+     "b": "ee",
+     "lab": "约 20 ms",
+     "hot": true
+    },
+    {
+     "a": "ea",
+     "b": "og",
+     "lab": "回源"
+    },
+    {
+     "a": "ee",
+     "b": "og",
+     "lab": "回源"
+    }
+   ],
+   "after": {
+    "title": "延迟、回源、抗峰值——不是一致性",
+    "set": {
+     "ea": {
+      "sub": "命中约 95%",
+      "info": {
+       "why": "就近返回：降延迟、挡回源、吸收流量尖峰。",
+       "trap": "边缘缓存可能短暂陈旧：东京和法兰克福看到的版本可能不同。"
+      }
+     },
+     "ee": {
+      "sub": "命中约 95%"
+     }
+    },
+    "eset": {
+     "ea>og": {
+      "lab": "只回源约 5%"
+     },
+     "ee>og": {
+      "lab": "只回源约 5%"
+     }
+    },
+    "note": "CDN 在边缘缓存：减少回源、降低距离带来的延迟、吸收流量尖峰；它不提升跨区域一致性，缓存反而可能带来短暂的陈旧数据。"
+   }
+  }
+ }
+}

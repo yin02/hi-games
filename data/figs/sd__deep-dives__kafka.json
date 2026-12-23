@@ -1,0 +1,149 @@
+{
+ "chapter": "sd__deep-dives__kafka",
+ "q": {
+  "kfka-06": {
+   "title": "爬虫 consumer 开着自动提交",
+   "hint": "先在图上点出导致 URL 丢失的组件，再写答案。点「请求走一遍」看崩溃那一刻 offset 在哪。",
+   "bad": ["con"],
+   "badWhy": "对：enable.auto.commit 每 5 秒按时间提交 offset，跟下载进度无关。一批 URL 拉下来、5 秒后 offset 就提交了，下载到第 3 个时崩溃，重启从已提交的位置往后读，这批剩下的 URL 永远不会被爬。Kafka 的「不丢」只是 broker 上存着，消费端丢不丢取决于什么时候提交。",
+   "alt": {
+    "tq": "broker 上的消息确实存着、不会丢。丢是在消费端发生的。",
+    "off": "offset 只是记下「读到哪了」。是谁、在什么时机把它往前推的？",
+    "web": "网站慢是常态，1–3 秒很正常。",
+    "s3": "S3 很可靠，问题在写 S3 之前。"
+   },
+   "nodes": [
+    {"id": "tq", "t": "queue", "label": "url topic", "sub": "Kafka", "x": 0, "y": 1,
+     "info": {"why": "待爬 URL 队列。", "cap": "副本因子 3，broker 侧持久化。"}},
+    {"id": "con", "t": "worker", "label": "爬虫 consumer", "sub": "auto.commit 每 5 s", "x": 1.5, "y": 1,
+     "info": {"why": "拉一批 URL，逐个下载，存 S3。", "trap": "提交 offset 的时机由后台定时决定，不看处理完没有。", "num": "一批几百个 URL × 每个 1–3 秒 = 几分钟到十几分钟，远长于 5 秒。"}},
+    {"id": "off", "t": "counter", "label": "已提交 offset", "sub": "重启从这里读", "x": 0, "y": 2.6,
+     "info": {"why": "consumer group 记录的消费进度。"}},
+    {"id": "web", "t": "client", "label": "目标网站", "sub": "每个 1–3 s", "x": 3, "y": 0,
+     "info": {"why": "被爬的网页。"}},
+    {"id": "s3", "t": "blob", "label": "S3", "sub": "存 HTML", "x": 3, "y": 2,
+     "info": {"why": "爬到的原始 HTML。"}}
+   ],
+   "edges": [
+    {"a": "tq", "b": "con", "lab": "拉一批 500 条", "hot": true},
+    {"a": "con", "b": "off", "lab": "5 s 后自动提交 +500", "hot": true, "bad": true, "info": "这时 500 个 URL 才下载了两三个。"},
+    {"a": "con", "b": "web", "lab": "逐个下载", "hot": true},
+    {"a": "con", "b": "s3", "lab": "存 HTML", "hot": true}
+   ],
+   "walk": [
+    {"at": "tq", "ms": 0, "note": "consumer 拉到一批 500 个 URL"},
+    {"at": "web", "ms": 2000, "note": "下载第 1 个，约 2 秒"},
+    {"at": "s3", "ms": 50, "note": "存进 S3"},
+    {"at": "off", "ms": 3000, "note": "第 5 秒：后台自动把 offset 提交到这批的末尾（+500）"},
+    {"at": "con", "ms": 1000, "note": "下载到第 3 个时进程崩溃"},
+    {"at": "off", "ms": 0, "note": "重启后从 +500 往后读：剩下的 497 个 URL 永远不会被爬"}
+   ],
+   "after": {
+    "title": "落 S3 后手动提交 + 幂等写 + 拆阶段",
+    "set": {
+     "con": {"label": "下载 consumer", "sub": "关自动提交 · 落盘后提交"},
+     "s3": {"sub": "key = hash(URL) · 幂等"},
+     "off": {"sub": "只推进到已落 S3 的"}
+    },
+    "eset": {
+     "con>off": {"lab": "HTML 写进 S3 后才提交", "bad": false, "info": "崩溃就重做没提交的部分 → at-least-once；重复写同一个 key 结果不变。"},
+     "tq>con": {"lab": "小批量拉取"}
+    },
+    "add": [
+     {"id": "pq", "t": "queue", "label": "html topic", "sub": "只放 S3 路径", "x": 4, "y": 1,
+      "info": {"why": "下载和解析拆成两个阶段，每阶段崩溃要重做的量更小。"}},
+     {"id": "pw", "t": "worker", "label": "解析 consumer", "sub": "读 S3 解析", "x": 4, "y": 2.8,
+      "info": {"why": "从 S3 取 HTML 解析链接和正文，同样处理完才提交。"}}
+    ],
+    "addE": [
+     {"a": "con", "b": "pq", "lab": "发 S3 路径"},
+     {"a": "pq", "b": "pw", "lab": "解析阶段"}
+    ],
+    "walk": [
+     {"at": "tq", "ms": 0, "note": "拉一小批 URL"},
+     {"at": "web", "ms": 2000, "note": "下载，约 2 秒"},
+     {"at": "s3", "ms": 50, "note": "写 S3，key 是 URL 的哈希"},
+     {"at": "off", "ms": 5, "note": "写成功后才提交这一条的 offset"},
+     {"at": "pq", "ms": 5, "note": "把 S3 路径交给解析阶段"}
+    ],
+    "note": "关掉自动提交，HTML 落进 S3 后再提交：崩溃只会重做（at-least-once），用 hash(URL) 做 key 让重做幂等；下载和解析拆开，重做的量更小。"
+   },
+   "follow": {
+    "ask": "下载成功、存 S3 之前崩溃，重启后重新下载一次，对方网站会不会因此封你？",
+    "over": ["web"],
+    "overLab": "被封？",
+    "opts": [
+     {"text": "重复只在崩溃时发生，量很小；真正防封靠按域名限速（比如每域名每秒 ≤1 次）+ 遵守 robots.txt，下载前先查 S3 有没有这个 hash(URL)", "tier": "great", "why": "封不封取决于整体请求速率，不是偶尔的一次重试；先查 S3 还能把已爬过的直接跳过。"},
+     {"text": "改成每条同步提交，就不会重复了", "tier": "bad", "why": "下载完、提交前崩溃照样重复；先提交后下载又会丢——同步提交做不到既不丢也不重。"},
+     {"text": "换一批代理 IP 轮着用", "tier": "good", "why": "能躲封禁，但治标；对方网站的负载没减少，也可能违反对方条款。"}
+    ],
+    "after": {
+     "set": {"con": {"sub": "按域名限速 · 先查 S3"}},
+     "eset": {"con>web": {"lab": "每域名 ≤1 次/s"}}
+    },
+    "note": "偶发的重复下载不是封禁的原因；按域名限速 + robots.txt，下载前先查 S3 跳过已爬的。"
+   }
+  },
+  "kfka-07": {
+   "title": "把 500 MB 的视频塞进 Kafka",
+   "hint": "先在图上点出用错了地方的那个组件，再写答案。点开它看每天要存多少。",
+   "bad": ["k"],
+   "badWhy": "对：Kafka 是给小消息快速流转的（建议 1 MB 以下），不是文件存储。500 MB 一条的消息压垮 broker 的内存和网络，复制 3 份，还堵住同分区后面的所有消息。50 万 × 500 MB = 250 TB/天，× 3 副本 × 默认保留 7 天 ≈ 5 PB 全压在 broker 磁盘上。",
+   "alt": {
+    "up": "上传服务只是把收到的东西写进去。问题是写进去的是什么、写到了哪里？",
+    "w": "转码 worker 要的是视频内容没错，但它不该从消息里拿整个文件。",
+    "u": "用户上传大文件是正常需求。"
+   },
+   "nodes": [
+    {"id": "u", "t": "client", "label": "上传用户", "sub": "每天 50 万个视频", "x": 0, "y": 1},
+    {"id": "up", "t": "api", "label": "上传服务", "x": 1.3, "y": 1,
+     "info": {"why": "收完视频后写进 topic。"}},
+    {"id": "k", "t": "queue", "label": "transcode topic", "sub": "消息 = 整个视频", "x": 2.7, "y": 1,
+     "info": {"why": "通知转码 worker 有新视频。", "trap": "每条消息约 500 MB，要复制 3 份、保留 7 天。", "cap": "Kafka 建议单条消息 1 MB 以内；默认 message.max.bytes 约 1 MB。"}},
+    {"id": "w", "t": "worker", "label": "转码 worker", "sub": "从 Kafka 读整个文件", "x": 4, "y": 1,
+     "info": {"why": "转成多种清晰度。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "up", "lab": "平均 500 MB", "hot": true},
+    {"a": "up", "b": "k", "lab": "500 MB/条", "hot": true, "bad": true, "info": "250 TB/天 ÷ 86,400 ≈ 2.9 GB/s 持续写入，再 × 3 复制。"},
+    {"a": "k", "b": "w", "lab": "读出 500 MB", "hot": true, "info": "同分区后面的消息都排在这个大文件后面。"}
+   ],
+   "after": {
+    "title": "视频进 S3，消息只放指针",
+    "add": [
+     {"id": "s3", "t": "blob", "label": "S3", "sub": "原始视频 · 500 MB", "x": 2, "y": 2.6,
+      "info": {"why": "大文件放对象存储：便宜、可并行读、按需保留。"}}
+    ],
+    "addE": [
+     {"a": "up", "b": "s3", "lab": "① 存视频", "hot": true},
+     {"a": "w", "b": "s3", "lab": "③ 按路径取文件", "hot": true}
+    ],
+    "set": {
+     "k": {"sub": "videoId + S3 路径", "info": {"why": "通知转码 worker 有新视频。", "num": "每条约 500 B，50 万条/天 ≈ 250 MB/天，× 3 副本 × 7 天也才几 GB。"}},
+     "w": {"sub": "拿指针去 S3 取"}
+    },
+    "eset": {
+     "up>k": {"lab": "② 约 500 B 指针", "bad": false},
+     "k>w": {"lab": "几百字节"}
+    },
+    "note": "视频先存 S3，消息里只放 videoId、S3 路径和元数据（约 500 B）：broker 从每天 250 TB 降到 250 MB。"
+   },
+   "follow": {
+    "ask": "转码 worker 处理到一半挂了，怎么保证这个视频最终被转码、而且不会转出两份？",
+    "over": ["w"],
+    "overLab": "半截",
+    "opts": [
+     {"text": "转码完、输出写到确定性路径（videoId/720p.mp4）并把状态表条件更新 pending→done 之后才提交 offset；挂了就由别的 worker 重做，同一路径覆盖不会多出一份", "tier": "great", "why": "不提交就一定会重投（最终被转码）；输出路径由 videoId 决定，重做是覆盖而不是新增；条件更新保证状态只改一次。"},
+     {"text": "收到消息先提交 offset 再转码", "tier": "bad", "why": "转到一半挂了，消息已经提交，这个视频永远不会被转码。"},
+     {"text": "转码结果用随机文件名，最后由清理任务删重复的", "tier": "good", "why": "能兜住，但多存了重复文件，还要多一个清理任务去判断哪份是对的。"}
+    ],
+    "after": {
+     "add": [{"id": "st", "t": "db", "label": "视频状态表", "sub": "pending → done", "x": 4, "y": 2.6,
+              "info": {"why": "条件更新（WHERE status='pending'）保证只成功一次。"}}],
+     "addE": [{"a": "w", "b": "st", "lab": "完成后改状态 → 再提交"}]
+    },
+    "note": "完成才提交 offset（保证最终被处理），输出路径由 videoId 决定（重做是覆盖），状态表条件更新（只记一次完成）。"
+   }
+  }
+ }
+}

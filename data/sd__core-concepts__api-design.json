@@ -401,5 +401,296 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "apid-sb1",
+   "kind": "flow",
+   "title": "开票那一刻，API 自己把自己打垮了",
+   "brief": "面试官：演出售票系统下周有一场顶流开票，预计首页、列表和下单流量都会到平时的 20 倍。现在的对外 API 是这样的：首页用 GraphQL，resolver 每场演出各查一次场馆、各查一次余票；App 的 GET /events 不分页，一次把这个城市所有在售演出都返回；每个请求在网关和每个服务里都拿 session id 去 Redis 查一次身份。平时还凑合，×20 一定垮。不加新功能、只改 API 的形状，把它改到能扛住 ×20、没有单点、不超预算。",
+   "facts": [
+    "平时：首页 100/s、App 演出列表 600/s、下单 40/s；开票峰值 ×20",
+    "首页一次取 50 场演出：1 次列表 + 50 次场馆 + 50 次余票 = 101 次查询；一个读副本约 1.5 万次查询/s",
+    "GET /events 不分页：一个城市约 2,000 场在售演出 × 1.5 KB ≈ 3 MB JSON，一台 API 机器出口带宽只够约 40 个/s；limit=20 时约 30 KB",
+    "Session Redis 一个节点约 10 万 ops/s；每个请求经过网关 + 3 个服务要查 4 次，折合约 2.5 万请求/s",
+    "月预算 $7.7K（AWS 价）/ $8.8K（GCP 价）"
+   ],
+   "target": 20,
+   "budget": 7700,
+   "classes": [
+    {
+     "id": "home",
+     "label": "首页（GraphQL）",
+     "rate": 100,
+     "path": [
+      "users",
+      "gw",
+      "sess",
+      "gql",
+      "rep"
+     ]
+    },
+    {
+     "id": "list",
+     "label": "App 演出列表 GET /events",
+     "rate": 600,
+     "path": [
+      "users",
+      "gw",
+      "sess",
+      "listapi",
+      "db"
+     ]
+    },
+    {
+     "id": "book",
+     "label": "下单 POST /bookings",
+     "rate": 40,
+     "path": [
+      "users",
+      "gw",
+      "sess",
+      "book",
+      "db"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户（App / 网页）",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 20000,
+     "max": 20,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "sess",
+     "type": "cache",
+     "label": "Session Redis（每跳查一次）",
+     "x": 2,
+     "y": 1,
+     "hit": 0,
+     "n": 1,
+     "cap": 25000,
+     "max": 8,
+     "cost": 160,
+     "capNote": "一个节点约 10 万 ops/s；每个请求要查 4 次（网关 + 3 个服务），折合约 2.5 万请求/s",
+     "note": "不挡流量，只是每一跳都要先查它确认「这是谁」；它挂了全站都不能鉴权",
+     "cost0": 500,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "gql",
+     "type": "service",
+     "label": "GraphQL 首页服务",
+     "x": 3,
+     "y": 0,
+     "n": 2,
+     "cap": 1500,
+     "max": 40,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 180,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "rep",
+     "type": "db",
+     "label": "首页读副本（resolver 查询）",
+     "x": 4,
+     "y": 0,
+     "n": 1,
+     "cap": 148,
+     "max": 8,
+     "cost": 770,
+     "capNote": "一个副本约 1.5 万次查询/s；首页每次 101 次查询（N+1），折合只能扛约 148 个首页/s",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "listapi",
+     "type": "service",
+     "label": "GET /events 列表接口",
+     "x": 3,
+     "y": 1,
+     "n": 16,
+     "cap": 40,
+     "max": 60,
+     "cost": 128,
+     "capNote": "每次返回全城约 2,000 场 ≈ 3 MB JSON，一台机器的出口带宽只够约 40 个/s",
+     "cost0": 180,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "book",
+     "type": "service",
+     "label": "Booking API",
+     "x": 3,
+     "y": 2,
+     "n": 2,
+     "cap": 800,
+     "max": 20,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 180,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres（主库 / 读副本）",
+     "x": 5,
+     "y": 1,
+     "n": 1,
+     "cap": 1000,
+     "max": 1,
+     "cost": 770,
+     "capNote": "列表不分页时每次要读出约 2,000 行，单实例只扛约 1,000 个列表请求/s；只有一个主库",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "loader",
+     "label": "resolver 加 DataLoader 批量查询",
+     "desc": "同一层的场馆、余票各合并成一次 WHERE id IN (…)：每个首页从 101 次查询降到 3 次",
+     "set": {
+      "rep": {
+       "cap": 5000,
+       "capNote": "每个首页 3 次查询，一个副本约 1.5 万次/s ÷ 3 ≈ 5,000 个首页/s"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "page",
+     "label": "GET /events 改 cursor 分页，limit 默认 20、上限 100",
+     "desc": "返回 next_cursor，按 (start_time, id) 走索引往后取",
+     "set": {
+      "listapi": {
+       "cap": 2000,
+       "capNote": "每页约 30 KB，一台约 2,000 个/s"
+      },
+      "db": {
+       "cap": 12000,
+       "capNote": "每次走索引取 20 行，一个实例约 1.2 万个列表请求/s"
+      }
+     },
+     "excl": [
+      "offset"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "offset",
+     "label": "GET /events 改 offset 分页（?page=N&size=20）",
+     "desc": "实现最简单，前端也好做「跳到第 N 页」",
+     "set": {
+      "listapi": {
+       "cap": 2000,
+       "capNote": "每页约 30 KB，一台约 2,000 个/s"
+      },
+      "db": {
+       "cap": 6000,
+       "capNote": "OFFSET 越往后翻要先扫过前面所有行，平均约 6,000 个列表请求/s"
+      }
+     },
+     "excl": [
+      "page"
+     ],
+     "risk": "开票时新演出不断插入，offset 翻页会重复或漏看；越往后翻 OFFSET 扫得越多",
+     "cost0": 0
+    },
+    {
+     "id": "replica",
+     "label": "Postgres 加读副本",
+     "desc": "列表这类读分到副本上，下单写仍走主库",
+     "set": {
+      "db": {
+       "max": 4,
+       "capNote": "每个实例约 1.2 万个分页列表请求/s；下单写只走主库"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几十秒内切到备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "jwt",
+     "label": "身份改用 JWT：网关签发，各服务本地验签",
+     "desc": "token 里带 user_id、role、15 分钟过期，配 refresh token；不再每跳查 Redis",
+     "off": [
+      "sess"
+     ],
+     "excl": [
+      "param"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "param",
+     "label": "内部服务直接信任请求里的 user_id，省掉每跳鉴权",
+     "desc": "网关查一次 session，之后 user_id 放在查询参数 / body 里往下传",
+     "off": [
+      "sess"
+     ],
+     "excl": [
+      "jwt"
+     ],
+     "risk": "身份从请求参数里取：谁改一个数字就能看别人的订单、替别人下单",
+     "cost0": 0
+    }
+   ],
+   "rubric": {
+    "answer": "先算 ×20：首页 2,000/s、列表 1.2 万/s、下单 800/s。首页 N+1：2,000 × 101 ≈ 20 万次查询/s，一个副本 1.5 万次/s 要 14 个，上限 8 个也只扛约 1,180 个首页/s，加机器不行；resolver 加 DataLoader 把场馆、余票各合并成一次 IN 查询，每页 3 次、共 6,000 次/s，一个副本就够，留 2 个去单点。列表不分页：每次 3 MB，1.2 万/s 要 300 台 API 机器（上限 60），数据库每次读 2,000 行也扛不住；改 cursor 分页、limit 默认 20 上限 100，每页约 30 KB，1.2 万 ÷ 2,000 = 6 台。分页后数据库 1.2 万列表 + 800 下单 = 1.28 万/s，超过单实例 1.2 万，所以主库 + 1 个读副本（列表读走副本、下单写走主库），顺便去掉单点。offset 分页也能把响应变小，但开票时新演出不断插入会重复或漏看，深翻页 OFFSET 越扫越多（每实例约 6,000/s，要 3 台），不选。身份：每个请求查 4 次 Redis，1.48 万请求/s ≈ 5.9 万 ops/s，单节点扛得住但它是全站单点、每跳多 0.5 ms；改 JWT 本地验签把这一层拿掉，代价是撤销难，用 15 分钟短过期 + refresh token 兜住；绝不能让内部服务信任请求参数里的 user_id。其余：网关 1.48 万 ÷ 2 万 → 2 台，GraphQL 2,000 ÷ 1,500 → 2 台，Booking 800 ÷ 800 → 2 台。合计 12 台 EC2 c6i.xlarge × $128 + 4 个 RDS db.r6g.2xlarge × $770 ≈ $4.6K（GCP 约 $4.7K），在预算 $7.7K（AWS 价）/ $8.8K（GCP 价） 内。另外下单 POST 要带 Idempotency-Key，客户端超时重试才不会订出两份。",
+    "must": [
+     "算出首页 N+1 在 ×20 时约 20 万次查询/s、副本加到上限也不够，用 DataLoader 批量查询降到每页 3 次（约 6,000 次/s）",
+     "算出不分页的列表每次约 3 MB、×20 要几百台机器，改 cursor 分页并设 limit 上限，说出不用 offset 的原因",
+     "分页后数据库约 1.28 万请求/s 超过单实例，加读副本（读走副本、写走主库）并去掉单点",
+     "身份从 token 取：用 JWT 本地验签替掉每跳查 Session Redis，说出撤销难的代价；不能信任请求里的 user_id"
+    ],
+    "traps": [
+     "不改接口形状，只把 API 机器和副本加到上限",
+     "用 offset 分页，或者让客户端随便传 limit",
+     "为了省鉴权，让内部服务直接信任请求参数里的 user_id",
+     "下单接口不加幂等键就让客户端超时自动重试"
+    ]
+   },
+   "budget0": 18000,
+   "budgetG": 8800
+  }
  ]
 }

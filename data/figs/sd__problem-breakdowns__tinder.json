@@ -1,0 +1,424 @@
+{
+"chapter": "sd__problem-breakdowns__tinder",
+"q": {
+"tndr-04": {
+ "title": "三条请求，三个服务",
+ "hint": "改偏好、拉候选栈、滑一下，走的是不同的服务。答完题会把接口名补上。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "App", "sub": "手机上的用户", "x": 0, "y": 1, "info": {"why": "位置随时在变，偏好很少改。", "num": "2000 万 DAU，每人每天约滑 100 次。"}},
+  {"id": "gw", "t": "gw", "label": "API 网关", "sub": "鉴权 + 路由", "x": 1, "y": 1, "info": {"why": "统一入口：校验 token，按路径分给三个服务。", "cap": "无状态，晚高峰滑动约 7 万次/秒，水平扩。"}},
+  {"id": "ps", "t": "api", "label": "资料服务", "sub": "存偏好", "x": 2, "y": 0, "info": {"why": "建资料、改偏好一个人一天才几次。", "num": "全站约每秒几百次。"}},
+  {"id": "fs", "t": "api", "label": "候选栈服务", "sub": "附近的人", "x": 2, "y": 1, "info": {"why": "按位置 + 偏好给出一叠候选。", "num": "晚高峰拉候选栈约 2,000 次/秒。"}},
+  {"id": "ss", "t": "api", "label": "滑动服务", "sub": "记滑动", "n": "×N", "x": 2, "y": 2, "info": {"why": "流量最大的一条路，单独扩容。", "num": "平均约 2.3 万次/秒，高峰约 7 万次/秒。"}},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "users + 偏好", "x": 4, "y": 0, "info": {"why": "资料和偏好：写少读多，要事务。", "num": "2000 万行，单库放得下。"}},
+  {"id": "cs", "t": "nosql", "label": "Cassandra", "sub": "swipes", "x": 4, "y": 2, "info": {"why": "每天约 20 亿条滑动，写优化的分区存储。", "num": "约 200 GB/天。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "gw", "lab": "HTTPS + JWT", "hot": true, "info": "手机到机房一次往返约 30–80 ms。"},
+  {"a": "gw", "b": "ps", "lab": "改偏好", "info": "年龄范围、距离、对谁感兴趣。"},
+  {"a": "gw", "b": "fs", "lab": "拉候选栈", "hot": true, "info": "要带上什么参数？偏好服务端已经有了。"},
+  {"a": "gw", "b": "ss", "lab": "滑一下", "hot": true, "info": "谁滑了谁、左还是右。"},
+  {"a": "ps", "b": "pg", "lab": "写偏好"},
+  {"a": "fs", "b": "pg", "lab": "读偏好 + 查附近"},
+  {"a": "ss", "b": "cs", "lab": "写一条滑动", "hot": true, "info": "每条约 100 字节。"}
+ ],
+ "after": {
+  "title": "接口补上之后",
+  "eset": {
+   "gw>ps": {"lab": "POST /profile", "info": "body：age_min、age_max、distance、interestedIn……偏好存服务端，以后不用每次传。"},
+   "gw>fs": {"lab": "GET /feed?lat&long → User[]", "info": "位置每次由客户端带上（一直在变）；不分页，候选栈用完再请求一次。"},
+   "gw>ss": {"lab": "POST /swipe/{userId}", "info": "路径里的 userId 是被滑的人；滑的人从 JWT 里取，不信请求体里自报的 id。body：decision = yes | no。"}
+  },
+  "set": {"gw": {"sub": "JWT → 滑的人是谁"}},
+  "note": "POST /profile 存偏好；GET /feed 带当前位置、不分页；POST /swipe/{userId}，被滑的人在路径里，滑的人从 token 取。"
+ },
+ "follow": {
+  "ask": "客户端谎报位置怎么办？这题要不要管？",
+  "over": ["u"],
+  "overLab": "假位置",
+  "opts": [
+   {"text": "先说明不在核心需求里；要管就在网关做合理性检查：和 IP 粗定位比、和上次位置算移动速度，异常的降权或要求重新验证", "tier": "great", "why": "先和面试官对齐范围，再给一个轻量可落地的办法，不把主流程搞复杂。"},
+   {"text": "位置改成只存服务端，客户端不能传", "tier": "bad", "why": "服务端根本不知道用户现在在哪，位置本来就只能来自设备。"},
+   {"text": "每次都要求 GPS 原始数据并做签名校验", "tier": "good", "why": "能挡一部分，但 root 过的手机照样能伪造，成本高收益有限。"}
+  ],
+  "after": {"set": {"gw": {"sub": "位置合理性检查"}}},
+  "note": "说清楚不在核心范围；要管就在网关比对 IP 粗定位和移动速度，可疑的降权。"
+ }
+},
+"tndr-05": {
+ "title": "候选栈：两个范围条件 + 两个 B-tree",
+ "hint": "2000 万用户都在 users 表里。点组件看这条 SQL 实际是怎么执行的。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "App", "sub": "拉候选栈", "x": 0, "y": 1},
+  {"id": "ps", "t": "api", "label": "资料服务", "sub": "写偏好", "x": 1, "y": 0, "info": {"why": "把年龄、性别偏好写进 users 表。"}},
+  {"id": "fs", "t": "api", "label": "候选栈服务", "sub": "现场跑 SQL", "x": 1, "y": 2, "info": {"why": "每次打开 App 都现场查一次。", "trap": "查询是它发的，但慢的原因在数据库怎么执行这条查询。"}},
+  {"id": "pg", "t": "db", "label": "Postgres users", "sub": "lat、long 各一个 B-tree", "x": 3, "y": 1, "info": {"why": "存全部用户资料和位置。", "cap": "这种查询每副本约 400 次/秒。", "num": "2000 万行。", "trap": "lat BETWEEN 和 long BETWEEN 是两个范围条件，B-tree 一次只能高效用一个。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "fs", "lab": "打开 App", "hot": true},
+  {"a": "ps", "b": "pg", "lab": "UPDATE 偏好"},
+  {"a": "fs", "b": "pg", "lab": "lat BETWEEN AND long BETWEEN", "hot": true, "bad": true, "info": "用 lat 索引会扫出一整条横跨全球的纬度带，再逐行过滤经度、年龄、性别。"}
+ ],
+ "walk": [
+  {"at": "u", "ms": 0, "note": "用户打开 App"},
+  {"at": "fs", "ms": 40, "note": "到机房约 40 ms"},
+  {"at": "pg", "ms": 900, "note": "按 lat 索引扫出整条纬度带（几十万行），再逐行过滤 long、年龄、性别，约 900 ms"},
+  {"at": "u", "ms": 40, "note": "第一张卡片要等一秒左右才出来"}
+ ],
+ "bad": ["pg"],
+ "badWhy": "对：两个独立的范围条件，B-tree 只能用上一个，结果是扫一整条纬度带再过滤；而且用度数加减公里，查出来的是正方形不是圆，经度一度的长度还随纬度变。",
+ "alt": {"fs": "查询是候选栈服务发的，但它换几台都一样慢。慢在哪一层的执行方式？", "ps": "资料服务只管写偏好，和这条慢查询无关。", "u": "用户没做错什么。"},
+ "after": {
+  "title": "换成地理空间索引",
+  "add": [{"id": "es", "t": "search", "label": "Elasticsearch", "sub": "geo_distance + 过滤", "x": 3, "y": 2, "info": {"why": "geohash / BKD 树把二维空间切成格子，邻近的点在相邻格子，一次就能查出圆形范围。", "cap": "单节点每秒上千次 geo 查询，读多写少正合适。", "trap": "它不是主库：数据要从 Postgres 同步过来，有秒级延迟。"}}],
+  "set": {"pg": {"sub": "主库：资料 + 偏好", "y": 0}, "fs": {"sub": "查地理索引"}},
+  "eset": {"fs>pg": {"lab": "只读偏好", "bad": false, "hot": false}},
+  "addE": [{"a": "fs", "b": "es", "lab": "geo_distance 10km + 年龄/性别", "hot": true, "info": "地理条件和年龄、性别偏好放进同一个查询，约 20 ms。"}],
+  "walk": [
+   {"at": "u", "ms": 0, "note": "用户打开 App"},
+   {"at": "fs", "ms": 40, "note": "到机房约 40 ms"},
+   {"at": "es", "ms": 20, "note": "geo_distance + 年龄/性别过滤，只碰附近几个格子，约 20 ms"},
+   {"at": "u", "ms": 40, "note": "约 100 ms 出第一叠；以后再用预计算把这次查询挪出请求路径"}
+  ],
+  "note": "用 geohash / quadtree / R-tree 这类地理索引（PostGIS 或 ES geo_distance），偏好条件放进同一个查询；后面再用预计算降延迟。"
+ },
+ "follow": {
+  "ask": "用 Elasticsearch 做候选查询，它和主库的数据怎么保持同步？",
+  "over": ["es"],
+  "overLab": "同步",
+  "opts": [
+   {"text": "CDC：读 Postgres 的 WAL（如 Debezium）发到 Kafka，消费者批量写 ES；接受秒级延迟", "tier": "great", "why": "不改业务代码、不会漏写，批量写对 ES 友好；附近的人晚几秒更新完全可以接受。"},
+   {"text": "资料服务写完 Postgres 再顺手写一次 ES（双写）", "tier": "bad", "why": "第二次写失败或进程崩了，两边就永远不一致，还没有地方补。"},
+   {"text": "每小时全量从 Postgres 导一次到 ES", "tier": "good", "why": "简单，但改了偏好要等一小时才生效，2000 万行全量导也重。"}
+  ],
+  "after": {
+   "add": [{"id": "cdc", "t": "queue", "label": "Kafka CDC", "sub": "Debezium 读 WAL", "x": 4, "y": 1, "info": {"why": "把主库的每次变更变成事件流，消费者批量写 ES。", "num": "延迟通常 1–5 秒。"}}],
+   "addE": [{"a": "pg", "b": "cdc", "lab": "WAL 变更"}, {"a": "cdc", "b": "es", "lab": "批量写"}]
+  },
+  "note": "CDC 读 WAL → Kafka → 批量写 ES：不双写、不漏改，延迟几秒。"
+ }
+},
+"tndr-06": {
+ "title": "滑动的量有多大",
+ "hint": "问号就是你要算的数。答完题会自动填上。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "2000 万 DAU", "sub": "每人每天滑 100 次", "x": 0, "y": 1, "info": {"num": "晚高峰约是平均的 3 倍。"}},
+  {"id": "gw", "t": "gw", "label": "API 网关", "x": 1, "y": 1},
+  {"id": "ps", "t": "api", "label": "资料服务", "sub": "一人一天几次", "x": 2, "y": 0, "info": {"why": "建资料、改偏好的量很小。"}},
+  {"id": "ss", "t": "api", "label": "滑动服务", "sub": "要不要单独拆？", "x": 2, "y": 2},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "users", "x": 4, "y": 0},
+  {"id": "sdb", "t": "db", "label": "滑动存储", "sub": "每天 ? GB · 选什么？", "x": 4, "y": 2, "info": {"why": "每条滑动约 100 字节。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "gw", "lab": "平均 ? /s · 高峰 ? /s", "hot": true},
+  {"a": "gw", "b": "ps", "lab": "很少"},
+  {"a": "gw", "b": "ss", "lab": "? /s", "hot": true},
+  {"a": "ps", "b": "pg"},
+  {"a": "ss", "b": "sdb", "lab": "持续写入 ? /s", "hot": true}
+ ],
+ "after": {
+  "title": "算出来：滑动要单独拆、要写优化存储",
+  "set": {
+   "ss": {"sub": "独立扩容", "n": "×N"},
+   "sdb": {"t": "nosql", "label": "Cassandra", "sub": "200 GB/天 · 按 swiper 分区", "info": {"why": "LSM：先顺序写 CommitLog 和内存表，攒满再刷成 SSTable，写入几万次/秒不吃力。", "num": "20 亿 × 100 B = 200 GB/天，一年约 70 TB，必须分区。", "trap": "最终一致：查反向滑动时可能读不到刚写的，留到 deep dive。"}}
+  },
+  "eset": {"u>gw": {"lab": "平均 ~2.3 万/s · 高峰 ~7 万/s"}, "gw>ss": {"lab": "~2.3 万/s"}, "ss>sdb": {"lab": "~2.3 万/s，高峰 ~7 万/s"}},
+  "note": "2000 万 × 100 = 20 亿次/天 ÷ 86,400 ≈ 2.3 万/s，高峰约 7 万/s；200 GB/天 → 独立的滑动服务 + Cassandra 分区存储。"
+ },
+ "follow": {
+  "ask": "按 swiping_user_id 分区，查「B 有没有右滑过 A」要去哪个分区？",
+  "over": ["sdb"],
+  "overLab": "跨分区",
+  "opts": [
+   {"text": "去 B 的分区查 (B, A)。所以「写 A→B」和「查 B→A」落在两个不同分区，没法放进一个原子操作", "tier": "great", "why": "答出分区位置，并点出它的后果：后面同时互滑的竞态就是从这里来的。"},
+   {"text": "去 A 的分区查，A 的分区里存了所有和 A 有关的滑动", "tier": "bad", "why": "按 swiping_user_id 分区，A 的分区只有 A 滑别人的记录，没有别人滑 A 的。"},
+   {"text": "加一张按 swiped_user_id 分区的反向表", "tier": "good", "why": "能按被滑的人查，但要双写两张表，一致性问题还在。"}
+  ],
+  "after": {"set": {"sdb": {"sub": "A→B 在分区 A，B→A 在分区 B"}}},
+  "note": "反向记录在 B 的分区里：写和查跨两个分区，不能原子，竞态由此而来。"
+ }
+},
+"tndr-07": {
+ "title": "B 刚右滑了 A，A 三周前右滑过 B",
+ "hint": "B 正开着 App，A 可能早就关了。两个人分别怎么知道配对成功？",
+ "nodes": [
+  {"id": "b", "t": "client", "label": "B（后滑）", "sub": "正在滑", "x": 0, "y": 1, "info": {"why": "B 的请求正在路上，这是告诉他结果的最好时机。"}},
+  {"id": "gw", "t": "gw", "label": "API 网关", "x": 1, "y": 1},
+  {"id": "ss", "t": "api", "label": "滑动服务", "sub": "写 B→A", "x": 2, "y": 1, "info": {"why": "写入这次滑动，并检查对方是不是也滑过自己。"}},
+  {"id": "cs", "t": "nosql", "label": "Cassandra", "sub": "A→B = yes（三周前）", "x": 4, "y": 1, "info": {"why": "存着三周前 A 的右滑。"}},
+  {"id": "a", "t": "client", "label": "A（先滑）", "sub": "App 没开", "x": 4, "y": 3, "info": {"why": "三周前滑的，现在大概率不在线。", "trap": "没有连着的请求，也没有长连接。"}}
+ ],
+ "edges": [
+  {"a": "b", "b": "gw", "lab": "POST /swipe/A yes", "hot": true},
+  {"a": "gw", "b": "ss", "hot": true},
+  {"a": "ss", "b": "cs", "lab": "写 B→A，查 A→B", "hot": true, "info": "写入约 5 ms；查反向约 5 ms。"},
+  {"a": "ss", "b": "a", "lab": "A 怎么知道？", "dash": true}
+ ],
+ "after": {
+  "title": "两条通知路径",
+  "add": [
+   {"id": "pn", "t": "worker", "label": "推送服务", "sub": "异步 + 重试", "x": 2, "y": 3, "info": {"why": "匹配事件进队列，异步发系统推送；失败重试不影响 B 的响应。"}},
+   {"id": "apns", "t": "api", "label": "APNS / FCM", "sub": "系统推送", "x": 3, "y": 2, "info": {"why": "App 没开也能送达的唯一渠道。", "num": "送达通常几百毫秒到几秒。"}}
+  ],
+  "drop": ["ss>a"],
+  "addE": [
+   {"a": "ss", "b": "pn", "lab": "匹配事件（异步）"},
+   {"a": "pn", "b": "apns", "lab": "发给 A 的设备"},
+   {"a": "apns", "b": "a", "lab": "「你有新配对」", "hot": true}
+  ],
+  "set": {"b": {"sub": "响应里直接拿到 match"}, "ss": {"sub": "查到反向 yes → 匹配"}},
+  "walk": [
+   {"at": "b", "ms": 0, "note": "B 右滑 A"},
+   {"at": "gw", "ms": 40, "note": "到机房约 40 ms"},
+   {"at": "ss", "ms": 1, "note": "转给滑动服务"},
+   {"at": "cs", "ms": 10, "note": "写 B→A、查 A→B：是 yes，配对成功"},
+   {"at": "b", "ms": 40, "note": "同一次响应里返回 match: true，B 立刻看到配对动画，总共约 90 ms"},
+   {"at": "pn", "ms": 5, "note": "同时异步丢一个匹配事件给推送服务"},
+   {"at": "apns", "ms": 50, "note": "调 APNS / FCM"},
+   {"at": "a", "ms": 500, "note": "A 的手机收到系统推送，几百毫秒到几秒"}
+  ],
+  "note": "后滑的 B 在这次滑动的响应里拿到结果；先滑的 A 可能不在线，只能走 APNS / FCM 系统推送。"
+ },
+ "follow": {
+  "ask": "如果 A 和 B 在同一毫秒互相右滑，你这个流程会怎样？",
+  "over": ["ss", "cs"],
+  "overLab": "竞态",
+  "opts": [
+   {"text": "两边都先查反向（都没有）再各自写入，结果谁都没收到匹配；要把一对人的滑动放到同一个 key 上原子地「写自己 + 读对方」", "tier": "great", "why": "说出漏匹配的后果和根因（写 + 查不原子），并给出方向。"},
+   {"text": "两个人都会收到匹配，最多重复推送一次", "tier": "bad", "why": "反了：同时查的时候对方都还没写，两边都查不到，是漏匹配不是重复。"},
+   {"text": "加一个定时任务扫库，补发漏掉的匹配", "tier": "good", "why": "能兜底，但做不到滑完立刻显示，扫描还给库加压。"}
+  ],
+  "after": {
+   "add": [{"id": "rd", "t": "cache", "label": "Redis 配对 key", "sub": "Lua 原子写 + 读", "x": 3, "y": 0, "info": {"why": "swipes:小id:大id，A→B 和 B→A 落在同一个 key 上，单线程执行。"}}],
+   "addE": [{"a": "ss", "b": "rd", "lab": "Lua：HSET 自己 + HGET 对方", "hot": true}]
+  },
+  "note": "同时互滑会漏匹配；用排好序的一对 id 做 key，Redis Lua 原子地写自己、读对方。"
+ }
+},
+"tndr-08": {
+ "title": "同一毫秒互相右滑",
+ "hint": "按编号看时序：两边都先查、后写。点连线看每一步读到了什么。",
+ "nodes": [
+  {"id": "a", "t": "client", "label": "用户 A", "sub": "右滑 B", "x": 0, "y": 0},
+  {"id": "b", "t": "client", "label": "用户 B", "sub": "右滑 A", "x": 0, "y": 2},
+  {"id": "s1", "t": "api", "label": "滑动服务 #1", "sub": "先查反向再写", "x": 1, "y": 0, "info": {"why": "处理 A 的请求。", "trap": "查和写是两步，中间对方可能也在查。"}},
+  {"id": "s2", "t": "api", "label": "滑动服务 #2", "sub": "先查反向再写", "x": 1, "y": 2, "info": {"why": "处理 B 的请求。"}},
+  {"id": "pa", "t": "nosql", "label": "Cassandra 分区 A", "sub": "swiper = A", "x": 3, "y": 0, "info": {"why": "存 A 滑过的人。", "trap": "LWT 只在单个分区内线性一致，管不到分区 B。"}},
+  {"id": "pb", "t": "nosql", "label": "Cassandra 分区 B", "sub": "swiper = B", "x": 3, "y": 2, "info": {"why": "存 B 滑过的人。"}}
+ ],
+ "edges": [
+  {"a": "a", "b": "s1", "lab": "t=0", "hot": true},
+  {"a": "b", "b": "s2", "lab": "t=0", "hot": true},
+  {"a": "s1", "b": "pb", "lab": "① 查 B→A：没有", "bad": true, "info": "t=1 ms：B 的写入还没到。"},
+  {"a": "s2", "b": "pa", "lab": "② 查 A→B：没有", "bad": true, "info": "t=2 ms：A 的写入也还没到。"},
+  {"a": "s1", "b": "pa", "lab": "③ 写 A→B", "hot": true, "info": "t=4 ms 写入成功。"},
+  {"a": "s2", "b": "pb", "lab": "④ 写 B→A", "hot": true, "info": "t=5 ms 写入成功。两条右滑都在，但谁都没收到匹配。"}
+ ],
+ "after": {
+  "title": "一对人一个 key，原子地写 + 读",
+  "add": [{"id": "rd", "t": "cache", "label": "Redis", "sub": "swipes:A:B · Lua", "x": 2, "y": 1, "info": {"why": "key 用排好序的两个 id，A→B 和 B→A 一定落在同一个 key、同一个分片上；Lua 单线程执行 HSET 自己 + HGET 对方。", "cap": "单分片约 8 万次 Lua/秒，高峰 7 万次/秒要 1–2 个分片。", "trap": "要运维 Redis 集群（故障切换、重新分片）；丢了只影响最近滑动的匹配检测。"}}],
+  "drop": ["s1>pb", "s2>pa"],
+  "addE": [
+   {"a": "s1", "b": "rd", "lab": "HSET A→B, HGET B→A", "hot": true, "info": "先到的那个读到对方为空。"},
+   {"a": "s2", "b": "rd", "lab": "HSET B→A, HGET A→B = yes", "hot": true, "info": "后到的那个一定看到先到的写入 → 匹配。"}
+  ],
+  "set": {"pa": {"sub": "异步持久化历史"}, "pb": {"sub": "异步持久化历史"}, "s1": {"sub": "调 Lua"}, "s2": {"sub": "调 Lua → 匹配"}},
+  "eset": {"s1>pa": {"lab": "异步落库", "hot": false}, "s2>pb": {"lab": "异步落库", "hot": false}},
+  "note": "后果是漏匹配。用 swipes:小id:大id 做 key，Redis Lua 原子地写自己、读对方，后到的一定看到先到的；Cassandra 只做持久化。"
+ },
+ "follow": {
+  "ask": "Redis 只保留最近几天的滑动。A 三周前右滑过 B，B 今天右滑，还能检测到吗？",
+  "over": ["rd"],
+  "overLab": "过期",
+  "opts": [
+   {"text": "Redis 里读不到对方时，再去 Cassandra 查一次 A→B。老滑动不存在竞态（早就落库了），这一读是安全的", "tier": "great", "why": "竞态只发生在两次滑动挨得很近的时候，它们都还在 Redis 里；老的那条早已持久化，补查一次就够。"},
+   {"text": "把所有历史滑动都放进 Redis", "tier": "bad", "why": "每天 20 亿条，保留一周就要 2 TB 内存、几十个分片，代价巨大。"},
+   {"text": "接受漏掉，每晚跑一次对账补发匹配", "tier": "good", "why": "能补回来，但 B 当下看不到配对，体验差。"}
+  ],
+  "after": {
+   "set": {"s2": {"sub": "Redis 没有 → 查 Cassandra"}},
+   "addE": [{"a": "s2", "b": "pa", "lab": "补查 A→B（老滑动）", "dash": true}]
+  },
+  "note": "Redis 查不到对方就回 Cassandra 补查：老滑动早已落库，没有竞态。"
+ }
+},
+"tndr-09": {
+ "title": "Redis 要多大",
+ "hint": "问号是你要算的数：保留 1 天要多少内存、几个分片。",
+ "nodes": [
+  {"id": "ss", "t": "api", "label": "滑动服务", "sub": "每天约 20 亿次", "x": 0, "y": 1},
+  {"id": "rd", "t": "cache", "label": "Redis 配对 key", "sub": "保留 1 天 · ? GB", "n": "× ?", "x": 2, "y": 1, "info": {"why": "只做近期滑动的匹配检测。", "cap": "一台 64 GB，按 70% 可用约 45 GB；单分片约 8 万次 Lua/秒。", "num": "每个配对 key 约 150 字节（含 hash 字段和 Redis 开销）。"}},
+  {"id": "cs", "t": "nosql", "label": "Cassandra", "sub": "全部历史", "x": 4, "y": 1, "info": {"why": "所有滑动最终都落在这里。"}}
+ ],
+ "edges": [
+  {"a": "ss", "b": "rd", "lab": "高峰 7 万/s Lua", "hot": true, "info": "吞吐要几个分片？内存要几个分片？哪个大？"},
+  {"a": "ss", "b": "cs", "lab": "异步持久化"},
+  {"a": "rd", "b": "cs", "lab": "过期后去哪查？", "dash": true}
+ ],
+ "after": {
+  "title": "内存决定分片数",
+  "set": {"rd": {"sub": "1 天 300 GB · TTL", "n": "×7 + 副本", "info": {"why": "吞吐上 7 万/s 一两个分片就够，内存才是瓶颈。", "num": "1 天：20 亿 × 150 B = 300 GB ÷ 45 GB ≈ 7 片；7 天：2.1 TB ≈ 47 片。", "trap": "还要副本，实际节点数接近翻倍。"}}},
+  "eset": {"rd>cs": {"lab": "超过保留期 → 查 Cassandra", "dash": false}},
+  "note": "20 亿 × 150 B = 300 GB/天 ≈ 7 个分片；7 天要 2.1 TB、约 47 片。吞吐只要 1–2 片，所以只留 1 天 + TTL，老滑动回 Cassandra 查。"
+ },
+ "follow": {
+  "ask": "只存右滑能省多少？左滑还要不要记？记在哪？",
+  "over": ["rd"],
+  "overLab": "瘦身",
+  "opts": [
+   {"text": "左滑不可能产生匹配，Redis 只放右滑；假设右滑约三成，300 GB 降到约 90 GB、2–3 片。左滑只写 Cassandra，去重还要用它", "tier": "great", "why": "按用途分存储：匹配检测只需要右滑，去重需要全部，两者各放各的。"},
+   {"text": "左滑没用，直接不记了", "tier": "bad", "why": "不记左滑，候选栈去重就做不了，用户会反复刷到左滑过的人。"},
+   {"text": "左右滑都放 Redis，但压缩一下 value", "tier": "good", "why": "能省一些，但 key 本身的开销占大头，远不如直接少存七成的 key。"}
+  ],
+  "after": {"set": {"rd": {"sub": "只存右滑 · 约 90 GB", "n": "×3"}}, "eset": {"ss>cs": {"lab": "左右滑都落库（去重用）"}}},
+  "note": "Redis 只存右滑（约三成）≈ 90 GB、3 片；左滑只进 Cassandra 供去重。"
+ }
+},
+"tndr-10": {
+ "title": "打开 App 要 300 ms 内出候选",
+ "hint": "现在每次打开都现场查一遍附近的人。走一遍看时间花在哪。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "App", "sub": "打开就想滑", "x": 0, "y": 1},
+  {"id": "gw", "t": "gw", "label": "API 网关", "x": 1, "y": 1},
+  {"id": "fs", "t": "api", "label": "候选栈服务", "sub": "每次现场查", "x": 2, "y": 1, "info": {"why": "按距离 + 偏好查，再去重、排序。", "cap": "单实例约 1,000 次/秒。"}},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "lat/long 范围查询", "x": 4, "y": 1, "info": {"why": "现在候选从这里现场查出来。", "cap": "每副本约 400 次/秒。", "num": "晚高峰拉候选栈约 2,000 次/秒，情人节 ×5。", "trap": "查询本身就在请求路径上，再快也是每次打开都要等。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "gw", "lab": "打开 App", "hot": true},
+  {"a": "gw", "b": "fs", "hot": true},
+  {"a": "fs", "b": "pg", "lab": "现场查附近 + 偏好", "hot": true, "bad": true, "info": "约 600–900 ms，高峰还要排队。"}
+ ],
+ "walk": [
+  {"at": "u", "ms": 0, "note": "用户打开 App"},
+  {"at": "gw", "ms": 40, "note": "到机房约 40 ms"},
+  {"at": "fs", "ms": 1, "note": "转给候选栈服务"},
+  {"at": "pg", "ms": 700, "note": "现场跑附近的人 + 偏好过滤，约 700 ms"},
+  {"at": "u", "ms": 40, "note": "约 780 ms 才出第一张，远超 300 ms"}
+ ],
+ "after": {
+  "title": "预计算首屏 + 地理索引续杯",
+  "drop": ["pg"],
+  "add": [
+   {"id": "fc", "t": "cache", "label": "预计算候选栈", "sub": "Redis · TTL < 1h", "x": 3, "y": 0, "info": {"why": "活跃用户打开就直接读一叠现成的。", "num": "命中约 80%；没命中 = 刷完了或过期了。", "trap": "会过期：被推荐的人搬走、改兴趣，或者自己改了筛选条件。"}},
+   {"id": "bw", "t": "worker", "label": "预计算任务", "sub": "只算活跃用户", "x": 4, "y": 1, "info": {"why": "后台定期重算；用户改条件或位置大变时触发刷新。"}},
+   {"id": "es", "t": "search", "label": "Elasticsearch", "sub": "geo_distance 续杯", "x": 3, "y": 2, "info": {"why": "快刷完时实时查一批补上，栈像是无限的。", "cap": "一次约 20 ms。"}}
+  ],
+  "addE": [
+   {"a": "fs", "b": "fc", "lab": "直接读 · 命中 80%", "hot": true},
+   {"a": "fs", "b": "es", "lab": "快刷完 → 实时补"},
+   {"a": "bw", "b": "fc", "lab": "写入候选"},
+   {"a": "bw", "b": "es", "lab": "查附近"}
+  ],
+  "set": {"fs": {"sub": "先读缓存"}},
+  "walk": [
+   {"at": "u", "ms": 0, "note": "用户打开 App"},
+   {"at": "gw", "ms": 40, "note": "到机房约 40 ms"},
+   {"at": "fs", "ms": 1, "note": "转给候选栈服务"},
+   {"at": "fc", "ms": 1, "note": "读到预计算好的一叠，约 1 ms"},
+   {"at": "u", "ms": 40, "note": "约 80 ms 出第一张；剩几张时客户端提前请求，ES 实时补一批"}
+  ],
+  "note": "活跃用户预计算候选栈（短 TTL）打开即读；快刷完用 ES 地理索引实时续上。新问题是过期：短 TTL + 事件触发刷新。"
+ },
+ "follow": {
+  "ask": "给 2000 万人每小时都预计算一次，代价有多大？你会给谁预计算？",
+  "over": ["bw"],
+  "overLab": "成本",
+  "opts": [
+   {"text": "2000 万 ÷ 3600 ≈ 5,500 次 geo 查询/秒，比真实拉栈（约 2,000/秒）还多。只给最近活跃、大概率会打开的人算，其余人打开时现场查", "tier": "great", "why": "先算出全量预计算比在线流量还贵，再按活跃度收窄人群，把钱花在会被用到的栈上。"},
+   {"text": "每个人都算，缓存越全越好", "tier": "bad", "why": "大部分人这一小时根本不打开，算出来的栈直接过期浪费。"},
+   {"text": "改成每天算一次，降低成本", "tier": "good", "why": "便宜了，但一天前的栈大量过期，搬了家的人还在推。"}
+  ],
+  "after": {"set": {"bw": {"sub": "只算近 24h 活跃"}}},
+  "note": "全量每小时 ≈ 5,500 次/秒，比在线流量还大；只给活跃用户预计算。"
+ }
+},
+"tndr-11": {
+ "title": "又刷到了昨天左滑过的人",
+ "hint": "去重靠读 Cassandra 里的滑动历史，而它是最终一致的。点连线看漏在哪。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "App", "sub": "刚滑完一批", "x": 0, "y": 1, "info": {"why": "用户刚滑过的人，就在这台手机上。"}},
+  {"id": "fs", "t": "api", "label": "候选栈服务", "sub": "contains 过滤", "x": 1, "y": 1, "info": {"why": "生成候选后，逐个检查是否滑过。", "trap": "滑过的人越多，这个列表越长。"}},
+  {"id": "es", "t": "search", "label": "Elasticsearch", "sub": "附近的人", "x": 3, "y": 0},
+  {"id": "cs", "t": "nosql", "label": "Cassandra", "sub": "swipes · 最终一致", "x": 3, "y": 2, "info": {"why": "存全部滑动历史。", "trap": "刚写的滑动可能还没复制到所有副本，读的那个副本看不到。", "num": "重度用户滑过 10 万人，一次要读 1.6 MB。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "fs", "lab": "要新候选栈", "hot": true},
+  {"a": "fs", "b": "es", "lab": "查附近的人", "hot": true},
+  {"a": "fs", "b": "cs", "lab": "读全部已滑 id", "hot": true, "bad": true, "info": "最近几秒的滑动可能读不到；历史越长读得越慢。"}
+ ],
+ "after": {
+  "title": "客户端兜最近，布隆过滤器兜长历史",
+  "set": {"u": {"sub": "本地最近 K 次滑动再过滤", "info": {"why": "刚滑的还没落库，客户端自己记着，拿到新栈先过滤一遍。", "trap": "假设一个人只用一台设备。"}}, "fs": {"sub": "contains 或布隆"}},
+  "add": [{"id": "bf", "t": "cache", "label": "布隆过滤器", "sub": "只给重度用户", "x": 4, "y": 1, "info": {"why": "只会误报不会漏报：滑过的人绝不会再推出来。", "num": "10 万人约 120 KB（1% 误判）。", "trap": "误报 = 少数没滑过的人永远不出现；节点挂了要重建。"}}],
+  "addE": [{"a": "fs", "b": "bf", "lab": "重度用户 O(1) 判断", "hot": true}],
+  "eset": {"fs>cs": {"lab": "普通用户 contains", "bad": false, "hot": false}},
+  "note": "两个病分开治：复制延迟用客户端最近 K 次滑动兜住；长历史用布隆过滤器，无漏报，代价是少量误判不再展示。"
+ },
+ "follow": {
+  "ask": "用户换了一台手机登录，客户端缓存没了，会怎样？",
+  "over": ["u"],
+  "overLab": "新设备",
+  "opts": [
+   {"text": "只丢了最近几秒还没复制完的那几条，服务端去重照常；最坏重复出现一两个人，可以接受。登录时也可以从服务端拉最近 K 次补上", "tier": "great", "why": "先评估影响有多小，再给一个便宜的补救。"},
+   {"text": "所有滑过的人都会重新出现", "tier": "bad", "why": "服务端的 Cassandra 和布隆过滤器还在，只差复制延迟那几秒。"},
+   {"text": "把客户端缓存同步到云端，每台设备共享", "tier": "good", "why": "能做，但为几秒的窗口做一套跨设备同步，过度设计。"}
+  ],
+  "after": {"set": {"u": {"sub": "登录时拉最近 K 次"}}},
+  "note": "换手机只丢复制延迟那几秒；登录时拉一次最近 K 次滑动即可。"
+ }
+},
+"tndr-12": {
+ "title": "滑过 10 万人的重度用户",
+ "hint": "问号是你要算的数：原始列表多大、布隆过滤器多大。",
+ "nodes": [
+  {"id": "fs", "t": "api", "label": "候选栈服务", "sub": "每次生成都要去重", "x": 0, "y": 1, "info": {"why": "重度用户刷得最勤，去重也最频繁。"}},
+  {"id": "cs", "t": "nosql", "label": "Cassandra", "sub": "已滑列表 ? MB", "x": 2, "y": 0, "info": {"num": "10 万个 userId，每个 16 字节 UUID。"}},
+  {"id": "bf", "t": "cache", "label": "布隆过滤器", "sub": "1% 误判 · ? KB", "x": 2, "y": 2, "opt": true, "info": {"num": "1% 误判时每个元素约 9.6 bit；1 字节 = 8 bit。", "why": "不存 userId 本身，只存几个哈希位。"}}
+ ],
+ "edges": [
+  {"a": "fs", "b": "cs", "lab": "每次读整段 ?", "hot": true},
+  {"a": "fs", "b": "bf", "lab": "一次读出 ?", "dash": true}
+ ],
+ "after": {
+  "title": "小一个数量级",
+  "set": {
+   "cs": {"sub": "已滑列表 1.6 MB"},
+   "bf": {"sub": "约 120 KB · 放 Redis", "opt": false, "info": {"why": "放 Redis，一次读出、O(1) 判断。", "num": "10 万 × 9.6 bit ≈ 96 万 bit ≈ 120 KB；降到 0.1% 误判约 14.4 bit/个 ≈ 180 KB。", "trap": "1% 是误报：约每 100 个没滑过的候选有 1 个永远不出现，但绝不会重复推荐。"}}
+  },
+  "eset": {"fs>cs": {"lab": "普通用户才读整段", "hot": false}, "fs>bf": {"lab": "重度用户 120 KB", "dash": false, "hot": true}},
+  "note": "原始 10 万 × 16 B = 1.6 MB；布隆过滤器 10 万 × 9.6 bit ≈ 120 KB。1% 误判只会少推荐，嫌多就用空间换到 0.1%。"
+ },
+ "follow": {
+  "ask": "布隆过滤器所在的节点挂了，2000 万用户的过滤器怎么重建？",
+  "over": ["bf"],
+  "overLab": "重建",
+  "opts": [
+   {"text": "它是派生数据：Redis 带副本先切过去；真丢了就在下次生成候选栈时按需从 Cassandra 重建，期间退回 contains", "tier": "great", "why": "不用一口气重建 2000 万个；只有重度用户需要过滤器，用到谁建谁，期间功能不中断。"},
+   {"text": "停服，把 2000 万个过滤器全部重建完再恢复", "tier": "bad", "why": "大多数人根本不需要过滤器，全量重建既慢又让服务停摆。"},
+   {"text": "每小时把过滤器快照到 S3，挂了从快照恢复", "tier": "good", "why": "能恢复，但快照之后的滑动会丢，还得补一轮。"}
+  ],
+  "after": {"set": {"bf": {"sub": "副本 + 按需重建"}}, "eset": {"fs>cs": {"lab": "过滤器缺失时退回 contains"}}},
+  "note": "过滤器是派生数据：副本兜底，丢了就按需从 Cassandra 重建，期间退回 contains。"
+ }
+},
+"tndr-14": {
+ "title": "附近的人，用什么索引",
+ "hint": "要按二维位置找「离我 10 km 以内」的人。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "App", "sub": "lat, long", "x": 0, "y": 1},
+  {"id": "fs", "t": "api", "label": "候选栈服务", "sub": "找附近的人", "x": 2, "y": 1},
+  {"id": "ix", "t": "search", "label": "位置索引", "sub": "用什么结构？", "x": 4, "y": 1, "info": {"why": "2000 万个点，要一次范围查询拿到附近的人。", "trap": "哈希只能精确匹配；二叉树、链表只认一维顺序。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "fs", "lab": "我在这里", "hot": true},
+  {"a": "fs", "b": "ix", "lab": "半径 10 km 内？", "hot": true}
+ ],
+ "after": {
+  "title": "地理空间索引",
+  "set": {"ix": {"label": "geohash 索引", "sub": "查相邻几个格子", "info": {"why": "把平面切成格子（或 quadtree / R-tree），邻近的点落在相近的格子，一次查几个格子就拿到附近的人。", "cap": "ES geo_distance 一次约 20 ms。"}}},
+  "eset": {"fs>ix": {"lab": "geo_distance 10 km"}},
+  "note": "geohash / quadtree / R-tree 能做二维邻近查询；哈希表、二叉树、链表都做不了。"
+ }
+}
+}
+}

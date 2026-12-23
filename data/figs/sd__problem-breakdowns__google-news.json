@@ -1,0 +1,1458 @@
+{
+ "chapter": "sd__problem-breakdowns__google-news",
+ "q": {
+  "gn-04": {
+   "title": "最朴素的 feed 接口",
+   "hint": "热点新闻时，新文章不停插到最前面。点连线看翻页请求带什么。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "往下刷第 2、3 页",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "sub": "按页取文章",
+     "n": "×N",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "articles",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "按 region + 时间倒序取文章。",
+      "trap": "OFFSET 越大，数据库要扫描再丢掉的行越多。"
+     }
+    },
+    {
+     "id": "pub",
+     "t": "worker",
+     "label": "采集",
+     "sub": "每几分钟插入新文章",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "热点日每小时几十上百篇。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "fs",
+     "lab": "取一页 20 条",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "OFFSET (page−1)×20",
+     "hot": true,
+     "info": "翻到第 3 页时，头部已经插进了几篇新文章。"
+    },
+    {
+     "a": "pub",
+     "b": "db",
+     "lab": "新文章插到头部",
+     "dash": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户刷第 1 页"
+    },
+    {
+     "at": "fs",
+     "ms": 40,
+     "note": "到机房约 40 ms"
+    },
+    {
+     "at": "db",
+     "ms": 20,
+     "note": "OFFSET 0 LIMIT 20，约 20 ms"
+    },
+    {
+     "at": "u",
+     "ms": 40,
+     "note": "看到 1–20 条；这 10 分钟里头部又插进 5 篇新文章"
+    }
+   ],
+   "after": {
+    "title": "接口和它的问题",
+    "eset": {
+     "u>fs": {
+      "lab": "GET /feed?region&limit&page",
+      "info": "GET /feed?region=US&limit=20&page=1 → Article[]。点文章直接跳 Article.url，不需要 API。"
+     },
+     "fs>db": {
+      "lab": "OFFSET 40：内容整体后移",
+      "bad": true,
+      "info": "头部插入 5 篇后，第 3 页的前 5 条就是第 2 页看过的：重复；或者漏掉刚被挤过去的。"
+     }
+    },
+    "note": "GET /feed?region&limit&page；offset 分页在头部不断插入时会重复或漏，OFFSET 大了还要扫描丢弃很多行，所以要换游标分页。"
+   },
+   "follow": {
+    "ask": "游标应该是 timestamp、还是文章 id？它们各自会在什么时候出问题？",
+    "over": [
+     "db"
+    ],
+    "overLab": "游标",
+    "opts": [
+     {
+      "text": "时间有序的唯一 id 最好：timestamp 在批量导入时多篇同一时刻，用 < 会漏；随机 id 没有顺序不能当游标。要么用 ULID / 自增 id，要么用 (published_at, id) 复合游标",
+      "tier": "great",
+      "why": "游标必须唯一且和排序一致，时间有序 id 一个值就同时满足。"
+     },
+     {
+      "text": "timestamp 精确到毫秒就不会撞",
+      "tier": "bad",
+      "why": "批量导入、同一个 RSS 里几篇同一发布时间很常见，毫秒也会撞。"
+     },
+     {
+      "text": "用 published_at 就够了",
+      "tier": "good",
+      "why": "大部分时候可以，但同一时间戳的文章会漏。"
+     }
+    ],
+    "after": {
+     "eset": {
+      "fs>db": {
+       "lab": "WHERE id < cursor",
+       "bad": false
+      }
+     },
+     "set": {
+      "db": {
+       "sub": "id 时间有序（ULID）"
+      }
+     }
+    },
+    "note": "游标用时间有序的唯一 id（ULID / 自增），或 (published_at, id) 复合游标。"
+   }
+  },
+  "gn-05": {
+   "title": "第一版：串行采集 + 直查库 + 外链图片",
+   "hint": "找出最先出问题的组件。点组件看它每次在干什么。",
+   "bad": [
+    "dc"
+   ],
+   "badWhy": "对：采集是串行的，1 万个 publisher × 约 1 秒 ≈ 1 万秒，接近 3 小时才扫完一遍，一个慢站会拖住后面所有人；再加上 3–6 小时才起来一次，新闻早就旧了。要按优先级分层、多 worker 并行、用 ETag/Last-Modified 跳过没变的 feed。另外两个坑：读路径直连 Postgres 要加缓存；缩略图外链要改成自存 + CDN。",
+   "alt": {
+    "db": "Postgres 被每个 feed 请求排序查询压着，确实是第二个坑；但新闻为什么一开始就是几小时前的？",
+    "fs": "Feed 服务直查库是一个坑（要缓存）。先找让新闻变旧的那一环。",
+    "img": "外链缩略图是第三个坑（破图、加载不可控）。哪一环让文章晚几小时才进来？",
+    "u": "用户没问题。"
+   },
+   "nodes": [
+    {
+     "id": "pubs",
+     "t": "client",
+     "label": "1 万个 publisher",
+     "sub": "RSS",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "dc",
+     "t": "worker",
+     "label": "采集服务",
+     "sub": "每 3–6 小时 · 挨个拉",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "从库里取 publisher 列表，顺序一个个 HTTP 拉 RSS。",
+      "num": "一次约 1 秒 × 1 万个 ≈ 1 万秒 ≈ 3 小时一轮。",
+      "trap": "一个慢站拖住后面所有人。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "articles",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "trap": "每个 feed 请求都是一次排序查询；带索引每实例约 3,000 次/秒，平时就要 8,000/s。"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "sub": "每次直查库",
+     "x": 1,
+     "y": 2
+    },
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "img",
+     "t": "browser",
+     "label": "publisher 原图",
+     "sub": "外链 URL",
+     "x": 3,
+     "y": 3,
+     "info": {
+      "trap": "对方站点慢、改 URL、挂掉，我们的 feed 就破图。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "pubs",
+     "b": "dc",
+     "lab": "顺序拉 · 1 秒/个",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "dc",
+     "b": "db",
+     "lab": "写文章"
+    },
+    {
+     "a": "u",
+     "b": "fs",
+     "lab": "刷 feed",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "ORDER BY published_at",
+     "hot": true
+    },
+    {
+     "a": "u",
+     "b": "img",
+     "lab": "直接加载原图",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "并行分层采集 + 缓存 + 自存图片",
+    "set": {
+     "dc": {
+      "sub": "分层 · 并行 · ETag",
+      "n": "×20",
+      "info": {
+       "why": "大站 5–10 分钟、小站几小时；多 worker 并行；ETag / Last-Modified 没变就跳过。",
+       "num": "20 个 worker 并行，一轮从约 3 小时降到约 8 分钟。"
+      }
+     },
+     "img": {
+      "label": "S3 + CDN",
+      "sub": "自存多尺寸缩略图",
+      "t": "cdn"
+     },
+     "fs": {
+      "sub": "读缓存"
+     }
+    },
+    "add": [
+     {
+      "id": "rc",
+      "t": "cache",
+      "label": "Redis",
+      "sub": "区域 feed",
+      "x": 2,
+      "y": 3,
+      "info": {
+       "why": "读路径不碰数据库。",
+       "cap": "单实例约 10 万读/秒。"
+      }
+     }
+    ],
+    "eset": {
+     "pubs>dc": {
+      "bad": false,
+      "lab": "并行 + 条件请求"
+     },
+     "fs>db": {
+      "lab": "只在重建时查",
+      "hot": false
+     },
+     "u>img": {
+      "lab": "从 CDN 取图",
+      "dash": false
+     }
+    },
+    "addE": [
+     {
+      "a": "fs",
+      "b": "rc",
+      "lab": "读区域 feed",
+      "hot": true
+     }
+    ],
+    "note": "采集分层 + 并行 + ETag，一轮从几小时降到几分钟；读路径加缓存；缩略图下载后转固定尺寸放 S3，走 CDN。"
+   },
+   "follow": {
+    "ask": "如果 3–6 小时的轮询间隔缩到 5 分钟，请求量会涨多少、有什么副作用？",
+    "over": [
+     "dc"
+    ],
+    "overLab": "×50",
+    "opts": [
+     {
+      "text": "从每 3–6 小时一轮变成每 5 分钟一轮，请求量涨约 36–72 倍（每小时约 2–3 千次变成约 12 万次）；小站可能限流或封我们的 IP，大部分请求拿回的是没变的内容。所以只对大站缩短，配合 ETag，再争取 webhook",
+      "tier": "great",
+      "why": "先算倍数，再看副作用：对方限流、空请求浪费；分层 + 条件请求 + push 才是正解。"
+     },
+     {
+      "text": "涨几倍而已，没问题",
+      "tier": "bad",
+      "why": "差的是几十倍，而且压力是打在别人的站点上，会被封。"
+     },
+     {
+      "text": "统一缩到 5 分钟，加更多 worker",
+      "tier": "good",
+      "why": "我们这边扛得住，但小站扛不住、会封 IP，大部分请求也是白跑。"
+     }
+    ],
+    "after": {
+     "set": {
+      "dc": {
+       "sub": "大站 5 分钟 · 小站几小时"
+      }
+     }
+    },
+    "note": "统一缩到 5 分钟请求量涨几十倍、会被限流；只对大站缩短，配合 ETag 和 webhook。"
+   }
+  },
+  "gn-06": {
+   "title": "翻页时新文章不停插进来",
+   "hint": "用户刷 10 分钟，这期间头部插进几十篇新文章。点连线看分页在干什么。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "刷了 10 分钟",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "sub": "page + offset",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "articles",
+     "sub": "id 是随机 UUID",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "现在的主键是随机 UUID，和时间无关。",
+      "trap": "OFFSET 越大越慢。"
+     }
+    },
+    {
+     "id": "pub",
+     "t": "worker",
+     "label": "采集",
+     "sub": "每小时几十上百篇",
+     "x": 4,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "fs",
+     "lab": "page=3",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "OFFSET 40 LIMIT 20",
+     "hot": true,
+     "bad": true,
+     "info": "头部插入后内容整体后移：重复或漏。"
+    },
+    {
+     "a": "pub",
+     "b": "db",
+     "lab": "插到头部",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "时间有序 id 做游标",
+    "set": {
+     "db": {
+      "sub": "id = ULID（时间有序）",
+      "info": {
+       "why": "id 本身按时间排序且唯一，游标一个值就够，只需要 id 上一个索引。",
+       "trap": "要提前定 id 策略：已有 UUID 要迁移；分布式生成要大致有序（ULID 或 id 服务）。"
+      }
+     },
+     "fs": {
+      "sub": "cursor = 最后一条 id"
+     }
+    },
+    "eset": {
+     "u>fs": {
+      "lab": "?cursor=01HX…&limit=20"
+     },
+     "fs>db": {
+      "lab": "WHERE id < cursor",
+      "bad": false,
+      "info": "头部插入的新文章 id 更大，不会影响「cursor 之后」的内容。"
+     }
+    },
+    "note": "游标是稳定锚点：WHERE id < cursor ORDER BY id DESC LIMIT 20，不重不漏、单列索引就够；纯时间戳游标在同一时刻多篇时会漏。"
+   },
+   "follow": {
+    "ask": "如果 id 已经是随机 UUID 且没法迁移，你怎么做游标？",
+    "over": [
+     "db"
+    ],
+    "overLab": "UUID",
+    "opts": [
+     {
+      "text": "用复合游标 (published_at, id)：WHERE (published_at, id) < (?, ?) ORDER BY published_at DESC, id DESC，建 (region, published_at, id) 复合索引；游标编码成一个不透明字符串给客户端",
+      "tier": "great",
+      "why": "时间负责排序，UUID 负责打破并列，行比较一次就能精确接上。"
+     },
+     {
+      "text": "退回 offset 分页",
+      "tier": "bad",
+      "why": "漂移和深翻页变慢的问题全回来了。"
+     },
+     {
+      "text": "只用 published_at，并列的就算了",
+      "tier": "good",
+      "why": "大部分时候没事，但批量导入时同一时刻的文章会漏。"
+     }
+    ],
+    "after": {
+     "set": {
+      "db": {
+       "sub": "索引 (region, published_at, id)"
+      }
+     },
+     "eset": {
+      "fs>db": {
+       "lab": "(published_at, id) < 游标"
+      }
+     }
+    },
+    "note": "UUID 不能迁移时用 (published_at, id) 复合游标 + 复合索引，游标对客户端不透明。"
+   }
+  },
+  "gn-07": {
+   "title": "每次刷 feed 都查数据库",
+   "hint": "1 亿 DAU，平时约 8,000 次/秒，突发 ×50。点数据库看它能扛多少。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "1 亿 DAU",
+     "sub": "突发约 40 万/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "n": "×N",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "排序查询",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "带索引每实例约 3,000 次/秒，最多 8 个副本 ≈ 2.4 万/秒。",
+      "num": "平时 8,000/s 就要 3 个实例；突发 40 万/s 差十几倍。"
+     }
+    },
+    {
+     "id": "ing",
+     "t": "worker",
+     "label": "采集入库",
+     "sub": "约 20 批/秒",
+     "x": 4,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "lb",
+     "lab": "40 万/s",
+     "hot": true
+    },
+    {
+     "a": "lb",
+     "b": "fs",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "每次 ORDER BY + LIMIT",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "ing",
+     "b": "db",
+     "lab": "新文章"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "突发新闻，用户刷新"
+    },
+    {
+     "at": "lb",
+     "ms": 40,
+     "note": "到机房约 40 ms"
+    },
+    {
+     "at": "fs",
+     "ms": 1,
+     "note": "转给 Feed 服务"
+    },
+    {
+     "at": "db",
+     "ms": 2000,
+     "note": "数据库被十几倍流量压着，排队约 2 秒甚至超时"
+    },
+    {
+     "at": "u",
+     "ms": 40,
+     "note": "远超 200 ms"
+    }
+   ],
+   "after": {
+    "title": "按 region 预计算 feed，CDC 增量更新",
+    "add": [
+     {
+      "id": "rc",
+      "t": "cache",
+      "label": "Redis ZSET",
+      "sub": "每 region 最近 2,000 条",
+      "x": 3,
+      "y": 2,
+      "info": {
+       "why": "score = 时间戳；读就是 ZREVRANGE，几毫秒。",
+       "cap": "单实例约 10 万读/秒，加读副本扩。",
+       "trap": "缓存坏了要能从库重建。"
+      }
+     },
+     {
+      "id": "w",
+      "t": "worker",
+      "label": "Feed 生成 worker",
+      "sub": "CDC 触发",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "文章入库 → CDC → ZADD + ZREMRANGEBYRANK 修剪。"
+      }
+     }
+    ],
+    "drop": [
+     "fs>db"
+    ],
+    "addE": [
+     {
+      "a": "fs",
+      "b": "rc",
+      "lab": "ZREVRANGE",
+      "hot": true
+     },
+     {
+      "a": "db",
+      "b": "w",
+      "lab": "CDC"
+     },
+     {
+      "a": "w",
+      "b": "rc",
+      "lab": "ZADD + 修剪"
+     }
+    ],
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "用户刷新"
+     },
+     {
+      "at": "lb",
+      "ms": 40,
+      "note": "到机房约 40 ms"
+     },
+     {
+      "at": "fs",
+      "ms": 1,
+      "note": "转给 Feed 服务"
+     },
+     {
+      "at": "rc",
+      "ms": 2,
+      "note": "读 Redis sorted set 约 2 ms"
+     },
+     {
+      "at": "u",
+      "ms": 40,
+      "note": "总共约 85 ms"
+     }
+    ],
+    "note": "读多写少：每个 region 的 feed 预计算放 Redis sorted set，文章入库后 CDC 增量更新；读路径不碰数据库、没有 TTL 击穿。代价是一条 CDC 流水线。"
+   },
+   "follow": {
+    "ask": "Redis 里只留 2,000 条，用户翻到第 2,001 条怎么办？",
+    "over": [
+     "rc"
+    ],
+    "overLab": "翻到底",
+    "opts": [
+     {
+      "text": "游标超出缓存范围就回落到数据库：WHERE region = ? AND id < cursor，走复合索引；能翻这么深的人极少，这点流量数据库扛得住",
+      "tier": "great",
+      "why": "缓存覆盖 99% 以上的请求，深翻页的长尾交给数据库，两者用同一种游标无缝衔接。"
+     },
+     {
+      "text": "告诉用户「没有更多了」",
+      "tier": "good",
+      "why": "简单，但新闻聚合里有人确实想往回看，等于砍功能。"
+     },
+     {
+      "text": "把缓存加到全部文章",
+      "tier": "bad",
+      "why": "内存成本暴涨，换来的是极少数人的深翻页。"
+     }
+    ],
+    "after": {
+     "addE": [
+      {
+       "a": "fs",
+       "b": "db",
+       "lab": "超出缓存 → 回落查库",
+       "dash": true
+      }
+     ]
+    },
+    "note": "游标超出缓存的 2,000 条就回落到数据库按索引查，深翻页流量很小。"
+   }
+  },
+  "gn-08": {
+   "title": "新闻要在发布后 30 分钟内出现",
+   "hint": "现在每 3–6 小时轮询一遍 RSS，而且有的 publisher 没有 RSS。点组件看缺口在哪。",
+   "nodes": [
+    {
+     "id": "big",
+     "t": "client",
+     "label": "大 publisher",
+     "sub": "有 RSS · 发得勤",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "small",
+     "t": "client",
+     "label": "小站",
+     "sub": "有 RSS · 发得少",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "norss",
+     "t": "client",
+     "label": "没 RSS 的站",
+     "sub": "覆盖不到",
+     "x": 0,
+     "y": 2,
+     "info": {
+      "trap": "现在根本采不到。"
+     }
+    },
+    {
+     "id": "poll",
+     "t": "worker",
+     "label": "RSS 轮询",
+     "sub": "每 3–6 小时",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "猜新文章什么时候出现，只能定时去问。",
+      "trap": "延迟最长 6 小时，远超 30 分钟要求。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "articles",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "big",
+     "b": "poll",
+     "lab": "3–6 小时拉一次",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "small",
+     "b": "poll",
+     "lab": "3–6 小时拉一次"
+    },
+    {
+     "a": "poll",
+     "b": "db",
+     "lab": "入库",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "push 为主，轮询和爬虫兜底",
+    "add": [
+     {
+      "id": "wh",
+      "t": "api",
+      "label": "Webhook 接收",
+      "sub": "认证 · 秒级入库",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "publisher 发布时 POST 通知，几秒内入库并触发区域 feed 更新。",
+       "trap": "要 publisher 配合，并做签名认证。"
+      }
+     },
+     {
+      "id": "cr",
+      "t": "worker",
+      "label": "爬虫兜底",
+      "sub": "没 RSS 的站",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "抓首页和分类页。",
+       "trap": "页面结构一变就坏，维护成本高。"
+      }
+     }
+    ],
+    "set": {
+     "poll": {
+      "sub": "分层：大站 5–10 分钟",
+      "info": {
+       "why": "没接 webhook 的按分层轮询：大站 5–10 分钟、中等 30 分钟、小站几小时。"
+      }
+     }
+    },
+    "eset": {
+     "big>poll": {
+      "lab": "未接入时才轮询",
+      "bad": false,
+      "hot": false
+     }
+    },
+    "addE": [
+     {
+      "a": "big",
+      "b": "wh",
+      "lab": "发布即通知",
+      "hot": true
+     },
+     {
+      "a": "norss",
+      "b": "cr",
+      "lab": "抓页面"
+     },
+     {
+      "a": "wh",
+      "b": "db",
+      "lab": "入库",
+      "hot": true
+     },
+     {
+      "a": "cr",
+      "b": "db",
+      "lab": "入库"
+     }
+    ],
+    "note": "愿意配合的 publisher 走 webhook，延迟从小时降到几十秒；没接入的分层轮询 RSS，没 RSS 的爬虫兜底。1 亿 DAU 的流量让 publisher 有动力接入。"
+   },
+   "follow": {
+    "ask": "某个 publisher 的 webhook 开始被人伪造刷垃圾文章，你怎么防？",
+    "over": [
+     "wh"
+    ],
+    "overLab": "伪造",
+    "opts": [
+     {
+      "text": "每个 publisher 发一个密钥，请求带 HMAC 签名 + 时间戳防重放；再按 publisher 限流，并用 RSS / 原站回查核对文章 URL 确实属于该域名",
+      "tier": "great",
+      "why": "签名证明「是谁发的」，时间戳防重放，限流和域名校验兜住密钥泄露。"
+     },
+     {
+      "text": "只校验来源 IP 白名单",
+      "tier": "good",
+      "why": "能挡一部分，但 publisher 用云服务时 IP 会变，也可能被伪造。"
+     },
+     {
+      "text": "出问题再人工删",
+      "tier": "bad",
+      "why": "垃圾文章已经推给几百万人了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "wh": {
+       "sub": "HMAC 签名 + 限流 + 域名校验"
+      }
+     }
+    },
+    "note": "HMAC 签名 + 时间戳防重放，按 publisher 限流，文章 URL 要属于该 publisher 的域名。"
+   }
+  },
+  "gn-09": {
+   "title": "25 个分类 × 10 个 region",
+   "hint": "同事的方案：每个 region × category 一个 sorted set，共 250 个。点组件看每篇文章要写几份。",
+   "nodes": [
+    {
+     "id": "w",
+     "t": "worker",
+     "label": "Feed 生成 worker",
+     "sub": "每篇文章写几份？",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "一篇科技文章要写区域 feed + 科技分类 feed。"
+     }
+    },
+    {
+     "id": "rf",
+     "t": "cache",
+     "label": "区域 feed × 10",
+     "sub": "每个最近 2,000 条",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "cf",
+     "t": "cache",
+     "label": "分类 feed × 250",
+     "sub": "region × category",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "同事的方案。",
+      "trap": "写放大、250 个 key 的失效和清理要协调，内存多一个量级。"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "sub": "?category=tech",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "w",
+     "b": "rf",
+     "lab": "ZADD"
+    },
+    {
+     "a": "w",
+     "b": "cf",
+     "lab": "再 ZADD 到分类 key",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "fs",
+     "b": "cf",
+     "lab": "读分类 feed",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "rf",
+     "lab": "读区域 feed"
+    }
+   ],
+   "after": {
+    "title": "只存区域 feed，读时在内存过滤",
+    "drop": [
+     "cf"
+    ],
+    "set": {
+     "rf": {
+      "sub": "每条带 category",
+      "info": {
+       "why": "每篇文章只存一份，条目里带上 category。",
+       "num": "1,000 条里 25 类平均每类约 40 条，够填一页 20 条。"
+      }
+     },
+     "fs": {
+      "sub": "读 1,000 条 → 内存过滤",
+      "info": {
+       "why": "读最近 1,000 条约 10 ms，过滤出该分类前 20 条。",
+       "trap": "冷门分类在 1,000 条里可能凑不满 20 条：回退到加大读取窗口或分类专属缓存。"
+      }
+     }
+    },
+    "eset": {
+     "fs>rf": {
+      "lab": "读 1,000 条，过滤出 20 条",
+      "hot": true
+     }
+    },
+    "note": "反对 250 个 key：写放大 + 跨 key 清理 + 内存多一个量级。区域 feed 带 category，读 1,000 条（约 10 ms）在内存过滤；冷门分类凑不满时再回退。"
+   },
+   "follow": {
+    "ask": "如果每个 region 要过滤的字段从 1 个 category 变成十几个维度的组合，你还坚持内存过滤吗？",
+    "over": [
+     "fs"
+    ],
+    "overLab": "多维",
+    "opts": [
+     {
+      "text": "不坚持了：组合一多，1,000 条里命中的可能只有个位数。改用检索引擎（Elasticsearch / OpenSearch）对最近文章建倒排索引，按维度组合查询；最热的几个组合再单独缓存",
+      "tier": "great",
+      "why": "内存过滤只在选择性不太低时成立；多维组合是检索问题，交给倒排索引。"
+     },
+     {
+      "text": "坚持，把读取窗口加到 10 万条",
+      "tier": "bad",
+      "why": "每次读 10 万条、几十 MB，延迟和带宽都不行。"
+     },
+     {
+      "text": "为每个组合建 sorted set",
+      "tier": "good",
+      "why": "热门组合可以，但组合数是指数级的，不能全建。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "es",
+       "t": "search",
+       "label": "OpenSearch",
+       "sub": "最近文章倒排索引",
+       "x": 4,
+       "y": 3,
+       "info": {
+        "why": "多维组合查询。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "fs",
+       "b": "es",
+       "lab": "多维组合查询",
+       "dash": true
+      }
+     ]
+    },
+    "note": "维度组合多时内存过滤失效，改用倒排索引做组合查询，热门组合单独缓存。"
+   }
+  },
+  "gn-11": {
+   "title": "缩略图：外链还是自存",
+   "hint": "现在 feed 里的缩略图直接引用 publisher 站点的原图。点原图看会出什么事。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "全球用户",
+     "sub": "每页约 5 张缩略图",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "sub": "返回原图 URL",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "p1",
+     "t": "browser",
+     "label": "publisher A",
+     "sub": "原图 4 MB · 很慢",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "站点慢、被打挂、改 URL，我们的 feed 就破图或卡住。"
+     }
+    },
+    {
+     "id": "p2",
+     "t": "browser",
+     "label": "publisher B",
+     "sub": "已经挂了",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "fs",
+     "lab": "刷 feed",
+     "hot": true
+    },
+    {
+     "a": "u",
+     "b": "p1",
+     "lab": "直接加载 · 约 3 秒",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "u",
+     "b": "p2",
+     "lab": "破图",
+     "dash": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "下载 → 统一尺寸 → S3 → CDN",
+    "add": [
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3",
+      "sub": "150×100 / 300×200 / 600×400",
+      "x": 3,
+      "y": 3,
+      "info": {
+       "why": "采集时下载原图，转成固定的几个尺寸存下来。"
+      }
+     },
+     {
+      "id": "cdn",
+      "t": "cdn",
+      "label": "CDN",
+      "sub": "就近 < 200 ms",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "全球边缘缓存，加载时间由自己控制。"
+      }
+     }
+    ],
+    "drop": [
+     "u>p1",
+     "u>p2"
+    ],
+    "addE": [
+     {
+      "a": "u",
+      "b": "cdn",
+      "lab": "取缩略图",
+      "hot": true
+     },
+     {
+      "a": "cdn",
+      "b": "s3",
+      "lab": "回源"
+     },
+     {
+      "a": "p1",
+      "b": "s3",
+      "lab": "采集时下载一次",
+      "dash": true
+     }
+    ],
+    "note": "根本原因是加载时间和可用性要自己控制：自存多尺寸缩略图走 CDN，publisher 慢或挂都不影响 feed。SEO、版权、压缩都不是主因。"
+   },
+   "follow": {
+    "ask": "缩略图存了 3 个尺寸，存储成本会涨多少？你认为值得吗？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "成本",
+    "opts": [
+     {
+      "text": "三个尺寸加起来约 15–60 KB，每天几十万篇文章也就每天十几 GB，一年几 TB，S3 每月约 $0.023/GB，一年也就每月几十到一百多美元；换来的是全站加载稳定，非常值",
+      "tier": "great",
+      "why": "先算数再判断：缩略图很小，成本远低于破图和慢加载带来的流失。"
+     },
+     {
+      "text": "很贵，只存一个大尺寸，客户端自己缩",
+      "tier": "bad",
+      "why": "手机上下载大图再缩，流量和加载时间都变差。"
+     },
+     {
+      "text": "按需生成，只在第一次被请求时裁剪",
+      "tier": "good",
+      "why": "能省存储，但首次请求变慢，突发新闻时同一张图被大量并发首次请求。"
+     }
+    ],
+    "after": {
+     "set": {
+      "s3": {
+       "sub": "约十几 GB/天 · 很便宜"
+      }
+     }
+    },
+    "note": "缩略图很小，三个尺寸一年也就几 TB、每月百元级，换来稳定加载，值得。"
+   }
+  },
+  "gn-13": {
+   "title": "突发新闻的 25 秒",
+   "hint": "一个 region 的 1,000 万用户在约 25 秒内各刷一次。问号是你要算的数。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "1,000 万用户",
+     "sub": "约 25 秒内各刷一次",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "sub": "? QPS",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "m",
+     "t": "cache",
+     "label": "Redis 主",
+     "sub": "区域 feed",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "这个 region 只缓存最近约 2,000 条，每条约 0.5 KB，共约 1 MB。",
+      "cap": "单实例约 10 万读命令/秒。"
+     }
+    },
+    {
+     "id": "rep",
+     "t": "cache",
+     "label": "读实例",
+     "sub": "要几个？",
+     "n": "× ?",
+     "x": 3,
+     "y": 2
+    },
+    {
+     "id": "w",
+     "t": "worker",
+     "label": "CDC worker",
+     "sub": "写入",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "fs",
+     "lab": "? QPS",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "m",
+     "lab": "读 sorted set"
+    },
+    {
+     "a": "fs",
+     "b": "rep",
+     "lab": "读 sorted set",
+     "hot": true
+    },
+    {
+     "a": "w",
+     "b": "m",
+     "lab": "ZADD"
+    }
+   ],
+   "after": {
+    "title": "算出来：读副本扩，不分片",
+    "set": {
+     "fs": {
+      "sub": "40 万 QPS"
+     },
+     "rep": {
+      "label": "只读副本",
+      "n": "×5",
+      "sub": "4 个起 · 留余量约 6 个",
+      "info": {
+       "why": "40 万 ÷ 10 万 = 4 个实例，留 1.5 倍余量约 6 个（1 主 + 5 副本）。",
+       "trap": "复制延迟通常 < 200 ms，新闻场景可接受。"
+      }
+     },
+     "m": {
+      "sub": "写只进主 · 约 1 MB",
+      "info": {
+       "why": "数据只有约 1 MB，一个实例装得下全部，瓶颈只是读吞吐，所以不分片。",
+       "trap": "主挂了由 Sentinel 提升副本。"
+      }
+     }
+    },
+    "eset": {
+     "u>fs": {
+      "lab": "1,000 万 ÷ 25 秒 = 40 万 QPS"
+     },
+     "fs>rep": {
+      "lab": "轮询 / 最少连接分担读"
+     }
+    },
+    "addE": [
+     {
+      "a": "m",
+      "b": "rep",
+      "lab": "异步复制"
+     }
+    ],
+    "note": "40 万 QPS ÷ 10 万 ≈ 4 个实例，留余量约 6 个；数据只有约 1 MB，不需要分片，写进主、读走副本。"
+   },
+   "follow": {
+    "ask": "如果读流量超过副本扩容速度，你有什么降级手段？",
+    "over": [
+     "rep"
+    ],
+    "overLab": "超载",
+    "opts": [
+     {
+      "text": "Feed 服务进程内缓存区域 feed 1–2 秒（所有人读的是同一份），再在 CDN 上缓存匿名用户的 feed 几秒；还扛不住就返回稍旧的版本而不是报错",
+      "tier": "great",
+      "why": "同一 region 的 feed 对所有人一样，进程内和边缘缓存几秒能把 Redis 读压降几个数量级。"
+     },
+     {
+      "text": "直接让请求回落到 Postgres",
+      "tier": "bad",
+      "why": "数据库每实例只有约 3,000 次/秒，回落等于把它也打挂。"
+     },
+     {
+      "text": "限流，超过的请求返回 429",
+      "tier": "good",
+      "why": "能保住系统，但突发新闻时大量用户刷不出来。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fs": {
+       "sub": "进程内缓存 1–2 秒"
+      }
+     }
+    },
+    "note": "进程内缓存 1–2 秒 + CDN 短缓存 + 返回稍旧版本，降级时不回落数据库。"
+   }
+  },
+  "gn-14": {
+   "title": "给每个用户一份个性化 feed？",
+   "hint": "问号是你要算的数。和区域 feed 比一比差多少。",
+   "nodes": [
+    {
+     "id": "w",
+     "t": "worker",
+     "label": "Feed 生成",
+     "sub": "新文章写进多少人？",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "trap": "写放大：每篇文章要判断进哪些人的 feed。"
+     }
+    },
+    {
+     "id": "pf",
+     "t": "cache",
+     "label": "个性化 feed",
+     "sub": "5,000 万人 × 1,000 条 = ?",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "每条约 40 字节（含 score 和结构开销）。"
+     }
+    },
+    {
+     "id": "rf",
+     "t": "cache",
+     "label": "区域 feed × 10",
+     "sub": "每个约 2k 条 × 0.5 KB = ?",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Feed 服务",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "w",
+     "b": "pf",
+     "lab": "写放大 ?",
+     "hot": true
+    },
+    {
+     "a": "w",
+     "b": "rf",
+     "lab": "ZADD"
+    },
+    {
+     "a": "fs",
+     "b": "pf",
+     "lab": "读个人 feed",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "rf",
+     "lab": "读区域 feed"
+    }
+   ],
+   "after": {
+    "title": "算出来：差 5 个数量级",
+    "set": {
+     "pf": {
+      "sub": "约 2 TB · 几十台大内存",
+      "info": {
+       "why": "5,000 万 × 1,000 × 40 B = 2×10¹² B ≈ 2 TB。",
+       "trap": "还要按分片 Redis 集群部署，并承担写放大。"
+      }
+     },
+     "rf": {
+      "sub": "约 10 MB"
+     }
+    },
+    "add": [
+     {
+      "id": "pref",
+      "t": "nosql",
+      "label": "偏好向量",
+      "sub": "每人几 KB",
+      "x": 4,
+      "y": 3,
+      "info": {
+       "why": "比如 60% 科技 / 30% 商业 / 10% 热门。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "fs",
+      "b": "pref",
+      "lab": "读偏好",
+      "hot": true
+     }
+    ],
+    "drop": [
+     "fs>pf",
+     "w>pf"
+    ],
+    "eset": {
+     "fs>rf": {
+      "lab": "按偏好比例混合分类 feed",
+      "hot": true
+     }
+    },
+    "note": "个性化约 2 TB，区域 feed 约 10 MB，差约 20 万倍。改成每人存几 KB 偏好向量，请求时按比例混合预计算的分类 feed；代价是个性化深度不如完整推荐。"
+   },
+   "follow": {
+    "ask": "突发新闻时，个性化混合怎么保证所有人都看到最重要的那条？",
+    "over": [
+     "fs"
+    ],
+    "overLab": "置顶",
+    "opts": [
+     {
+      "text": "加一个全局「头条」槽位：编辑或热度信号标记的突发新闻放进一个很小的 breaking 列表，混合时先插到第一屏固定位置，再按偏好填剩下的",
+      "tier": "great",
+      "why": "重要性和个性化分开处理：头条列表很小、所有人共享，混合时优先插入。"
+     },
+     {
+      "text": "把突发新闻的分类权重临时调到 100%",
+      "tier": "bad",
+      "why": "整个 feed 都变成同一类新闻，其它内容全没了。"
+     },
+     {
+      "text": "等它自然进入热门分类",
+      "tier": "good",
+      "why": "最终会出现，但对不看热门分类的人可能排得很靠后。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "brk",
+       "t": "cache",
+       "label": "头条列表",
+       "sub": "突发 · 全员共享",
+       "x": 3,
+       "y": 3,
+       "info": {
+        "why": "很小的全局列表，混合时先插入。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "fs",
+       "b": "brk",
+       "lab": "先插头条"
+      }
+     ]
+    },
+    "note": "全局头条列表固定插到第一屏，其余按偏好混合。"
+   }
+  }
+ }
+}

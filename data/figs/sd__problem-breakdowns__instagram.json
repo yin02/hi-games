@@ -1,0 +1,1971 @@
+{
+ "chapter": "sd__problem-breakdowns__instagram",
+ "q": {
+  "insta-05": {
+   "title": "三条功能，三条请求",
+   "hint": "发帖、关注、刷 feed 各走一个服务。点连线看每一跳带什么；答完题会把接口名补上。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "手机 App",
+     "sub": "已登录 · 带 JWT",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "每个请求都带登录后拿到的 token，当前用户是谁由它决定。",
+      "trap": "请求体里自己写的 userId 不能信，谁都能改。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "鉴权 · 限流",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "统一校验 JWT，把解析出的 userId 放进请求头往后传。",
+      "cap": "无状态，单实例约 5 万次/s，可以水平扩。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "sub": "建帖子",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "写帖子元数据：作者、caption、媒体 key、时间。",
+      "num": "现在约 350 次发帖/s，目标 ×10 约 3,500/s。"
+     }
+    },
+    {
+     "id": "fol",
+     "t": "api",
+     "label": "Follow Service",
+     "sub": "关注关系",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "关注是单向的：A 关注 B 不需要 B 同意。",
+      "num": "关注频率远低于刷 feed，单独一组服务好扩缩。"
+     }
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "sub": "拼一页 feed",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "读多写少的大头：现在约 1.5 万次/s，目标 ×10。",
+      "trap": "一直有新帖插到最前面，分页方式选错会重复或漏帖。"
+     }
+    },
+    {
+     "id": "pdb",
+     "t": "nosql",
+     "label": "Posts 表",
+     "sub": "按 userId + 时间",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "帖子元数据很小（约 1 KB），按作者 + 时间倒序查。"
+     }
+    },
+    {
+     "id": "fdb",
+     "t": "nosql",
+     "label": "Follow 表",
+     "sub": "谁关注了谁",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "每条关注一行。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "HTTPS + JWT",
+     "hot": true,
+     "info": "用户到机房一次往返约 30 ms（同大洲）。"
+    },
+    {
+     "a": "gw",
+     "b": "ps",
+     "lab": "发帖",
+     "info": "带 caption 和媒体信息；媒体字节怎么传是另一个问题。"
+    },
+    {
+     "a": "gw",
+     "b": "fol",
+     "lab": "关注",
+     "info": "只带被关注的人是谁。"
+    },
+    {
+     "a": "gw",
+     "b": "feed",
+     "lab": "刷 feed",
+     "hot": true,
+     "info": "每页约 20 条，下一页怎么接着拿？"
+    },
+    {
+     "a": "ps",
+     "b": "pdb",
+     "lab": "写一行"
+    },
+    {
+     "a": "fol",
+     "b": "fdb",
+     "lab": "写一行"
+    },
+    {
+     "a": "feed",
+     "b": "fdb",
+     "lab": "我关注了谁",
+     "hot": true
+    },
+    {
+     "a": "feed",
+     "b": "pdb",
+     "lab": "他们的新帖",
+     "hot": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户下拉刷新"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到机房约 30 ms，网关校验 JWT 拿到 userId"
+    },
+    {
+     "at": "feed",
+     "ms": 1,
+     "note": "转给 Feed Service"
+    },
+    {
+     "at": "fdb",
+     "ms": 3,
+     "note": "查我关注了谁"
+    },
+    {
+     "at": "pdb",
+     "ms": 10,
+     "note": "查这些人的最新帖子，拼出一页 20 条"
+    },
+    {
+     "at": "u",
+     "ms": 30,
+     "note": "返回帖子列表和下一页的位置；我们这边总共约 75 ms"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "add": [
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3",
+      "sub": "媒体字节 · 直传",
+      "x": 1,
+      "y": 0,
+      "info": {
+       "why": "媒体字节不走 JSON 接口：POST /posts 返回预签名 URL，客户端直接传到 S3。",
+       "num": "平均约 2 MB，最大 4 GB。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "u",
+      "b": "s3",
+      "lab": "PUT 预签名 URL",
+      "dash": true
+     }
+    ],
+    "eset": {
+     "gw>ps": {
+      "lab": "POST /posts → postId",
+      "info": "body：caption + 媒体信息；返回 postId（和上传媒体用的预签名 URL）。"
+     },
+     "gw>fol": {
+      "lab": "POST /follows {followedId}",
+      "info": "followerId 从 JWT 取，不放请求体。"
+     },
+     "gw>feed": {
+      "lab": "GET /feed?cursor=&limit=",
+      "info": "返回 Post[] + nextCursor；cursor 是上一页最后一条的位置，新帖插进来也不会重复或漏。"
+     }
+    },
+    "set": {
+     "feed": {
+      "sub": "cursor 分页"
+     },
+     "gw": {
+      "sub": "userId 取自 JWT"
+     }
+    },
+    "note": "POST /posts、POST /follows、GET /feed?cursor=；当前用户从 JWT 取，feed 用 cursor 分页防止新帖插入导致重复/漏帖。"
+   },
+   "follow": {
+    "ask": "cursor 里放什么？时间戳相同的两条帖子怎么办？",
+    "over": [
+     "feed"
+    ],
+    "overLab": "cursor",
+    "opts": [
+     {
+      "text": "放 (createdAt, postId) 二元组，base64 编成不透明字符串；按 (createdAt DESC, postId DESC) 排序，下一页取「严格小于」这个二元组的",
+      "tier": "great",
+      "why": "postId 唯一，打破时间戳相同的平局；不透明字符串让后端以后能换实现。"
+     },
+     {
+      "text": "只放时间戳，下一页取 createdAt < cursor",
+      "tier": "bad",
+      "why": "同一毫秒的两条帖子，第二条会被跳过；用 ≤ 又会重复。"
+     },
+     {
+      "text": "放 offset 页码，配合排序固定就行",
+      "tier": "bad",
+      "why": "新帖插到最前面，整体往后挪，翻页就会重复或漏。"
+     },
+     {
+      "text": "只放 postId，靠 postId 本身大致有序（如 Snowflake）",
+      "tier": "good",
+      "why": "Snowflake id 带时间、可排序，能用；但依赖 id 生成方式，换成随机 id 就坏了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "feed": {
+       "sub": "cursor=(ts, postId)"
+      }
+     },
+     "eset": {
+      "gw>feed": {
+       "lab": "GET /feed?cursor=b64(ts,id)"
+      }
+     }
+    },
+    "note": "cursor = (createdAt, postId)，按二元组严格比较：postId 打破同一时间戳的平局，不重复也不漏。"
+   }
+  },
+  "insta-06": {
+   "title": "先跑起来的发帖链路",
+   "hint": "假设媒体很小、一次就能传完。点两条往下的连线：元数据和字节分别该落在哪？",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "手机 App",
+     "sub": "图 + caption",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "鉴权 · 限流 · 路由",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "统一入口：校验 JWT、按用户限流、按路径转给后面的服务。",
+      "cap": "单实例约 5 万次/s。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "sub": "收帖子",
+     "n": "×10",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "这一版里元数据和字节都由它来写。",
+      "cap": "字节要穿过它，单实例约 40 次上传/s；现在 350/s 要约 10 台。",
+      "trap": "目标 ×10 = 3,500/s × 2 MB ≈ 7 GB/s 的字节全从这里过。"
+     }
+    },
+    {
+     "id": "pdb",
+     "t": "nosql",
+     "label": "存储 A",
+     "sub": "?",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "要按 userId + 时间查「某人最近发了什么」。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "存储 B",
+     "sub": "?",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "东西很大，只按 key 整个读，不需要查询。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "POST 帖子 + 字节",
+     "hot": true,
+     "info": "平均一张图约 2 MB。"
+    },
+    {
+     "a": "gw",
+     "b": "ps",
+     "lab": "转发",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "pdb",
+     "lab": "存什么？",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "s3",
+     "lab": "存什么？",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "元数据进库，字节进对象存储",
+    "set": {
+     "pdb": {
+      "label": "Posts DB",
+      "sub": "元数据 · 约 1 KB",
+      "info": {
+       "why": "caption、作者、时间、媒体 key：小、要按 userId + 时间查询。",
+       "cap": "DynamoDB 分区键 userId、排序键 createdAt。",
+       "trap": "别把几 MB 的字节塞进数据库：行太大、备份和复制都被拖慢、存储贵十倍以上。"
+      }
+     },
+     "s3": {
+      "label": "S3",
+      "sub": "字节 · 平均 2 MB",
+      "info": {
+       "why": "只按 key 整个读写，对象存储便宜、容量无限、11 个 9 持久性。",
+       "num": "每天新帖约 3,000 万 × 2 MB ≈ 60 TB。"
+      }
+     },
+     "ps": {
+      "sub": "字节穿过它（待改）"
+     }
+    },
+    "eset": {
+     "ps>pdb": {
+      "lab": "caption · 作者 · 媒体 key"
+     },
+     "ps>s3": {
+      "lab": "PUT 字节 → 媒体 key"
+     }
+    },
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "用户点「分享」"
+     },
+     {
+      "at": "gw",
+      "ms": 30,
+      "note": "到机房约 30 ms（2 MB 上传本身还要几百 ms，看网速）"
+     },
+     {
+      "at": "ps",
+      "ms": 1,
+      "note": "网关鉴权后转给 Post Service"
+     },
+     {
+      "at": "s3",
+      "ms": 60,
+      "note": "先把字节 PUT 到 S3，拿到媒体 key，约 60 ms"
+     },
+     {
+      "at": "pdb",
+      "ms": 5,
+      "note": "再写元数据一行（带媒体 key），约 5 ms"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "返回 postId"
+     }
+    ],
+    "note": "元数据小、要查询 → Posts DB；字节大、只按 key 读 → S3。先跑通，「字节穿过 Post Service」留到 deep dive 再改。"
+   },
+   "follow": {
+    "ask": "视频 4GB 时这条链路哪一步先撑不住？",
+    "over": [
+     "ps"
+    ],
+    "overLab": "瓶颈",
+    "opts": [
+     {
+      "text": "客户端 → Gateway → Post Service 这一跳：单请求 body 有上限、断了要整段重传，几 GB 字节还会占满 Post Service 的带宽和内存",
+      "tier": "great",
+      "why": "瓶颈在「字节穿过我们自己的服务」；改成预签名 URL + 分片直传 S3。"
+     },
+     {
+      "text": "S3 存不下 4GB 的文件",
+      "tier": "bad",
+      "why": "S3 单对象最大 5 TB，分片上传就行，存储不是问题。"
+     },
+     {
+      "text": "Posts DB 写不进去",
+      "tier": "bad",
+      "why": "数据库里只有约 1 KB 的元数据，和视频多大无关。"
+     },
+     {
+      "text": "Post Service 加大机器、超时调长",
+      "tier": "good",
+      "why": "能多撑一会儿，但还是为字节而不是业务扩容，断线仍要从头传。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ps": {
+       "sub": "4 GB 卡在这里"
+      }
+     },
+     "eset": {
+      "gw>ps": {
+       "lab": "4 GB 穿过服务",
+       "bad": true
+      },
+      "u>gw": {
+       "lab": "单请求 body 有上限",
+       "bad": true
+      }
+     }
+    },
+    "note": "4 GB 先卡在「客户端 → 网关 → Post Service」：请求体上限 + 断线重传 + 占满服务带宽。下一步改预签名 URL 分片直传。"
+   }
+  },
+  "insta-07": {
+   "title": "Follow Service 和共享的库",
+   "hint": "Follow Service 和 Post Service 写同一个 DynamoDB。点 Follow 表看它要支持哪个查询。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "sub": "350 次发帖/s",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "写 Posts 表。"
+     }
+    },
+    {
+     "id": "fol",
+     "t": "api",
+     "label": "Follow Service",
+     "sub": "频率低 · 单独扩缩",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "关注 / 取关的频率远低于发帖和刷 feed，拆出来可以独立扩缩、独立发布。"
+     }
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "sub": "1.5 万次/s",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "读 feed 时要先知道「我关注了谁」。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "共享 DynamoDB",
+     "sub": "Follow 表 key = ?",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "Posts 表和 Follow 表在同一个库里。",
+      "trap": "有人说这违反「每个服务独占自己的数据」。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "gw",
+     "b": "ps",
+     "lab": "发帖"
+    },
+    {
+     "a": "u",
+     "b": "gw",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "fol",
+     "lab": "关注 / 取关",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "feed",
+     "lab": "刷 feed"
+    },
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "写 Posts 表"
+    },
+    {
+     "a": "fol",
+     "b": "db",
+     "lab": "写 Follow 表",
+     "hot": true
+    },
+    {
+     "a": "feed",
+     "b": "db",
+     "lab": "我关注了谁？",
+     "hot": true,
+     "info": "读 feed 的第一步。"
+    }
+   ],
+   "after": {
+    "title": "主键对准查询，反向再加 GSI",
+    "set": {
+     "db": {
+      "sub": "PK followerId · SK followedId",
+      "info": {
+       "why": "一次 Query(followerId) 就拿到「我关注了谁」，读 feed 用。",
+       "cap": "共享库：跨领域事务简单、引用完整性好。",
+       "trap": "代价是耦合：一方的慢查询、热分区会拖累另一方；出现隔离需求再拆。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "gsi",
+      "t": "nosql",
+      "label": "GSI 反向索引",
+      "sub": "PK followedId",
+      "x": 4,
+      "y": 0,
+      "info": {
+       "why": "「谁关注了我」：fanout 时要按被关注者找全部粉丝。",
+       "trap": "GSI 是异步复制的，刚关注的几百毫秒内可能查不到。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "db",
+      "b": "gsi",
+      "lab": "异步复制"
+     }
+    ],
+    "eset": {
+     "feed>db": {
+      "lab": "Query(followerId)"
+     }
+    },
+    "note": "Follow 表 PK=followerId、SK=followedId 支持「我关注了谁」；GSI(followedId) 支持「谁关注了我」。先共享库、需要隔离时再拆。"
+   },
+   "follow": {
+    "ask": "取消关注以后，已经推进他 feed 的帖子要不要删？",
+    "over": [
+     "feed"
+    ],
+    "overLab": "取关",
+    "opts": [
+     {
+      "text": "不同步删：读 feed 时按当前关注列表过滤掉已取关的作者，后台再懒清理 ZSET",
+      "tier": "great",
+      "why": "取关是低频操作，同步删要找出所有已推的 postId；读时过滤便宜，结果立即正确。"
+     },
+     {
+      "text": "取关时同步扫他的 feed ZSET，把那个人的帖子全删掉再返回",
+      "tier": "good",
+      "why": "结果对，但取关接口变慢；ZSET 里只有 postId，要先反查作者。"
+     },
+     {
+      "text": "不用管，旧帖过几天自然被挤出去",
+      "tier": "bad",
+      "why": "用户刚取关还继续看到那个人的帖子，体验差、可能是骚扰场景。"
+     }
+    ],
+    "after": {
+     "set": {
+      "feed": {
+       "sub": "读时过滤已取关"
+      }
+     }
+    },
+    "note": "取关只删 Follow 表一行；feed 读出来时按当前关注列表过滤，ZSET 后台慢慢清。"
+   }
+  },
+  "insta-08": {
+   "title": "读时现算 feed：把数字填进图里",
+   "hint": "图上的问号就是你要算的数。答完题会自动填上，并告诉你 500ms 守不守得住。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "5 亿 DAU",
+     "sub": "每人每天刷 5 次",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "晚高峰约 15 万次 feed 请求/s。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "sub": "读时合并排序",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "查出我关注的人 → 逐个查他们最近的帖子 → 合并排序取前 20。",
+      "trap": "每次刷新背后要做多少次读？"
+     }
+    },
+    {
+     "id": "fdb",
+     "t": "nosql",
+     "label": "Follow 表",
+     "sub": "平均关注 1000",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "一次 Query 拿到关注列表。"
+     }
+    },
+    {
+     "id": "pdb",
+     "t": "nosql",
+     "label": "Posts 表",
+     "sub": "读 ? 次/s",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "存所有帖子元数据。",
+      "cap": "BatchGetItem 一次最多 100 个 item。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "平均 ? /s · 高峰 15 万/s",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "feed",
+     "lab": "15 万/s",
+     "hot": true
+    },
+    {
+     "a": "feed",
+     "b": "fdb",
+     "lab": "查关注列表"
+    },
+    {
+     "a": "feed",
+     "b": "pdb",
+     "lab": "? 次读/s · ? 次 batch/s",
+     "hot": true,
+     "info": "每个关注对象至少读一次。"
+    }
+   ],
+   "after": {
+    "title": "算出来：读放大撑不住",
+    "set": {
+     "pdb": {
+      "sub": "1.5 亿次读/s",
+      "info": {
+       "why": "15 万 × 1000 = 1.5 亿次读/s。",
+       "cap": "每分片约 1000 次 feed 生成/s，最多 64 片也只有约 6.4 万/s。",
+       "trap": "热门账号的同一条帖子被几百万人的刷新重复读。"
+      }
+     },
+     "feed": {
+      "sub": "每次合并约 1 万条",
+      "info": {
+       "why": "1000 人 × 每天约 10 条 = 约 1 万条候选帖，在用户等着的时候合并排序。",
+       "trap": "延迟随关注数剧烈波动，关注 5000 人的用户最慢。"
+      }
+     }
+    },
+    "eset": {
+     "u>gw": {
+      "lab": "平均 2.9 万/s · 高峰 15 万/s"
+     },
+     "feed>pdb": {
+      "lab": "1.5 亿读/s · 150 万 batch/s",
+      "bad": true
+     }
+    },
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "晚高峰刷新 feed"
+     },
+     {
+      "at": "gw",
+      "ms": 30,
+      "note": "到机房约 30 ms"
+     },
+     {
+      "at": "feed",
+      "ms": 1,
+      "note": "转给 Feed Service"
+     },
+     {
+      "at": "fdb",
+      "ms": 5,
+      "note": "查出 1000 个关注对象"
+     },
+     {
+      "at": "pdb",
+      "ms": 400,
+      "note": "并发 ≥10 次 BatchGet；高峰库被压满，最慢的一批决定延迟，约 400 ms"
+     },
+     {
+      "at": "feed",
+      "ms": 80,
+      "note": "内存里合并约 1 万条候选帖、排序取前 20，约 80 ms"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "总共约 550 ms，已经超过 500 ms；关注越多越慢"
+     }
+    ],
+    "note": "25 亿次/天 ÷ 86,400 ≈ 2.9 万/s；高峰 15 万 × 1000 = 1.5 亿次读/s（≥150 万次 batch/s）。读放大太大，要把合并挪到写时。"
+   },
+   "follow": {
+    "ask": "给 Posts 表前面加一层 Redis 缓存能不能救回来？",
+    "over": [
+     "pdb"
+    ],
+    "overLab": "读放大",
+    "opts": [
+     {
+      "text": "救不回来：缓存只让单次读变便宜，次数还是 1.5 亿/s（单个 Redis 约 10 万/s，要约 1500 个实例），合并 1 万条也还在读时；要把工作挪到写时预计算",
+      "tier": "great",
+      "why": "根因是读放大和读时合并，缓存只治单次读的成本。"
+     },
+     {
+      "text": "能，命中率 95% 以上就没问题了",
+      "tier": "bad",
+      "why": "命中了也是 1.5 亿次缓存读/s，请求数一次没少，合并的 CPU 也没少。"
+     },
+     {
+      "text": "缓存每个用户的整页 feed 结果",
+      "tier": "good",
+      "why": "命中时很快，但新帖不断出现，缓存很快过期；未命中还是完整的读放大。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "pc",
+       "t": "cache",
+       "label": "Redis 帖子缓存",
+       "sub": "仍 1.5 亿次/s",
+       "x": 3,
+       "y": 2,
+       "opt": true,
+       "info": {
+        "why": "单次读从约 5 ms 降到约 0.5 ms。",
+        "cap": "单实例约 10 万次/s，1.5 亿/s 要约 1500 个实例。",
+        "trap": "读的次数没变，只是换了个地方挨打。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "feed",
+       "b": "pc",
+       "lab": "1.5 亿次/s 照样打",
+       "dash": true
+      }
+     ]
+    },
+    "note": "加缓存后请求数还是 1.5 亿/s：读放大不变。下一步把「合并」从读时挪到写时。"
+   }
+  },
+  "insta-09": {
+   "title": "读时合并撑不住 15 万/s",
+   "hint": "每次刷新都要现场查 1000 个人的帖子再合并。点 Posts 表看压力有多大。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "高峰 15 万次/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "sub": "读时合并",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "查关注列表 → 查每个人的新帖 → 合并排序。",
+      "cap": "每个请求要并发 10+ 次 BatchGet，单实例约 2000 次/s。",
+      "trap": "延迟随关注数波动，需求要 500 ms 内。"
+     }
+    },
+    {
+     "id": "fdb",
+     "t": "nosql",
+     "label": "Follow 表",
+     "sub": "平均关注 1000",
+     "x": 4,
+     "y": 1
+    },
+    {
+     "id": "pdb",
+     "t": "nosql",
+     "label": "Posts 表",
+     "sub": "1.5 亿次读/s",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "存帖子元数据。",
+      "cap": "每分片约 1000 次 feed 生成/s，最多 64 片。",
+      "num": "15 万 × 1000 = 1.5 亿次读/s。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "15 万/s",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "feed",
+     "lab": "15 万/s",
+     "hot": true
+    },
+    {
+     "a": "feed",
+     "b": "fdb",
+     "lab": "关注列表"
+    },
+    {
+     "a": "feed",
+     "b": "pdb",
+     "lab": "每次 ≥10 次 BatchGet",
+     "hot": true,
+     "bad": true,
+     "info": "读放大 1000 倍，热门帖被重复读几百万次。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "刷新 feed"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到机房约 30 ms"
+    },
+    {
+     "at": "feed",
+     "ms": 1,
+     "note": "转给 Feed Service"
+    },
+    {
+     "at": "fdb",
+     "ms": 5,
+     "note": "查出 1000 个关注对象"
+    },
+    {
+     "at": "pdb",
+     "ms": 400,
+     "note": "≥10 次 BatchGet，高峰排队约 400 ms"
+    },
+    {
+     "at": "u",
+     "ms": 110,
+     "note": "合并排序后返回，总共超过 500 ms"
+    }
+   ],
+   "after": {
+    "title": "混合：普通账号写时推，大 V 读时合并",
+    "add": [
+     {
+      "id": "ps",
+      "t": "api",
+      "label": "Post Service",
+      "sub": "发帖后发事件",
+      "x": 2,
+      "y": 0
+     },
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "Fanout 队列",
+      "sub": "SQS / Kafka",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "发帖接口不等推送完成，异步交给 worker。"
+      }
+     },
+     {
+      "id": "fw",
+      "t": "worker",
+      "label": "Fanout Worker",
+      "sub": "粉丝 < 10 万才推",
+      "x": 4,
+      "y": 0,
+      "info": {
+       "why": "查 Follow 表的 GSI 拿到全部粉丝，把 postId 按时间戳 ZADD 进每个人的 feed。",
+       "cap": "集群合计约 50 万次 ZADD/s。",
+       "trap": "粉丝几千万的大 V 不推，否则一条帖子要写几千万次。"
+      }
+     },
+     {
+      "id": "rf",
+      "t": "cache",
+      "label": "Redis feed ZSET",
+      "sub": "feed:{userId}",
+      "x": 3,
+      "y": 1,
+      "info": {
+       "why": "每人一个 ZSET，只存 postId + 时间戳，读 feed 是一次 ZRANGE。",
+       "cap": "单实例约 10 万次/s，按 userId 分片。",
+       "trap": "要开 AOF + 主备，不然重启 feed 全丢、要全量重建。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "gw",
+      "b": "ps",
+      "lab": "发帖"
+     },
+     {
+      "a": "ps",
+      "b": "q",
+      "lab": "postId 事件"
+     },
+     {
+      "a": "q",
+      "b": "fw"
+     },
+     {
+      "a": "fw",
+      "b": "fdb",
+      "lab": "GSI 查粉丝"
+     },
+     {
+      "a": "fw",
+      "b": "rf",
+      "lab": "ZADD 每个粉丝"
+     },
+     {
+      "a": "feed",
+      "b": "rf",
+      "lab": "ZRANGE 一次",
+      "hot": true
+     }
+    ],
+    "set": {
+     "feed": {
+      "sub": "ZSET + 大 V 合并",
+      "info": {
+       "why": "先读自己的 ZSET，再查关注的几十个大 V 的最新帖合并，最后批量补元数据。",
+       "cap": "补元数据先查帖子缓存，miss 再 BatchGetItem。"
+      }
+     },
+     "pdb": {
+      "sub": "只补元数据 + 大 V 帖"
+     }
+    },
+    "eset": {
+     "feed>pdb": {
+      "lab": "大 V 新帖 + 补元数据",
+      "bad": false
+     },
+     "feed>fdb": {
+      "lab": "我关注的大 V"
+     }
+    },
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "刷新 feed"
+     },
+     {
+      "at": "gw",
+      "ms": 30,
+      "note": "到机房约 30 ms"
+     },
+     {
+      "at": "feed",
+      "ms": 1,
+      "note": "转给 Feed Service"
+     },
+     {
+      "at": "rf",
+      "ms": 1,
+      "note": "ZRANGE 拿到预计算好的 postId，约 1 ms"
+     },
+     {
+      "at": "pdb",
+      "ms": 8,
+      "note": "查关注的几十个大 V 的最新帖 + 批量补元数据（大多命中帖子缓存）"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "合并后返回，总共约 70 ms"
+     }
+    ],
+    "note": "普通账号发帖时异步推进粉丝的 ZSET，读 feed 变成一次 ZRANGE；粉丝超过约 10 万的大 V 不推，读时合并。代价：两套路径、阈值要调。"
+   },
+   "follow": {
+    "ask": "阈值设 10 万，太低和太高各会怎样？",
+    "over": [
+     "fw",
+     "feed"
+    ],
+    "overLab": "阈值",
+    "opts": [
+     {
+      "text": "太低：很多普通账号也不推，读时要合并的人变多，退回读放大；太高：大 V 一条帖子写几百万次，fanout 积压超过 2 分钟。按两头成本压测来调",
+      "tier": "great",
+      "why": "阈值是在写放大和读放大之间找平衡点，要用数字来定。"
+     },
+     {
+      "text": "越低越好，反正读时合并有缓存",
+      "tier": "bad",
+      "why": "阈值低到一定程度，就回到每次刷新查几百个账号的老问题。"
+     },
+     {
+      "text": "越高越好，尽量都预推，读最快",
+      "tier": "bad",
+      "why": "5000 万粉丝的帖子要 100 秒才推完，还堵住普通人的帖子。"
+     },
+     {
+      "text": "按粉丝数固定 10 万，不用再调",
+      "tier": "good",
+      "why": "能用；但更好的是按活跃粉丝数算，并随流量变化监控 fanout 延迟再调。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fw": {
+       "sub": "阈值按压测调"
+      }
+     },
+     "eset": {
+      "fw>rf": {
+       "lab": "fanout 延迟 < 2 分钟"
+      }
+     }
+    },
+    "note": "阈值低 → 读放大回来；阈值高 → 写放大和 fanout 积压。盯着 fanout 延迟和 feed 延迟两条线来调。"
+   }
+  },
+  "insta-10": {
+   "title": "5000 万粉丝的球星发了一张图",
+   "hint": "纯 fan-out on write：每个粉丝一次 ZADD。问号就是你要算的推送时间。",
+   "nodes": [
+    {
+     "id": "star",
+     "t": "client",
+     "label": "球星",
+     "sub": "5000 万粉丝",
+     "x": 0,
+     "y": 0,
+     "info": {
+      "why": "一条帖子 = 5000 万次 ZADD。"
+     }
+    },
+    {
+     "id": "nu",
+     "t": "client",
+     "label": "普通用户",
+     "sub": "平时也在发帖",
+     "x": 0,
+     "y": 2,
+     "info": {
+      "why": "平时的 fanout 已经占用集群的一部分能力。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "q",
+     "t": "queue",
+     "label": "Fanout 队列",
+     "sub": "先进先出",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "所有发帖的推送任务排在同一个队列里。",
+      "trap": "大任务排在前面，后面的小任务都要等。"
+     }
+    },
+    {
+     "id": "fw",
+     "t": "worker",
+     "label": "Fanout Worker",
+     "sub": "合计 50 万 ZADD/s",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "从队列取任务，按粉丝列表逐个 ZADD。",
+      "cap": "队列 consumer + Redis Cluster 合计约 50 万次 ZADD/s。"
+     }
+    },
+    {
+     "id": "rf",
+     "t": "cache",
+     "label": "Redis Cluster",
+     "sub": "feed ZSET",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "每个粉丝一个 feed:{userId}。"
+     }
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 3,
+     "y": 2
+    },
+    {
+     "id": "fan",
+     "t": "client",
+     "label": "粉丝",
+     "sub": "多久能看到？",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "需求：新帖 2 分钟内出现在粉丝 feed（最终一致）。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "star",
+     "b": "ps",
+     "lab": "1 条帖子",
+     "hot": true
+    },
+    {
+     "a": "nu",
+     "b": "ps",
+     "lab": "普通帖"
+    },
+    {
+     "a": "ps",
+     "b": "q",
+     "lab": "5000 万个推送",
+     "hot": true
+    },
+    {
+     "a": "q",
+     "b": "fw",
+     "lab": "推完要 ? 秒",
+     "hot": true
+    },
+    {
+     "a": "fw",
+     "b": "rf",
+     "lab": "50 万 ZADD/s",
+     "hot": true
+    },
+    {
+     "a": "fan",
+     "b": "feed",
+     "lab": "刷新"
+    },
+    {
+     "a": "feed",
+     "b": "rf",
+     "lab": "ZRANGE"
+    }
+   ],
+   "after": {
+    "title": "算出来 100 秒 → 大 V 改读时合并",
+    "add": [
+     {
+      "id": "bigc",
+      "t": "cache",
+      "label": "大 V 帖子缓存",
+      "sub": "每个大 V 最新几条",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "读 feed 时合并关注的几十个大 V 的最新帖，几乎不打 DB。",
+       "num": "一个人一般只关注几十个大 V，每次刷新多几十次缓存读。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "ps",
+      "b": "bigc",
+      "lab": "大 V 帖子写这里"
+     },
+     {
+      "a": "feed",
+      "b": "bigc",
+      "lab": "读时合并大 V",
+      "hot": true
+     }
+    ],
+    "set": {
+     "star": {
+      "sub": "超阈值 · 不推"
+     },
+     "fw": {
+      "sub": "只推粉丝 < 10 万",
+      "info": {
+       "why": "大 V 不入队，普通人的帖子不再被堵。",
+       "cap": "合计约 50 万次 ZADD/s。",
+       "trap": "纯写推时：5000 万 ÷ 50 万/s = 100 秒，还要和平时的推送抢，实际更久。"
+      }
+     },
+     "fan": {
+      "sub": "几秒内看到"
+     }
+    },
+    "eset": {
+     "ps>q": {
+      "lab": "只有普通帖入队"
+     },
+     "q>fw": {
+      "lab": "纯写推要 100 秒+",
+      "info": "5000 万 ÷ 50 万/s = 100 秒；期间普通帖排在后面，超过 2 分钟要求。"
+     }
+    },
+    "walk": [
+     {
+      "at": "fan",
+      "ms": 0,
+      "note": "粉丝刷新 feed"
+     },
+     {
+      "at": "feed",
+      "ms": 30,
+      "note": "到机房约 30 ms"
+     },
+     {
+      "at": "rf",
+      "ms": 1,
+      "note": "ZRANGE 拿到普通账号推来的 postId"
+     },
+     {
+      "at": "bigc",
+      "ms": 1,
+      "note": "批量读关注的几十个大 V 的最新帖，约 1 ms"
+     },
+     {
+      "at": "fan",
+      "ms": 30,
+      "note": "合并后返回，球星的新帖立刻可见"
+     }
+    ],
+    "note": "5000 万 ÷ 50 万/s = 100 秒，而且会堵住普通人的推送、突破 2 分钟。所以粉丝超阈值的账号不推，读时从大 V 缓存合并。"
+   },
+   "follow": {
+    "ask": "5 亿用户每人在 Redis 存 500 个 postId，内存要多少？你会全存吗？",
+    "over": [
+     "rf"
+    ],
+    "overLab": "内存",
+    "opts": [
+     {
+      "text": "5 亿 × 500 = 2500 亿条，每条 postId + 时间戳约 16 B，裸数据约 4 TB，加 Redis 开销十几 TB；只给近 30 天活跃用户存、每人只留最近几百条，冷用户回来时读时重建",
+      "tier": "great",
+      "why": "先算出量级，再用「只存活跃用户 + 截断长度」把内存降到可接受。"
+     },
+     {
+      "text": "全存，Redis 加机器就行",
+      "tier": "bad",
+      "why": "大部分用户一个月都不来，十几 TB 内存大半在养不刷 feed 的人。"
+     },
+     {
+      "text": "每人只存 50 条",
+      "tier": "good",
+      "why": "内存降 10 倍，但往下翻几页就要回 DB 现算，体验断层。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rf": {
+       "sub": "只存活跃用户 · 截断"
+      }
+     }
+    },
+    "note": "2500 亿条 × 16 B ≈ 4 TB 裸数据：只给活跃用户存、每人截断几百条，冷用户读时重建。"
+   }
+  },
+  "insta-11": {
+   "title": "4GB 视频怎么传上来",
+   "bad": [
+    "ps"
+   ],
+   "badWhy": "对：4GB 字节一次性穿过 Post Service——单请求 body 有上限、断了要整段重传、占满服务带宽和内存；而且「完成」靠客户端 PATCH 上报，App 被杀就永远 pending。",
+   "alt": {
+    "u": "客户端自己报「完成」确实不可靠，这是坑之一；但 4GB 字节最先压垮的是哪个组件？",
+    "s3": "S3 单对象最大 5 TB，存得下。问题在字节怎么到 S3。",
+    "pdb": "数据库里只有约 1 KB 元数据，它没问题；状态谁来改才是问题。",
+    "gw": "网关的 body 上限是症状之一，但真正设计错的是让字节穿过哪个服务。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "手机 App",
+     "sub": "4 GB 视频",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "上传完再自己发 PATCH 把帖子改成 complete。",
+      "trap": "App 被杀、网络断了就不会发 PATCH；也可能伪造 complete。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "body 有上限",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "鉴权、路由。",
+      "trap": "单请求 body 上限通常在 10 MB 到 2 GB 之间。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "sub": "收完整文件再转存",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "一次性收下整个 body，再写 S3、写表。",
+      "cap": "字节穿过它，单实例约 40 次上传/s。",
+      "trap": "几 GB 占满带宽和内存，要为字节扩容；断一下就从头再传。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "媒体字节",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "pdb",
+     "t": "nosql",
+     "label": "Posts 表",
+     "sub": "等客户端改状态",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "帖子状态 pending / complete。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "POST /posts 带 4 GB",
+     "hot": true,
+     "bad": true,
+     "info": "一个请求传 4 GB，失败就整段重传。"
+    },
+    {
+     "a": "gw",
+     "b": "ps",
+     "lab": "4 GB 穿过",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "ps",
+     "b": "s3",
+     "lab": "再写 4 GB",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "pdb",
+     "lab": "客户端 PATCH 才 complete",
+     "bad": true,
+     "info": "完成状态由客户端上报，不可靠。"
+    }
+   ],
+   "after": {
+    "title": "预签名 URL + 分片直传 + 事件改状态",
+    "add": [
+     {
+      "id": "lam",
+      "t": "worker",
+      "label": "完成处理",
+      "sub": "S3 事件 → Lambda",
+      "x": 3,
+      "y": 1,
+      "info": {
+       "why": "S3 上传完成事件触发，由服务端把状态改成 complete、写入 object key。",
+       "trap": "事件也可能丢，要有对账兜底。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "u",
+      "b": "s3",
+      "lab": "multipart 分片直传",
+      "hot": true,
+      "info": "例如 16 MB 一片，4 GB 约 256 片，可并行，失败只重传那一片。"
+     },
+     {
+      "a": "s3",
+      "b": "lam",
+      "lab": "上传完成事件"
+     },
+     {
+      "a": "lam",
+      "b": "pdb",
+      "lab": "改 complete",
+      "hot": true
+     }
+    ],
+    "drop": [
+     "ps>s3"
+    ],
+    "set": {
+     "ps": {
+      "sub": "只建元数据 + 签 URL"
+     },
+     "u": {
+      "sub": "分片直传 S3"
+     },
+     "pdb": {
+      "sub": "pending → complete"
+     }
+    },
+    "eset": {
+     "u>gw": {
+      "lab": "POST /posts 只带元数据",
+      "bad": false
+     },
+     "gw>ps": {
+      "lab": "返回预签名 URL（1 小时）",
+      "bad": false,
+      "info": "URL 只授权上传这一个对象，1 小时后失效。"
+     },
+     "ps>pdb": {
+      "lab": "建一行 pending",
+      "bad": false,
+      "hot": false
+     }
+    },
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "用户选好视频点发布"
+     },
+     {
+      "at": "ps",
+      "ms": 35,
+      "note": "POST /posts 只带元数据，约 35 ms"
+     },
+     {
+      "at": "pdb",
+      "ms": 5,
+      "note": "写一行 status = pending，返回限时预签名 URL"
+     },
+     {
+      "at": "s3",
+      "ms": 60000,
+      "note": "客户端按 16 MB 分片并行直传 S3，4 GB 在好网络下约 1 分钟，断了只重传失败的片"
+     },
+     {
+      "at": "lam",
+      "ms": 500,
+      "note": "S3 发出上传完成事件，触发后台任务"
+     },
+     {
+      "at": "pdb",
+      "ms": 5,
+      "note": "服务端把状态改成 complete，帖子对粉丝可见"
+     }
+    ],
+    "note": "POST /posts 只建 pending 元数据并返回 1 小时的预签名 URL；客户端 multipart 分片直传 S3；S3 完成事件由服务端改成 complete。"
+   },
+   "follow": {
+    "ask": "上传成功但 S3 事件丢了，帖子会一直 pending 吗？怎么兜底？",
+    "over": [
+     "lam"
+    ],
+    "overLab": "丢事件",
+    "opts": [
+     {
+      "text": "事件先进 SQS 带重试和死信队列；再加定时对账：扫 pending 超过 1 小时的帖子，HEAD 一下 S3 对象，存在就补 complete，不存在就标失败并清理",
+      "tier": "great",
+      "why": "重试兜住临时失败，对账兜住彻底丢失，结果最终一定收敛。"
+     },
+     {
+      "text": "让客户端在上传完再补发一次 PATCH",
+      "tier": "bad",
+      "why": "又回到靠客户端上报，App 被杀就没了，还能被伪造。"
+     },
+     {
+      "text": "Lambda 多部署几份",
+      "tier": "good",
+      "why": "提高处理侧可用性，但事件本身没送到时多几份也没用。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "rec",
+       "t": "worker",
+       "label": "对账任务",
+       "sub": "每 10 分钟扫 pending",
+       "x": 3,
+       "y": 2,
+       "info": {
+        "why": "pending 超过 1 小时 → HEAD S3 对象：在就补 complete，不在就标失败。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "rec",
+       "b": "pdb",
+       "lab": "补 complete / 标失败"
+      }
+     ],
+     "set": {
+      "lam": {
+       "sub": "SQS 重试 + DLQ"
+      }
+     }
+    },
+    "note": "事件走 SQS 重试 + 死信队列，再加定时对账扫 pending：丢了事件也最终会被补上。"
+   }
+  },
+  "insta-12": {
+   "title": "新加坡用户看图要好几秒",
+   "hint": "媒体全在 us-east-1 的 S3。点那条跨洋的连线看延迟和账单。",
+   "nodes": [
+    {
+     "id": "sg",
+     "t": "client",
+     "label": "新加坡用户",
+     "sub": "手机 · 4G",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "feed 里每张图都要下载。",
+      "trap": "所有设备都拿同一张约 2 MB 的原图。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "us-east-1",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "sub": "返回 S3 URL",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "why": "feed 里每条帖子带一个直连 S3 的媒体地址。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3 us-east-1",
+     "sub": "原图 · 原视频",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "所有媒体都只存在这一个区域。",
+      "cap": "每单位约 3 万次 GET/s、约 $8K/月，主要是出口流量。",
+      "num": "看图现在约 15 万次/s，目标 ×10 约 150 万次/s。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "sg",
+     "b": "gw",
+     "lab": "刷 feed",
+     "info": "跨太平洋往返约 230 ms。"
+    },
+    {
+     "a": "gw",
+     "b": "feed"
+    },
+    {
+     "a": "sg",
+     "b": "s3",
+     "lab": "每张图跨洋 · 约 230 ms RTT",
+     "hot": true,
+     "bad": true,
+     "info": "2 MB 跨洋要好几个 RTT（TCP 慢启动），一张图 1–3 秒；每次都是一笔出口流量费。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "sg",
+     "ms": 0,
+     "note": "打开 feed，开始加载图片"
+    },
+    {
+     "at": "s3",
+     "ms": 115,
+     "note": "请求单程跨太平洋约 115 ms"
+    },
+    {
+     "at": "sg",
+     "ms": 1500,
+     "note": "2 MB 原图要好几个往返才传完，约 1.5 秒；一屏几张图就是好几秒"
+    }
+   ],
+   "after": {
+    "title": "CDN 就近 + 按设备返回变体",
+    "add": [
+     {
+      "id": "cdn",
+      "t": "cdn",
+      "label": "CloudFront",
+      "sub": "新加坡边缘",
+      "x": 1,
+      "y": 0,
+      "info": {
+       "why": "媒体上传后不再改，最适合边缘长缓存。",
+       "cap": "命中率约 90%，边缘往返约 10–20 ms。",
+       "trap": "热门内容 TTL 更长；爆款按区域提前预热。"
+      }
+     },
+     {
+      "id": "mp",
+      "t": "worker",
+      "label": "媒体处理",
+      "sub": "多尺寸 · WebP · 多码率",
+      "x": 4,
+      "y": 1,
+      "info": {
+       "why": "上传后生成多种分辨率、WebP、视频自适应码率，CDN 按设备和网络返回合适的版本。",
+       "trap": "代价：每个媒体存多份，上传后多一段处理延迟，流水线要监控。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "sg",
+      "b": "cdn",
+      "lab": "边缘命中 90% · 约 15 ms",
+      "hot": true
+     },
+     {
+      "a": "cdn",
+      "b": "s3",
+      "lab": "未命中 10% 回源"
+     },
+     {
+      "a": "s3",
+      "b": "mp",
+      "lab": "上传事件 → 写回变体"
+     }
+    ],
+    "drop": [
+     "sg>s3"
+    ],
+    "set": {
+     "feed": {
+      "sub": "返回 CDN URL"
+     },
+     "s3": {
+      "sub": "原件 + 各尺寸变体",
+      "info": {
+       "why": "回源只剩约 10%。",
+       "num": "150 万次/s × 10% ≈ 15 万次/s 回源，出口流量账单降一个量级。"
+      }
+     }
+    },
+    "walk": [
+     {
+      "at": "sg",
+      "ms": 0,
+      "note": "打开 feed，客户端带上屏幕尺寸和网络类型"
+     },
+     {
+      "at": "cdn",
+      "ms": 8,
+      "note": "到新加坡边缘约 8 ms"
+     },
+     {
+      "at": "sg",
+      "ms": 60,
+      "note": "90% 命中，直接返回约 200 KB 的 WebP 变体，约 60 ms 出图"
+     }
+    ],
+    "note": "CDN 解决距离；媒体处理生成多尺寸 / WebP / 多码率，按设备返回小文件。代价是多份存储和一条处理流水线。"
+   },
+   "follow": {
+    "ask": "刚上传的帖子还没处理完变体，粉丝已经在 feed 里看到它了，显示什么？",
+    "over": [
+     "mp"
+    ],
+    "overLab": "未就绪",
+    "opts": [
+     {
+      "text": "先同步生成一张小缩略图再把帖子推给粉丝；其余变体异步补，缺哪个尺寸就回退到原图或已有的最近尺寸",
+      "tier": "great",
+      "why": "粉丝永远有图可看，慢网也不会先拿到几 MB 原图；大变体晚几秒补上不影响体验。"
+     },
+     {
+      "text": "直接显示破图，等处理完自己好了",
+      "tier": "bad",
+      "why": "用户看到的就是坏帖子。"
+     },
+     {
+      "text": "所有变体都处理完才发布帖子",
+      "tier": "good",
+      "why": "保证一致，但视频转多码率可能几分钟，作者会以为发失败了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "mp": {
+       "sub": "先出缩略图 · 再补其余"
+      }
+     }
+    },
+    "note": "发布前先保证有一张缩略图；其余变体异步补，缺的尺寸回退到原图或最近的已有尺寸。"
+   }
+  },
+  "insta-14": {
+   "title": "把大 V 阈值从 10 万调到 1000",
+   "hint": "现在：粉丝超过阈值的账号不推，读 feed 时合并。阈值一降，哪条线变粗？",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "作者",
+     "sub": "粉丝 5000",
+     "x": 0,
+     "y": 0,
+     "info": {
+      "why": "一个普通创作者，阈值 10 万时会被预推。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "x": 1,
+     "y": 0
+    },
+    {
+     "id": "fw",
+     "t": "worker",
+     "label": "Fanout Worker",
+     "sub": "粉丝 < 阈值才推",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "阈值决定哪些账号走写时推。"
+     }
+    },
+    {
+     "id": "rf",
+     "t": "cache",
+     "label": "Redis feed ZSET",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "预推进来的 postId。"
+     }
+    },
+    {
+     "id": "feed",
+     "t": "api",
+     "label": "Feed Service",
+     "sub": "读时合并大 V",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "读 ZSET，再合并关注的「大 V」的最新帖。"
+     }
+    },
+    {
+     "id": "pdb",
+     "t": "nosql",
+     "label": "大 V 帖子",
+     "sub": "缓存 + Posts 表",
+     "x": 4,
+     "y": 2
+    },
+    {
+     "id": "r",
+     "t": "client",
+     "label": "读者",
+     "sub": "关注 1000 人",
+     "x": 0,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "ps",
+     "lab": "发帖"
+    },
+    {
+     "a": "ps",
+     "b": "fw",
+     "lab": "阈值 10 万 → 1000 ?",
+     "hot": true
+    },
+    {
+     "a": "fw",
+     "b": "rf",
+     "lab": "ZADD"
+    },
+    {
+     "a": "r",
+     "b": "feed",
+     "lab": "刷新",
+     "hot": true
+    },
+    {
+     "a": "feed",
+     "b": "rf",
+     "lab": "ZRANGE"
+    },
+    {
+     "a": "feed",
+     "b": "pdb",
+     "lab": "合并几十个大 V",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "阈值太低：读时合并又膨胀回来",
+    "set": {
+     "a": {
+      "sub": "粉丝 5000 · 不再预推"
+     },
+     "feed": {
+      "sub": "要合并的账号暴增",
+      "info": {
+       "why": "粉丝过 1000 的账号都不推，读者关注的 1000 人里可能几百个都要读时查。",
+       "trap": "读放大和延迟波动又回到 fan-out on read 的样子。"
+      }
+     }
+    },
+    "eset": {
+     "feed>pdb": {
+      "lab": "每次查几百个账号",
+      "bad": true
+     },
+     "fw>rf": {
+      "lab": "写放大变小",
+      "hot": false
+     }
+    },
+    "note": "阈值越低，读时合并的账号越多，读延迟往 fan-out on read 退回去；阈值越高，写放大越重。按读写两头的成本去调。"
+   }
+  }
+ }
+}

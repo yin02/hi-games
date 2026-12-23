@@ -319,5 +319,136 @@
    "pushback": "多文件的数据集在 GCS 上也是原子的吗？",
    "diff": 2
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "rvfd-sb1",
+   "kind": "batch",
+   "title": "glob 每天把 90 天的文件全读一遍",
+   "brief": "面试官：各数据源每天往 GCS 桶里丢约 200 万个文件。现在的日作业参数里配了一个 glob（gs://bucket/**），每次运行把匹配到的文件全部读一遍，再在每个 worker 里装一份「已处理文件清单」做差集、只写新的。桶里保留 90 天，现在一跑就 OOM，就算不 OOM 也要跑好几天；另外有个数据源每天交一个 200 GB 的单个 gzip CSV。把它改到 2 小时内、单次不超过 $10 跑完。",
+   "facts": [
+    "每天约 200 万个文件、平均 5 MB，约 10 TB/天；保留 90 天，glob 每次匹配约 900 TB（1.8 亿个对象）",
+    "SLA 2 小时，单次预算 $10",
+    "单线程解析 + 校验 + 写 Parquet 约 20 MB/s",
+    "「已处理文件清单」1.8 亿个对象名，每个 worker 装一份约 8 GB；每个线程处理任务约占 1.5 GB",
+    "有一个数据源每天交一个 200 GB 的 gzip CSV：gzip 不可切分，只能一个线程从头读到尾",
+    "GCS 列一次目录最多 1000 个对象、约 100 ms：列完 1.8 亿个对象要约 5 小时"
+   ],
+   "source": "GCS 桶 · 90 天的原始文件",
+   "sink": "bronze 层 Parquet",
+   "dataTB": 900,
+   "slaH": 2,
+   "budget": 10,
+   "workers": {
+    "n": 50,
+    "min": 1,
+    "max": 400,
+    "thr": 20
+   },
+   "machines": [
+    {
+     "id": "std4",
+     "label": "n2-standard-4 · 4 vCPU · 16 GB",
+     "mem": 16,
+     "vcpu": 4,
+     "price": 0.19
+    },
+    {
+     "id": "hm4",
+     "label": "n2-highmem-4 · 4 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 4,
+     "price": 0.26
+    },
+    {
+     "id": "std8",
+     "label": "n2-standard-8 · 8 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 8,
+     "price": 0.39
+    }
+   ],
+   "machine": "std4",
+   "threads": {
+    "v": 4,
+    "opts": [
+     1,
+     2,
+     4,
+     8
+    ]
+   },
+   "sideGB": 8,
+   "taskGB": 1.5,
+   "hotShare": 0.000222,
+   "upgrades": [
+    {
+     "id": "ledger",
+     "label": "桶上配 Pub/Sub 通知（OBJECT_FINALIZE）+ 账本按 (对象名, generation) 幂等处理，每天按日期前缀对账一次",
+     "desc": "只处理新文件；账本放外部 KV（Bigtable / Firestore），worker 不再装全量清单",
+     "timeX": 0.0113,
+     "set": {
+      "hotShare": 0.02,
+      "sideGB": 0.5
+     },
+     "excl": [
+      "list",
+      "name"
+     ]
+    },
+    {
+     "id": "list",
+     "label": "定时按前缀列整个桶，和内存里的已处理清单做差集",
+     "desc": "也只处理新文件，不用改生产方和桶配置",
+     "timeX": 0.0113,
+     "set": {
+      "hotShare": 0.02
+     },
+     "excl": [
+      "ledger",
+      "name"
+     ],
+     "risk": "每次列 1.8 亿个对象要约 5 小时、18 万次 Class A 调用，赶不上下一轮；清单仍要每个 worker 装 8 GB"
+    },
+    {
+     "id": "name",
+     "label": "Pub/Sub 通知 + 账本只按对象名去重（不看 generation）",
+     "desc": "账本更简单，key 短一点",
+     "timeX": 0.0111,
+     "set": {
+      "hotShare": 0.02,
+      "sideGB": 0.5
+     },
+     "excl": [
+      "ledger",
+      "list"
+     ],
+     "risk": "上游重传 / 修正同名文件会产生新 generation，按名字去重会把修正版当重复丢掉"
+    },
+    {
+     "id": "split",
+     "label": "和生产方定 contract：改交按 1 GB 切开的 Parquet part 文件 + manifest（_SUCCESS 标记这一批齐了）",
+     "desc": "大文件可以被多个线程并行读；manifest 到了才开始处理这一批",
+     "set": {
+      "hotShare": 0.0001
+     }
+    }
+   ],
+   "rubric": {
+    "answer": "先算：glob 每次读 900 TB，按 50 worker × 4 线程 × 20 MB/s ≈ 4 GB/s 要约 62 小时，就算开到 400 个 worker 也要约 8 小时、花几百美元——问题不是机器不够，是每天把 90 天的历史全读一遍。另外每个 worker 装 8 GB 清单 + 4 线程 × 1.5 GB = 14 GB，超过 16 GB 机器可用的约 12.8 GB，所以 OOM。改发现方式：桶上配 Pub/Sub 通知，消费者按 (对象名, generation) 查账本、幂等处理，账本放外部 KV，worker 内存降到约 6.5 GB；Pub/Sub 至少一次投递且可能丢，所以每天按日期前缀对账一次补漏。这样每天只读 10 TB：10,000,000 MB ÷ (20 worker × 80 MB/s) ≈ 1.8 小时。定时列整个桶也能只处理新文件，但列 1.8 亿个对象一次就要约 5 小时，清单还得装进内存；只按对象名去重会把同名修正版当重复丢掉。剩下的拖尾：200 GB 的 gzip 不可切分，一个线程 20 MB/s 要约 2.8 小时，超过 SLA，加 worker 没用；和生产方约定改交 1 GB 一块的 Parquet part + manifest，既能并行读，又知道一批什么时候齐。最终约 20–24 个 n2-standard-4 × 4 线程，约 1.6–1.9 小时、约 $7。",
+    "must": [
+     "算出 glob 每次读 900 TB、就算堆 worker 也超时超预算，指出根因是重读历史文件",
+     "用存储事件通知 + 账本（对象名 + generation）幂等处理只读新文件，并用每日对账兜住丢失的通知",
+     "算出清单 8 GB + 线程内存超过机器可用内存，账本外置后解决 OOM",
+     "算出不可切分的 200 GB gzip 单线程要约 2.8 小时，用可切分格式 + manifest 解决"
+    ],
+    "traps": [
+     "定时列整个桶找新文件（列一次就要几个小时）",
+     "认为 Pub/Sub 通知恰好一次、不需要账本和对账",
+     "只按对象名去重，忽略 generation",
+     "把 worker 加到几百个硬扛"
+    ]
+   }
+  }
  ]
 }

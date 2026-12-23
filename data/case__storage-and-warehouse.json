@@ -348,5 +348,122 @@
    "pushback": "表里只放 URI，那训练时怎么保证 URI 指向的文件没被改过？",
    "diff": 2
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "rvsw-sb1",
+   "kind": "batch",
+   "title": "一个滚动特征作业扫了 300 TB",
+   "brief": "面试官：上游每天往 GCS 写 200 万个 Parquet 小文件（平均 5 MB，约 10 TB/天），保留 30 天，目录没有按日期分区。我们每天早上跑一个 Spark 作业算最近 7 天的滚动特征，它 SELECT * 读整张表，每次都 OOM，不 OOM 也要跑好几个小时。只能改存储布局和读法，把它调到 2 小时内、单次不超过 $6。",
+   "facts": [
+    "每天 200 万个文件 × 5 MB ≈ 10 TB；保留 30 天，共 300 TB、6000 万个文件",
+    "SLA 2 小时，单次预算 $6",
+    "作业只需要最近 7 天、50 列里的 4 列",
+    "小文件：每个文件打开、读 footer、调度一个 task 约 150 ms 固定开销，单线程有效只有约 20 MB/s；合并成 512 MB 文件后约 50 MB/s",
+    "SELECT * 要解码 50 列，每个线程约占 3 GB；只读 4 列约 0.8 GB；每个 worker 另有 1 GB 开销"
+   ],
+   "source": "GCS · 30 天的 Parquet 小文件",
+   "sink": "特征表",
+   "dataTB": 300,
+   "slaH": 2,
+   "budget": 6,
+   "workers": {
+    "n": 40,
+    "min": 1,
+    "max": 400,
+    "thr": 20
+   },
+   "machines": [
+    {
+     "id": "std4",
+     "label": "n2-standard-4 · 4 vCPU · 16 GB",
+     "mem": 16,
+     "vcpu": 4,
+     "price": 0.19
+    },
+    {
+     "id": "hm4",
+     "label": "n2-highmem-4 · 4 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 4,
+     "price": 0.26
+    },
+    {
+     "id": "std8",
+     "label": "n2-standard-8 · 8 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 8,
+     "price": 0.39
+    }
+   ],
+   "machine": "std4",
+   "threads": {
+    "v": 4,
+    "opts": [
+     1,
+     2,
+     4,
+     8
+    ]
+   },
+   "sideGB": 1,
+   "taskGB": 3,
+   "hotShare": 0,
+   "upgrades": [
+    {
+     "id": "dt",
+     "label": "目录按事件日期分区（dt=2026-12-01/），作业只读最近 7 个分区",
+     "desc": "分区裁剪：7/30 的数据",
+     "timeX": 0.2333,
+     "excl": [
+      "hourly"
+     ]
+    },
+    {
+     "id": "hourly",
+     "label": "目录按小时分区，作业只读最近 168 个小时分区",
+     "desc": "粒度更细，以后按小时查也方便",
+     "timeX": 0.2333,
+     "set": {
+      "thr": 12
+     },
+     "excl": [
+      "dt"
+     ],
+     "risk": "每个小时分区只有几百 MB、文件更碎；3 年 2.6 万个分区，超过 BigQuery 单表 1 万个分区的上限"
+    },
+    {
+     "id": "cols",
+     "label": "只 SELECT 需要的 4 列（不再 SELECT *）",
+     "desc": "列存只读用到的列，row group 统计还能跳过块",
+     "timeX": 0.2,
+     "set": {
+      "taskGB": 0.8
+     }
+    },
+    {
+     "id": "compact",
+     "label": "每天写完后跑一次 compaction，合并成 512 MB 的文件",
+     "desc": "一天 200 万个文件 → 约 2 万个",
+     "set": {
+      "thr": 50
+     }
+    }
+   ],
+   "rubric": {
+    "answer": "先算：300 TB ÷ (40 worker × 4 线程 × 20 MB/s) ≈ 26 小时，开到 400 个 worker 也要约 2.6 小时、两百多美元。内存：1 GB + 4 线程 × 3 GB = 13 GB，超过 16 GB 机器可用的约 12.8 GB，所以 OOM。三件事都是存储布局和读法：①按 dt 日期分区，只读 7/30；②列存只读 4 列，读的字节约降到 1/5，线程内存从 3 GB 降到 0.8 GB，OOM 解除；③小文件：每个文件约 150 ms 固定开销，把单线程吞吐压到约 20 MB/s，合并成 512 MB 后到约 50 MB/s。三项叠加后有效数据约 300 TB × 7/30 × 1/5 ≈ 14 TB，20 个 worker × 4 线程 × 50 MB/s = 4 GB/s，约 1 小时、总耗时约 1.1 小时、约 $4。不做 compaction 也能在 SLA 内跑完，但要 30 多个 worker、约 $10，超预算。按小时分区更碎、文件更小，3 年还会超过 BigQuery 1 万个分区的上限，不选。",
+    "must": [
+     "算出全表 300 TB 堆 worker 也超时超预算，用日期分区裁剪只读 7 天",
+     "说清列存只读 4 列既减少扫描量又把线程内存从 3 GB 降到 0.8 GB（解释 OOM 的来源）",
+     "算出小文件固定开销把吞吐压到约 20 MB/s，用 compaction 合并到几百 MB 一个文件",
+     "最终配置给出耗时和花费，说明不 compaction 为什么超预算"
+    ],
+    "traps": [
+     "按小时分区（太碎、超分区上限）",
+     "只靠加 worker 或换大内存机器硬扛",
+     "SELECT * 不做列裁剪"
+    ]
+   }
+  }
  ]
 }

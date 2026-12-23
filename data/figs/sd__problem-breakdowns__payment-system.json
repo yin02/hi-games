@@ -1,0 +1,1348 @@
+{
+ "chapter": "sd__problem-breakdowns__payment-system",
+ "q": {
+  "paysys-05": {
+   "title": "三个核心接口",
+   "hint": "商户建付款、发起扣款、查状态。答完题会把接口名和幂等键补上。",
+   "nodes": [
+    {
+     "id": "m",
+     "t": "client",
+     "label": "商户服务器",
+     "sub": "超时会重试",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "商户代顾客发起付款。",
+      "trap": "网络一超时商户就重试，同一笔请求可能来两次。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API 网关",
+     "sub": "认证 + 签名",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "sub": "建单 / 扣款 / 查询",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "三个功能需求都落在这里。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "PaymentIntent / Transaction",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "付款意图和每次扣款尝试。",
+      "cap": "单主约 2,500 笔/s（每笔约 4 次写）。"
+     }
+    },
+    {
+     "id": "net",
+     "t": "api",
+     "label": "支付网络",
+     "sub": "Visa / acquirer",
+     "x": 4,
+     "y": 2
+    },
+    {
+     "id": "wh",
+     "t": "worker",
+     "label": "Webhook",
+     "sub": "状态变化推给商户",
+     "x": 1,
+     "y": 2,
+     "opt": true
+    }
+   ],
+   "edges": [
+    {
+     "a": "m",
+     "b": "gw",
+     "lab": "三个接口 ?",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "ps",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "写 / 查",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "net",
+     "lab": "扣款"
+    },
+    {
+     "a": "wh",
+     "b": "m",
+     "lab": "推送",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "接口 + 幂等键",
+    "eset": {
+     "m>gw": {
+      "lab": "POST 建单 / 扣款 + 幂等键",
+      "info": "建付款：amount、currency、description → paymentIntentId；扣款：type=charge + 卡令牌；查询：状态与错误信息。两个 POST 都带 Idempotency-Key。"
+     },
+     "ps>net": {
+      "lab": "卡令牌 / 密文，不是卡号"
+     },
+     "gw>ps": {
+      "lab": "GET /payment-intents/{id}",
+      "info": "扣款是 POST /payment-intents/{id}/transactions（type=charge + 卡令牌）。"
+     }
+    },
+    "add": [
+     {
+      "id": "idem",
+      "t": "cache",
+      "label": "幂等键",
+      "sub": "(merchantId, key) 唯一",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "商户超时重试时，带同一个 Idempotency-Key，服务端用唯一约束返回已有记录，不会扣两次。",
+       "trap": "让客户端重试时新建 PaymentIntent、没有幂等保护，就会重复扣款。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "ps",
+      "b": "idem",
+      "lab": "重试返回旧结果",
+      "hot": true
+     }
+    ],
+    "set": {
+     "wh": {
+      "opt": false
+     }
+    },
+    "note": "POST /payment-intents、POST /payment-intents/{id}/transactions、GET /payment-intents/{id}（+ webhook）。扣款和建单必须带 Idempotency-Key，靠 (merchantId, key) 唯一约束实现；卡号用令牌，不直接进 API。"
+   },
+   "follow": {
+    "ask": "幂等键的有效期设多长？过期之后同一个 key 再来怎么办？",
+    "over": [
+     "idem"
+    ],
+    "overLab": "过期",
+    "opts": [
+     {
+      "text": "保留至少覆盖商户的重试窗口（比如 24 小时到 7 天）；过期后同一个 key 当新请求处理。同时存下请求参数的哈希，同 key 但参数不同直接返回 422",
+      "tier": "great",
+      "why": "窗口内重试安全，过期后不会无限占存储；参数校验挡住 key 被误复用。"
+     },
+     {
+      "text": "永久保存所有幂等键",
+      "tier": "bad",
+      "why": "每天上亿条，永远增长；而且重试几天后才到的情况几乎不存在。"
+     },
+     {
+      "text": "保留 1 分钟",
+      "tier": "good",
+      "why": "挡得住快速重试，但商户队列积压几小时后重试就会重复扣款。"
+     }
+    ],
+    "after": {
+     "set": {
+      "idem": {
+       "sub": "保留 24h–7d + 参数哈希"
+      }
+     }
+    },
+    "note": "幂等键保留覆盖重试窗口（24 小时到 7 天），存参数哈希，同 key 不同参数直接拒绝。"
+   }
+  },
+  "paysys-06": {
+   "title": "顾客输卡号，怎么不泄露",
+   "hint": "顾客在商户网站上付款。卡号现在要走哪条路，是你要定的。",
+   "nodes": [
+    {
+     "id": "br",
+     "t": "browser",
+     "label": "顾客浏览器",
+     "sub": "在商户页面输卡号",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "卡号的起点。"
+     }
+    },
+    {
+     "id": "mp",
+     "t": "api",
+     "label": "商户服务器",
+     "sub": "成千上万家",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "每一家都可能被入侵；碰过卡号就要承担 PCI DSS 责任。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "sub": "我们",
+     "x": 3,
+     "y": 2
+    },
+    {
+     "id": "net",
+     "t": "api",
+     "label": "支付网络",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "br",
+     "b": "mp",
+     "lab": "卡号走这里？",
+     "dash": true,
+     "hot": true
+    },
+    {
+     "a": "mp",
+     "b": "ps",
+     "lab": "再转给我们？",
+     "dash": true
+    },
+    {
+     "a": "ps",
+     "b": "net",
+     "lab": "扣款"
+    }
+   ],
+   "after": {
+    "title": "iframe + 浏览器内加密 + HSM",
+    "set": {
+     "br": {
+      "sub": "我们域名的 iframe · 公钥加密",
+      "info": {
+       "why": "SDK 在商户页面里嵌一个来自我们域名的 iframe，同源策略让商户脚本读不到；卡号在浏览器里就用我们的公钥加密。",
+       "trap": "只靠 HTTPS 不够：iframe 或浏览器被攻破时卡号就暴露。"
+      }
+     },
+     "mp": {
+      "sub": "只拿到 token"
+     }
+    },
+    "add": [
+     {
+      "id": "hsm",
+      "t": "worker",
+      "label": "HSM",
+      "sub": "私钥只在这里",
+      "x": 4,
+      "y": 2,
+      "info": {
+       "why": "私钥放在硬件安全模块里解密，应用服务器也拿不到私钥。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "br",
+      "b": "ps",
+      "lab": "密文 + HTTPS",
+      "hot": true
+     },
+     {
+      "a": "ps",
+      "b": "hsm",
+      "lab": "解密"
+     }
+    ],
+    "eset": {
+     "br>mp": {
+      "lab": "只回传 token",
+      "dash": false,
+      "hot": false
+     },
+     "mp>ps": {
+      "lab": "用 token 扣款",
+      "dash": false
+     }
+    },
+    "note": "选 c：卡号在我们域名的 iframe 里输入、浏览器内用公钥加密，HSM 里私钥解密；卡号从不碰商户服务器，多层防御。"
+   },
+   "follow": {
+    "ask": "商户被入侵、页面被注入恶意脚本，能偷到什么？",
+    "over": [
+     "mp"
+    ],
+    "overLab": "被入侵",
+    "opts": [
+     {
+      "text": "读不到 iframe 里的卡号（跨域隔离 + 密文），但能把 iframe 换成假表单钓鱼、或篡改金额和订单。所以 SDK 要校验 iframe 来源，商户页面上 CSP + SRI，风控盯异常的失败率和金额",
+      "tier": "great",
+      "why": "说清了隔离挡住了什么、挡不住什么，并给出针对页面篡改的防御。"
+     },
+     {
+      "text": "什么都偷不到，iframe 绝对安全",
+      "tier": "bad",
+      "why": "页面可以被整个替换成钓鱼表单，用户分不出来。"
+     },
+     {
+      "text": "能偷到所有卡号",
+      "tier": "good",
+      "why": "过于悲观：跨域 iframe 里的输入，商户脚本读不到；风险主要是钓鱼替换。"
+     }
+    ],
+    "after": {
+     "set": {
+      "br": {
+       "sub": "+ CSP / SRI · 来源校验"
+      }
+     }
+    },
+    "note": "偷不到 iframe 里的卡号，但能钓鱼替换页面：CSP + SRI + 来源校验 + 风控。"
+   }
+  },
+  "paysys-07": {
+   "title": "半年后拒付，要证明当时发生了什么",
+   "hint": "现在业务表原地更新状态。历史在哪？",
+   "nodes": [
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "sub": "更新状态",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "只存当前状态",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "运营库，查得快。",
+      "trap": "原地 UPDATE：什么时候、从什么状态变成什么，都没了。"
+     }
+    },
+    {
+     "id": "aud",
+     "t": "client",
+     "label": "拒付举证",
+     "sub": "半年后来查",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "要拿出每一次状态变化的不可变记录。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "UPDATE status",
+     "hot": true
+    },
+    {
+     "a": "db",
+     "b": "aud",
+     "lab": "历史在哪？",
+     "dash": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "CDC 从 WAL 捕获每一次提交",
+    "set": {
+     "aud": {
+      "label": "审计服务",
+      "sub": "物化完整历史",
+      "t": "api"
+     }
+    },
+    "add": [
+     {
+      "id": "cdc",
+      "t": "worker",
+      "label": "CDC",
+      "sub": "读 WAL",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "在数据库层捕获：只要提交了就一定有事件，不依赖应用代码记得写审计。",
+       "trap": "CDC 本身是单点：要多实例、监控延迟。"
+      }
+     },
+     {
+      "id": "kf",
+      "t": "queue",
+      "label": "Kafka",
+      "sub": "按 payment_intent_id",
+      "x": 3,
+      "y": 2,
+      "info": {
+       "why": "事件带 before/after，不可变；各消费者各取所需。"
+      }
+     },
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3 归档",
+      "sub": "长期保存",
+      "x": 4,
+      "y": 2
+     },
+     {
+      "id": "rc",
+      "t": "worker",
+      "label": "对账 / webhook",
+      "sub": "各自消费",
+      "x": 3,
+      "y": 0
+     }
+    ],
+    "addE": [
+     {
+      "a": "db",
+      "b": "cdc",
+      "lab": "WAL",
+      "hot": true
+     },
+     {
+      "a": "cdc",
+      "b": "kf",
+      "lab": "before/after",
+      "hot": true
+     },
+     {
+      "a": "kf",
+      "b": "aud",
+      "lab": "审计视图",
+      "hot": true
+     },
+     {
+      "a": "kf",
+      "b": "s3",
+      "lab": "定期落盘"
+     },
+     {
+      "a": "kf",
+      "b": "rc"
+     }
+    ],
+    "drop": [
+     "db>aud"
+    ],
+    "note": "选 b：运营库只存当前状态，CDC 从 WAL 捕获每次提交发到 Kafka，审计、对账、webhook 各自消费，S3 长期归档。审计和运营库解耦；CDC 要冗余和监控。"
+   },
+   "follow": {
+    "ask": "CDC 挂了、数据库还在提交，你怎么发现和补救？",
+    "over": [
+     "cdc"
+    ],
+    "overLab": "挂了",
+    "opts": [
+     {
+      "text": "监控 CDC 延迟（WAL 当前位点和已发布位点之差，比如超过 30 秒告警）；用复制槽让数据库保留未读的 WAL，CDC 多实例自动接管后从上次的 LSN 续读，事件不丢",
+      "tier": "great",
+      "why": "复制槽保证不丢，位点差保证能发现；注意 WAL 磁盘要留量。"
+     },
+     {
+      "text": "让应用代码同时写一份审计表兜底",
+      "tier": "bad",
+      "why": "又回到靠应用代码记得写的老问题。"
+     },
+     {
+      "text": "每天比对数据库快照和 Kafka 事件数",
+      "tier": "good",
+      "why": "能发现缺失，但要等一天，补救也靠人工。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cdc": {
+       "sub": "复制槽续读 · lag 告警",
+       "n": "×2"
+      }
+     }
+    },
+    "note": "复制槽保留 WAL、CDC 多实例从 LSN 续读，监控位点差告警。"
+   }
+  },
+  "paysys-08": {
+   "title": "调 Visa 30 秒没响应",
+   "hint": "这笔钱到底扣没扣？现在状态该写成什么、之后谁去查，都要你定。",
+   "nodes": [
+    {
+     "id": "m",
+     "t": "client",
+     "label": "商户",
+     "sub": "等结果",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "sub": "状态 = ?",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "PaymentIntent",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "net",
+     "t": "api",
+     "label": "Visa 网络",
+     "sub": "30 秒无响应",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "银行可能已经扣款，只是响应丢了；也可能根本没收到。",
+      "trap": "超时 ≠ 失败。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "m",
+     "b": "ps",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "net",
+     "lab": "扣款 · 超时",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "写什么？"
+    }
+   ],
+   "after": {
+    "title": "先记意图，超时交给对账",
+    "set": {
+     "db": {
+      "sub": "先写 attempt + reference id",
+      "info": {
+       "why": "调网络之前写下网络名、reference id、要做什么；任何时候崩溃都有记录可查。"
+      }
+     },
+     "ps": {
+      "sub": "超时记为 timeout"
+     }
+    },
+    "add": [
+     {
+      "id": "kf",
+      "t": "queue",
+      "label": "Kafka",
+      "sub": "CDC 超时事件",
+      "x": 2,
+      "y": 2
+     },
+     {
+      "id": "rec",
+      "t": "worker",
+      "label": "对账服务",
+      "sub": "按 ref id 查网络",
+      "x": 3,
+      "y": 2,
+      "info": {
+       "why": "消费超时事件，用 reference id 主动查真实结果，把状态更新到权威结果。",
+       "num": "黑五约 3% 超时，约 300 次查询/s。"
+      }
+     },
+     {
+      "id": "stl",
+      "t": "blob",
+      "label": "清算文件",
+      "sub": "网络每日下发",
+      "x": 4,
+      "y": 2
+     }
+    ],
+    "addE": [
+     {
+      "a": "db",
+      "b": "kf",
+      "lab": "CDC"
+     },
+     {
+      "a": "kf",
+      "b": "rec",
+      "lab": "超时事件",
+      "hot": true
+     },
+     {
+      "a": "rec",
+      "b": "net",
+      "lab": "按 ref id 查",
+      "hot": true
+     },
+     {
+      "a": "stl",
+      "b": "rec",
+      "lab": "批量核对"
+     }
+    ],
+    "eset": {
+     "ps>db": {
+      "lab": "① 先写尝试",
+      "hot": true
+     },
+     "ps>net": {
+      "lab": "② 调用 · 超时",
+      "bad": false
+     }
+    },
+    "note": "选 c：先写尝试记录（带 reference id）再调用；超时是未知状态，CDC 事件驱动对账服务按 ref id 查网络并核对清算文件，自动更新到权威结果。幂等键防重试重复扣款。"
+   },
+   "follow": {
+    "ask": "对账服务查网络时也被限速，积压了怎么办？",
+    "over": [
+     "rec"
+    ],
+    "overLab": "积压",
+    "opts": [
+     {
+      "text": "对账查询有自己的令牌桶配额（比如封顶 300/s，不挤占扣款），按金额和等待时间排优先级；查不完的等清算文件批量确认。积压只延迟状态确认，不会算错钱；超过 SLA 告警",
+      "tier": "great",
+      "why": "配额隔离保住主流程，优先级保住大额，清算文件兜底最终一致。"
+     },
+     {
+      "text": "积压的直接标记失败",
+      "tier": "bad",
+      "why": "可能已扣款，标失败就是钱算错。"
+     },
+     {
+      "text": "给对账服务加实例",
+      "tier": "good",
+      "why": "限速在网络那边，加实例只会撞更多 429。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rec": {
+       "sub": "独立配额 · 按金额优先"
+      }
+     }
+    },
+    "note": "对账用独立配额 + 优先级，查不完的靠清算文件兜底。"
+   }
+  },
+  "paysys-09": {
+   "title": "同事的流程：成功了才写库",
+   "hint": "「数据库里只有真实发生的交易，干净」。点出会出事的那一步。",
+   "bad": [
+    "ps"
+   ],
+   "badWhy": "对：先调网络、后写库。网络已经扣款成功，进程在写库前崩溃（或写库失败），钱扣了而我们没有任何记录，没有 reference id，没人知道要去对账；商户重试时因为没有记录，幂等也失效，会再扣一次。",
+   "alt": {
+    "db": "数据库本身没问题，问题是写它的时机。",
+    "net": "网络按约定扣款了，它没做错。",
+    "m": "商户重试是正常行为。"
+   },
+   "nodes": [
+    {
+     "id": "m",
+     "t": "client",
+     "label": "商户",
+     "sub": "超时会重试",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Transaction Svc",
+     "sub": "先调网络 · 后写库",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "① 和 ② 之间有崩溃窗口。"
+     }
+    },
+    {
+     "id": "net",
+     "t": "api",
+     "label": "支付网络",
+     "sub": "钱已扣",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "成功后才写",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "m",
+     "b": "ps",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "net",
+     "lab": "① 扣款 → 成功",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "② 写库 ✗ 进程崩溃",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "先写后做",
+    "set": {
+     "ps": {
+      "sub": "先写 attempt 再调网络"
+     },
+     "db": {
+      "sub": "attempt：ref id · pending"
+     }
+    },
+    "eset": {
+     "ps>db": {
+      "lab": "① 写 attempt → ③ 更新状态",
+      "bad": false
+     },
+     "ps>net": {
+      "lab": "② 带 reference id 扣款"
+     }
+    },
+    "add": [
+     {
+      "id": "rec",
+      "t": "worker",
+      "label": "对账服务",
+      "sub": "查 pending 的尝试",
+      "x": 3,
+      "y": 2,
+      "info": {
+       "why": "任何时点崩溃都有一条记录指向外部系统，对账能找到并核实。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "db",
+      "b": "rec",
+      "lab": "CDC 事件"
+     },
+     {
+      "a": "rec",
+      "b": "net",
+      "lab": "按 ref id 核实",
+      "dash": true
+     }
+    ],
+    "note": "调网络前先落一条 attempt 记录（网络名、reference id、金额、pending）并触发 CDC，返回后再更新状态。多一次写，但每次尝试都有记录，幂等和对账才有抓手。"
+   },
+   "follow": {
+    "ask": "如果数据库写 attempt 记录这一步本身失败了，你应该继续调网络吗？",
+    "over": [
+     "ps"
+    ],
+    "overLab": "写失败",
+    "opts": [
+     {
+      "text": "不调。没有记录就没法对账和幂等；直接给商户返回可重试的错误（503），商户用同一个幂等键重试是安全的，因为钱还没动",
+      "tier": "great",
+      "why": "失败发生在动钱之前，最安全的选择就是什么都不做。"
+     },
+     {
+      "text": "继续调，调完再补写",
+      "tier": "bad",
+      "why": "又回到原来的崩溃窗口。"
+     },
+     {
+      "text": "先写到本地日志文件，再调网络",
+      "tier": "good",
+      "why": "多了一层记录，但本地文件机器一挂就丢，对账服务也看不到。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ps": {
+       "sub": "写失败 → 不调 · 返回 503"
+      }
+     }
+    },
+    "note": "意图写不进去就不动钱：返回可重试错误，商户带同一个幂等键重试。"
+   }
+  },
+  "paysys-10": {
+   "title": "两种键：Kafka 按支付，数据库按商户",
+   "hint": "点开每个组件看它要保证什么。",
+   "nodes": [
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres 分片",
+     "sub": "按 merchant_id",
+     "n": "×5",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "常见查询是商户看自己的支付、按商户做报表和限额，按 merchant_id 落在一个分片里。"
+     }
+    },
+    {
+     "id": "kf",
+     "t": "queue",
+     "label": "Kafka",
+     "sub": "按 payment_intent_id",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "同一个支付的 created → authorized → captured 必须按顺序处理；不同支付并行。"
+     }
+    },
+    {
+     "id": "rep",
+     "t": "api",
+     "label": "商户报表",
+     "sub": "单分片查询",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "con",
+     "t": "worker",
+     "label": "消费者",
+     "sub": "对账 / webhook",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "ps",
+     "b": "db",
+     "hot": true
+    },
+    {
+     "a": "db",
+     "b": "kf",
+     "lab": "CDC",
+     "hot": true
+    },
+    {
+     "a": "rep",
+     "b": "db",
+     "lab": "WHERE merchant_id = ?"
+    },
+    {
+     "a": "kf",
+     "b": "con",
+     "lab": "同一支付有序",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "统一成一种键会怎样",
+    "set": {
+     "kf": {
+      "info": {
+       "why": "按 payment_intent_id 保证单个支付有序。",
+       "trap": "统一按 merchant_id：大商户黑五的所有事件挤进一个分区，成了热点。"
+      }
+     },
+     "db": {
+      "info": {
+       "why": "按 merchant_id 让商户维度查询落在一片。",
+       "trap": "统一按 payment_intent_id：商户维度的查询要扫所有分片。"
+      }
+     }
+    },
+    "eset": {
+     "db>kf": {
+      "lab": "事件带两个 id"
+     }
+    },
+    "note": "两种键保证两件不同的事：Kafka 保证单个支付有序，数据库让商户查询落在一片。统一成一个就会热点或跨片查询；代价是事件里带上两个 id。"
+   },
+   "follow": {
+    "ask": "一个占 30% 流量的超大商户，你怎么避免它压垮单个分片？",
+    "over": [
+     "db"
+    ],
+    "overLab": "大商户",
+    "opts": [
+     {
+      "text": "给大商户加子分片：键改成 (merchant_id, hash(payment_intent_id) % 8)，把它摊到 8 个子片；商户查询在这 8 片上 scatter-gather，商户级限额计数单独放",
+      "tier": "great",
+      "why": "只对少数大商户付出跨片查询的代价，其它商户不变。"
+     },
+     {
+      "text": "全部改成按 payment_intent_id 分片",
+      "tier": "bad",
+      "why": "为一个商户让所有商户的查询都变成跨片。"
+     },
+     {
+      "text": "给大商户单独一个更大的分片",
+      "tier": "good",
+      "why": "能扛一阵，但单机上限还在，它再涨就没路了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "db": {
+       "sub": "大商户 merchant + hash 子片"
+      }
+     }
+    },
+    "note": "大商户用 (merchant_id, hash % N) 子分片，查询在子片上合并。"
+   }
+  },
+  "paysys-11": {
+   "title": "CDC 事件流要几个分区",
+   "hint": "问号是你要算的数：峰值每秒多少条事件、要几个分区。",
+   "nodes": [
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "sub": "峰值 1 万笔/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "每笔约 4 次状态变更",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "cdc",
+     "t": "worker",
+     "label": "CDC",
+     "sub": "每次变更一条事件",
+     "x": 2,
+     "y": 2
+    },
+    {
+     "id": "kf",
+     "t": "queue",
+     "label": "Kafka",
+     "sub": "每分区约 7,500 条/s",
+     "n": "× ?",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "按 payment_intent_id 分区，保证单个支付内有序。",
+      "cap": "生产环境一个分区约 5,000–10,000 条/s。"
+     }
+    },
+    {
+     "id": "con",
+     "t": "worker",
+     "label": "消费者",
+     "sub": "对账 / 审计",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "1 万笔/s",
+     "hot": true
+    },
+    {
+     "a": "db",
+     "b": "cdc",
+     "lab": "WAL"
+    },
+    {
+     "a": "cdc",
+     "b": "kf",
+     "lab": "? 条/s",
+     "hot": true
+    },
+    {
+     "a": "kf",
+     "b": "con"
+    }
+   ],
+   "after": {
+    "title": "事件数是交易数的倍数",
+    "set": {
+     "kf": {
+      "n": "×12",
+      "sub": "最少 6 · 留 2 倍 · RF=3",
+      "info": {
+       "why": "4 万 ÷ 7,500 ≈ 5.3 → 至少 6 个；黑五可能超预估、消费者要追积压，取 2 倍 = 12 个；replication factor 3 容错。",
+       "trap": "后期加分区会改变 key 的落点，影响顺序，所以一开始就多留。"
+      }
+     }
+    },
+    "eset": {
+     "cdc>kf": {
+      "lab": "1 万 × 4 = 4 万条/s"
+     }
+    },
+    "note": "1 万 × 4 = 4 万条/s；÷ 7,500 ≈ 5.3 → 至少 6 个分区，留 2 倍取 12 个。别用 TPS 直接估 Kafka。"
+   },
+   "follow": {
+    "ask": "分区数一旦建好后想翻倍，对同一个 payment_intent 的顺序有什么风险？",
+    "over": [
+     "kf"
+    ],
+    "overLab": "扩分区",
+    "opts": [
+     {
+      "text": "hash(key) % N 变了：同一个支付的新事件可能落到新分区，而旧事件还在旧分区没消费完，消费者会先看到 captured 再看到 authorized。所以一开始按未来峰值多建；真要扩就先排空旧分区再切，或新建 topic 迁移",
+      "tier": "great",
+      "why": "说清了乱序的机制和两种安全的扩法。"
+     },
+     {
+      "text": "没风险，Kafka 会自动搬迁旧数据",
+      "tier": "bad",
+      "why": "Kafka 加分区不会重新分配已有消息。"
+     },
+     {
+      "text": "消费者按时间戳重排就行",
+      "tier": "good",
+      "why": "能缓解，但跨分区按时间戳重排要等待窗口，也不一定可靠。"
+     }
+    ],
+    "after": {
+     "set": {
+      "kf": {
+       "sub": "按未来峰值建 · 扩容先排空"
+      }
+     }
+    },
+    "note": "扩分区会让同一个 key 换分区导致乱序：一开始多建，扩时先排空或迁新 topic。"
+   }
+  },
+  "paysys-12": {
+   "title": "支付网络连接数",
+   "hint": "每条连接限速 2,500 笔/s，超出直接拒。问号是要开几条连接。",
+   "nodes": [
+    {
+     "id": "m",
+     "t": "client",
+     "label": "商户",
+     "sub": "新支付 1 万/s",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "黑五峰值。",
+      "num": "超时重试约占新支付的 30%，约 3,000/s。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "sub": "每次重试都重调网络",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "rec",
+     "t": "worker",
+     "label": "对账查询",
+     "sub": "约 300 次/s",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "超时对账也占连接配额。"
+     }
+    },
+    {
+     "id": "net",
+     "t": "api",
+     "label": "支付网络",
+     "sub": "每条 2,500 笔/s",
+     "n": "× ?",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "外部系统，合同限速。",
+      "trap": "硬配额：我们这边加机器没用。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "m",
+     "b": "ps",
+     "lab": "新支付 + 重试",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "net",
+     "lab": "? 笔/s",
+     "hot": true
+    },
+    {
+     "a": "rec",
+     "b": "net",
+     "lab": "占配额"
+    }
+   ],
+   "after": {
+    "title": "幂等键还能省一条连接",
+    "add": [
+     {
+      "id": "idem",
+      "t": "cache",
+      "label": "幂等键",
+      "sub": "95% 重试直接返回",
+      "x": 1,
+      "y": 0,
+      "info": {
+       "why": "重试 3,000/s → 只剩 150/s 真去调网络，同时防重复扣款。"
+      }
+     },
+     {
+      "id": "tb",
+      "t": "rl",
+      "label": "出站令牌桶",
+      "sub": "不把重试风暴砸给网络",
+      "x": 3,
+      "y": 0
+     }
+    ],
+    "addE": [
+     {
+      "a": "ps",
+      "b": "idem",
+      "lab": "重试先查"
+     },
+     {
+      "a": "ps",
+      "b": "tb"
+     }
+    ],
+    "set": {
+     "net": {
+      "n": "×5",
+      "sub": "不做幂等要 6 条",
+      "info": {
+       "why": "不做幂等：1 万 + 3,000 + 300 = 1.33 万/s ÷ 2,500 = 5.3 → 6 条；做了幂等：1 万 + 150 + 300 ≈ 1.045 万/s → 4.2 → 5 条，省一条约 $5K/月。",
+       "trap": "合同只签了 2 条：要提前谈，或接第二家 acquirer。"
+      }
+     }
+    },
+    "eset": {
+     "ps>net": {
+      "lab": "约 1.045 万笔/s"
+     }
+    },
+    "note": "不做幂等 1.33 万/s → 6 条；做幂等 1.045 万/s → 5 条。外部配额是硬上限：提前谈或接第二家 acquirer，出站加令牌桶，对账查询也要限速。"
+   },
+   "follow": {
+    "ask": "如果两家 acquirer 的费率不同，你的路由策略怎么设计？",
+    "over": [
+     "net"
+    ],
+    "overLab": "两家",
+    "opts": [
+     {
+      "text": "路由器按成本优先：便宜那家用到配额的约 80%，溢出和故障时切到另一家；再按卡组织、地区和授权成功率加权，成功率掉了就降权",
+      "tier": "great",
+      "why": "省钱的同时留了余量和故障切换；只看费率会忽略授权失败的损失。"
+     },
+     {
+      "text": "全部走便宜那家",
+      "tier": "bad",
+      "why": "它的连接配额不够，黑五会被拒；挂了也没有备份。"
+     },
+     {
+      "text": "两家各一半轮询",
+      "tier": "good",
+      "why": "有了冗余，但白白多付贵那家的费率。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "rt",
+       "t": "lb",
+       "label": "acquirer 路由",
+       "sub": "成本优先 · 溢出切换",
+       "x": 3,
+       "y": 2
+      }
+     ],
+     "addE": [
+      {
+       "a": "ps",
+       "b": "rt"
+      },
+      {
+       "a": "rt",
+       "b": "net",
+       "lab": "两家"
+      }
+     ]
+    },
+    "note": "成本优先 + 配额 80% 溢出 + 按成功率加权，两家互为故障切换。"
+   }
+  },
+  "paysys-14": {
+   "title": "改状态 + 写记录",
+   "hint": "两步数据库操作，要么都成功、要么都失败。",
+   "nodes": [
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Payment Service",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "PaymentIntent + attempt",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "状态改成 authorized，同时写一条 attempt 记录。",
+      "trap": "只成功一半：状态改了没记录，或有记录状态没变。"
+     }
+    },
+    {
+     "id": "net",
+     "t": "api",
+     "label": "支付网络",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "ps",
+     "b": "db",
+     "lab": "改状态 + 写记录",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "net",
+     "lab": "扣款"
+    }
+   ],
+   "after": {
+    "title": "放进同一个事务",
+    "set": {
+     "db": {
+      "sub": "BEGIN … COMMIT 一起提交"
+     }
+    },
+    "eset": {
+     "ps>db": {
+      "lab": "同一事务：全成或全回滚"
+     }
+    },
+    "note": "选 c：原子性。状态更新和 attempt 记录在同一个事务里，要么一起提交要么一起回滚。"
+   },
+   "follow": {
+    "ask": "只靠单库事务，能保证「库里的状态」和「外部网络的扣款」原子吗？",
+    "over": [
+     "net"
+    ],
+    "overLab": "外部",
+    "opts": [
+     {
+      "text": "不能：外部网络不在我们的事务里。靠先写意图（带 reference id）+ 幂等键 + 对账做到最终一致",
+      "tier": "great",
+      "why": "认清事务边界，用意图记录和对账代替跨系统原子性。"
+     },
+     {
+      "text": "能，把网络调用放在事务里面就行",
+      "tier": "bad",
+      "why": "事务回滚撤不回已经扣掉的钱，还会长时间占着锁。"
+     },
+     {
+      "text": "用两阶段提交和支付网络协调",
+      "tier": "good",
+      "why": "理论上可以，但外部网络不支持 XA，现实里做不到。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "rec",
+       "t": "worker",
+       "label": "对账服务",
+       "sub": "最终一致",
+       "x": 3,
+       "y": 2
+      }
+     ],
+     "addE": [
+      {
+       "a": "db",
+       "b": "rec",
+       "lab": "意图记录"
+      },
+      {
+       "a": "rec",
+       "b": "net",
+       "lab": "核实",
+       "dash": true
+      }
+     ]
+    },
+    "note": "跨系统没有原子性：意图记录 + 幂等 + 对账，做到最终一致。"
+   }
+  }
+ }
+}

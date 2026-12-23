@@ -1,0 +1,428 @@
+{
+"chapter": "sd__problem-breakdowns__notification-system",
+"q": {
+"ns-04": {
+ "title": "两种发送：单发和 campaign",
+ "hint": "调用方都是内部服务，用 API key 认证。答完题会把接口的形状补上。",
+ "nodes": [
+  {"id": "login", "t": "client", "label": "登录服务", "sub": "发一条验证码", "x": 0, "y": 0, "info": {"why": "对延迟极敏感：5 秒内要送到。", "num": "平时约 20 条/秒。"}},
+  {"id": "mkt", "t": "client", "label": "市场部后台", "sub": "给一群人发", "x": 0, "y": 2, "info": {"why": "一次给一个 segment 发，可能是 100 万人，可以定时。", "num": "平时 campaign 约 500 条/秒。"}},
+  {"id": "ns", "t": "api", "label": "通知服务", "sub": "API key 鉴权", "x": 2, "y": 1, "info": {"why": "统一入口：接收、校验、分流。", "cap": "单实例约 2,000 次/秒，无状态。"}},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "通知 / campaign", "x": 4, "y": 0, "info": {"why": "记录每条通知和每个 campaign 的状态。"}},
+  {"id": "q", "t": "queue", "label": "投递队列", "sub": "交给 worker", "x": 4, "y": 2, "info": {"why": "真正的发送在后台异步进行。"}}
+ ],
+ "edges": [
+  {"a": "login", "b": "ns", "lab": "单发", "hot": true, "info": "要带哪些字段？谁决定它急不急？"},
+  {"a": "mkt", "b": "ns", "lab": "群发", "hot": true, "info": "创建的时候，消息其实还没发。"},
+  {"a": "ns", "b": "pg", "lab": "记一行"},
+  {"a": "ns", "b": "q", "lab": "入队", "hot": true}
+ ],
+ "after": {
+  "title": "接口补上之后",
+  "eset": {
+   "login>ns": {"lab": "POST /notifications", "info": "{userId, channel, priority: high|standard, content, scheduledAt?}；priority 由调用方声明，只有它知道这条消息是否对延迟敏感。"},
+   "mkt>ns": {"lab": "POST /campaigns → 202 {id}", "info": "{segmentId, channel, priority, templateId, scheduledAt?}；真正的发送在以后，创建时没有结果可报，所以返回 202 Accepted。"}
+  },
+  "set": {"ns": {"sub": "按 priority 分流"}},
+  "note": "POST /notifications 带 priority；POST /campaigns 返回 202 + id。两个接口都要补 idempotency key，调用方超时重试才不会重复创建。"
+ },
+ "follow": {
+  "ask": "campaign 的 idempotency key 丢了会发生什么？",
+  "over": ["mkt"],
+  "overLab": "重试",
+  "opts": [
+   {"text": "调用方超时重试时会建出第二个 campaign，100 万人各收两条。key 要由调用方先持久化再发请求，服务端在 campaigns 表上建唯一索引，重复请求返回原来的 id", "tier": "great", "why": "说清后果的规模（整个 segment 重复），再给出两端的做法：调用方存 key、服务端唯一约束。"},
+   {"text": "没关系，worker 那边会按通知 id 去重", "tier": "bad", "why": "第二个 campaign 有新的 campaignId，派生出的通知 id 也全是新的，worker 认不出来。"},
+   {"text": "服务端按 (segmentId, templateId) 去重", "tier": "good", "why": "能挡住一部分，但市场部可能真的想对同一群人再发一次同样的模板。"}
+  ],
+  "after": {"set": {"pg": {"sub": "UNIQUE(idempotency_key)"}}},
+  "note": "调用方先存 key 再请求；campaigns 表对 idempotency_key 建唯一索引，重试拿回同一个 id。"
+ }
+},
+"ns-05": {
+ "title": "第一版：同步调 provider + 单机 cron",
+ "hint": "至少有三处会出事。点出你认为有问题的组件。",
+ "nodes": [
+  {"id": "login", "t": "client", "label": "登录服务", "sub": "等 200 OK", "x": 0, "y": 0, "info": {"why": "它在等验证码发出去才返回给用户。"}},
+  {"id": "ns", "t": "api", "label": "通知服务", "sub": "同步调 provider", "x": 2, "y": 0, "info": {"why": "写 PENDING → 调 provider → 改 SENT → 返回 200。", "trap": "写完行、调 provider 前崩溃，这条通知就悄悄丢了。"}},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "PENDING / SENT", "x": 4, "y": 1, "info": {"why": "记状态没问题，问题在谁、什么时候去推进它。"}},
+  {"id": "tw", "t": "api", "label": "Twilio / SES", "sub": "p99 1 秒，偶尔 30 秒", "x": 4, "y": 0, "info": {"why": "第三方服务商，延迟和故障我们控制不了。"}},
+  {"id": "cron", "t": "worker", "label": "cron 单机", "sub": "每分钟 · 逐个循环", "x": 0, "y": 2, "info": {"why": "读出 segment 里的所有用户，一个循环逐个走同一条发送路径。", "trap": "100 万次 provider 调用全在一台机器上；挂了不知道发到哪。"}}
+ ],
+ "edges": [
+  {"a": "login", "b": "ns", "lab": "同步等结果", "hot": true},
+  {"a": "ns", "b": "tw", "lab": "同步调用 1–30 s", "hot": true, "bad": true, "info": "Twilio 慢，登录服务就跟着慢甚至超时。"},
+  {"a": "ns", "b": "pg", "lab": "PENDING → SENT"},
+  {"a": "cron", "b": "ns", "lab": "100 万次循环", "hot": true, "bad": true, "info": "campaign 和验证码走同一条路，验证码排在后面。"}
+ ],
+ "walk": [
+  {"at": "cron", "ms": 0, "note": "9:00 cron 开始循环 100 万个用户"},
+  {"at": "login", "ms": 2000, "note": "2 秒后，有人登录要验证码"},
+  {"at": "ns", "ms": 30, "note": "进到同一个服务，和 campaign 抢同一批线程"},
+  {"at": "tw", "ms": 30000, "note": "Twilio 这会儿 p99 30 秒，请求一直挂着"},
+  {"at": "login", "ms": 30, "note": "登录服务超时，用户以为登录坏了"}
+ ],
+ "bad": ["ns", "cron"],
+ "badWhy": "对：①同步调 provider：调用方被拖慢，崩溃在调用前就丢通知；②campaign 和验证码共用一条路径，验证码被淹没；③单机 cron 循环 100 万次：单点、挂了没法断点续传。",
+ "alt": {"pg": "记 PENDING / SENT 的状态表本身没问题。问题在谁同步等 provider、谁在单机上循环。", "tw": "Twilio 慢是外部事实，我们改不了它。问题是谁在同步等它？", "login": "登录服务只是受害者。"},
+ "after": {
+  "title": "异步投递 + 优先级分流 + 分片 fan-out",
+  "set": {
+   "ns": {"sub": "入队即返回 202"},
+   "cron": {"label": "Fan-out ×N", "sub": "分片并行 · 记进度", "info": {"why": "segment 切成分片，多台并行入队，每片的进度持久化，挂了从断点续。"}},
+   "tw": {"x": 4, "y": 3},
+   "pg": {"y": 0, "sub": "结果表"}
+  },
+  "add": [
+   {"id": "qh", "t": "queue", "label": "高优先队列", "sub": "验证码", "x": 3, "y": 1, "info": {"why": "验证码不和 campaign 排同一个队。"}},
+   {"id": "qs", "t": "queue", "label": "标准队列", "sub": "campaign", "x": 2, "y": 2},
+   {"id": "w", "t": "worker", "label": "投递 Worker", "sub": "退避重试 + DLQ", "x": 4, "y": 2, "info": {"why": "调 provider、写结果、失败按指数退避重试。"}}
+  ],
+  "drop": ["ns>tw", "cron>ns"],
+  "addE": [
+   {"a": "ns", "b": "qh", "lab": "202，异步", "hot": true},
+   {"a": "cron", "b": "qs", "lab": "分片入队"},
+   {"a": "qh", "b": "w", "hot": true},
+   {"a": "qs", "b": "w"},
+   {"a": "w", "b": "tw", "lab": "异步调用", "hot": true}
+  ],
+  "eset": {"login>ns": {"lab": "拿到 202 立刻返回"}, "ns>pg": {"lab": "记录"}},
+  "note": "接受路径只入队、返回 202；验证码和 campaign 分队列；campaign 由多台 fan-out 分片并行、持久化进度。"
+ },
+ "follow": {
+  "ask": "cron 每分钟一次对定时通知的粒度够吗？什么场景它不够？",
+  "over": ["cron"],
+  "overLab": "粒度",
+  "opts": [
+   {"text": "campaign 准点到分钟够了；但「下午 3:00:00 准时提醒」或按用户时区早上 9 点发给几百万人时不够：改成按时间桶存定时任务，由多个调度 worker 分片扫描，临近的再放进延迟队列", "tier": "great", "why": "分清哪些场景分钟粒度就行、哪些不行，并去掉单机 cron 这个单点。"},
+   {"text": "够了，把 cron 改成每秒跑一次就行", "tier": "bad", "why": "单机每秒扫一次全表，压力大且仍是单点，挂了定时通知全部延误。"},
+   {"text": "所有定时通知都直接用 SQS 的延迟消息", "tier": "good", "why": "精确，但 SQS 延迟最多 15 分钟，提前几天预约的放不进去。"}
+  ],
+  "after": {"set": {"cron": {"sub": "时间桶 + 延迟队列"}}},
+  "note": "campaign 分钟粒度够；精确到秒、按时区发的定时通知用时间桶 + 分片调度 + 延迟队列。"
+ }
+},
+"ns-06": {
+ "title": "接受了就不能丢",
+ "hint": "现在 Notification 服务同步调 provider。看看它在哪一刻崩溃会丢通知。",
+ "nodes": [
+  {"id": "login", "t": "client", "label": "登录服务", "sub": "提交验证码", "x": 0, "y": 1},
+  {"id": "ns", "t": "api", "label": "通知服务", "sub": "同步调 provider", "x": 1, "y": 1, "info": {"why": "收到请求就自己去调 provider。", "trap": "重试在进程内存里：部署或崩溃就没了，实际是「最多一次」。"}},
+  {"id": "tw", "t": "api", "label": "Twilio", "sub": "偶尔慢 / 失败", "x": 4, "y": 1, "info": {"why": "第三方，p99 平时约 1 秒。"}},
+  {"id": "pg", "t": "db", "label": "Postgres", "sub": "结果表", "x": 2, "y": 3}
+ ],
+ "edges": [
+  {"a": "login", "b": "ns", "lab": "等结果", "hot": true},
+  {"a": "ns", "b": "tw", "lab": "同步调用 + 原地重试", "hot": true, "bad": true, "info": "provider 故障时，调用方的连接一直被占着。"},
+  {"a": "ns", "b": "pg", "lab": "写结果"}
+ ],
+ "walk": [
+  {"at": "login", "ms": 0, "note": "登录服务提交一条验证码"},
+  {"at": "ns", "ms": 20, "note": "Notification 服务收到"},
+  {"at": "tw", "ms": 1000, "note": "调 Twilio，约 1 秒"},
+  {"at": "ns", "ms": 0, "note": "这时恰好在部署，进程被杀：这条通知没有任何地方记得要重试"}
+ ],
+ "after": {
+  "title": "先进持久队列，再返回 202",
+  "add": [
+   {"id": "sqs", "t": "queue", "label": "SQS", "sub": "持久 · 可见性超时", "x": 2, "y": 1, "info": {"why": "队列确认写入后才返回 202，之后谁崩溃消息都还在。", "trap": "至少一次 = 会重复，下一步要去重；消费是破坏性的，不能回放。"}},
+   {"id": "w", "t": "worker", "label": "投递 Worker", "sub": "成功后才删消息", "x": 3, "y": 2, "info": {"why": "取消息（对别人隐藏一个 visibility timeout）→ 查偏好 → 调 provider → 写结果 → 删除消息。worker 死了，超时后别人接手。"}},
+   {"id": "dlq", "t": "queue", "label": "死信队列", "sub": "多次失败", "x": 4, "y": 3, "info": {"why": "指数退避重试几次仍失败就进 DLQ，人工或定时重放。"}}
+  ],
+  "drop": ["ns>tw", "ns>pg"],
+  "addE": [
+   {"a": "ns", "b": "sqs", "lab": "发布 → 确认后 202", "hot": true},
+   {"a": "sqs", "b": "w", "lab": "取消息", "hot": true},
+   {"a": "w", "b": "tw", "lab": "调 provider", "hot": true},
+   {"a": "w", "b": "pg", "lab": "写结果"},
+   {"a": "w", "b": "dlq", "lab": "重试多次仍失败"}
+  ],
+  "set": {"ns": {"sub": "只发布到队列"}},
+  "eset": {"login>ns": {"lab": "约 20 ms 拿到 202"}},
+  "note": "接受路径只有一次写队列；worker 处理完才删消息，崩溃自动重投，失败退避重试 + DLQ。不先写库再发队列（双写）。代价是会重复，要去重。"
+ },
+ "follow": {
+  "ask": "为什么这里选 SQS 而不是 Kafka？什么时候你会改选 Kafka？",
+  "over": ["sqs"],
+  "overLab": "选型",
+  "opts": [
+   {"text": "这是工作队列：要逐条确认、可见性超时、单条重试、DLQ、延迟消息，SQS 都自带，也不用管分区。要回放历史、多个下游各自消费、按 key 保序或吞吐极高时才换 Kafka", "tier": "great", "why": "按语义选：逐条确认的任务分发 vs 可回放的日志；说清换 Kafka 的触发条件。"},
+   {"text": "SQS 会丢消息，Kafka 不会", "tier": "bad", "why": "两者都是多副本持久化，不丢消息不是它们的区别。"},
+   {"text": "Kafka 吞吐更高，所以应该一开始就用 Kafka", "tier": "good", "why": "吞吐确实高，但单条重试、DLQ、延迟都要自己做，这个场景用不上它的长处。"}
+  ],
+  "after": {"set": {"sqs": {"sub": "逐条确认 + DLQ + 延迟"}}},
+  "note": "工作队列选 SQS（逐条确认、DLQ、延迟自带）；要回放、多消费者、按 key 保序时再上 Kafka。"
+ }
+},
+"ns-07": {
+ "title": "9 点的 100 万人 campaign，和一条验证码",
+ "hint": "100 万条瞬间进了队列，provider 总共只给 5,000 条/秒。验证码要 5 秒内送到。",
+ "nodes": [
+  {"id": "mkt", "t": "client", "label": "市场部", "sub": "100 万条 campaign", "x": 0, "y": 0},
+  {"id": "login", "t": "client", "label": "登录服务", "sub": "几秒后一条验证码", "x": 0, "y": 2, "info": {"why": "必须 5 秒内送到。"}},
+  {"id": "q", "t": "queue", "label": "共用队列", "sub": "积压 100 万", "x": 1, "y": 1, "info": {"why": "所有通知排在一个队里，先进先出。", "trap": "验证码排在 100 万条后面。"}},
+  {"id": "w", "t": "worker", "label": "投递 Worker", "sub": "共用一批", "x": 3, "y": 1, "info": {"why": "处理什么就看队列给什么。"}},
+  {"id": "tw", "t": "api", "label": "Provider", "sub": "总配额 5,000/s", "x": 4, "y": 2, "info": {"why": "超出配额返回 429 限流。", "trap": "加 worker 突破不了这个配额。"}}
+ ],
+ "edges": [
+  {"a": "mkt", "b": "q", "lab": "瞬间塞进 100 万", "hot": true},
+  {"a": "login", "b": "q", "lab": "排在队尾", "hot": true, "bad": true, "info": "验证码要等多久才轮到？"},
+  {"a": "q", "b": "w", "lab": "先进先出", "hot": true},
+  {"a": "w", "b": "tw", "lab": "5,000/s 跑满", "hot": true}
+ ],
+ "after": {
+  "title": "队列、worker、配额三层隔离",
+  "drop": ["q"],
+  "add": [
+   {"id": "qh", "t": "queue", "label": "高优先队列", "sub": "验证码 · 告警", "x": 1, "y": 2, "info": {"why": "验证码不再排在 campaign 后面。"}},
+   {"id": "qs", "t": "queue", "label": "标准队列", "sub": "campaign", "x": 1, "y": 0},
+   {"id": "wh", "t": "worker", "label": "高优先池", "sub": "独立 worker", "x": 2, "y": 3, "info": {"why": "算力隔离：慢调用占不到它。", "trap": "平时大部分空闲，这是代价。"}},
+   {"id": "tb", "t": "rl", "label": "Redis 令牌桶", "sub": "高优先留 500/s", "x": 3, "y": 2, "info": {"why": "配额分档：5,000/s 里给高优先留 500，标准最多 4,500，积压再多也碰不到那 500。"}}
+  ],
+  "set": {"w": {"label": "标准池", "sub": "最多 4,500/s", "x": 3, "y": 0}, "tw": {"x": 4, "y": 1}},
+  "addE": [
+   {"a": "mkt", "b": "qs", "lab": "100 万条"},
+   {"a": "login", "b": "qh", "lab": "单独排队", "hot": true},
+   {"a": "qs", "b": "w"},
+   {"a": "qh", "b": "wh", "hot": true},
+   {"a": "wh", "b": "tb", "lab": "拿令牌", "hot": true},
+   {"a": "w", "b": "tb", "lab": "最多 4,500/s"},
+   {"a": "tb", "b": "tw", "lab": "5,000/s", "hot": true}
+  ],
+  "walk": [
+   {"at": "login", "ms": 0, "note": "campaign 正在发，登录服务提交验证码"},
+   {"at": "qh", "ms": 20, "note": "进高优先队列，前面没人"},
+   {"at": "wh", "ms": 10, "note": "高优先池立刻取到"},
+   {"at": "tb", "ms": 1, "note": "从预留的 500/s 里拿到令牌"},
+   {"at": "tw", "ms": 1000, "note": "调 provider 约 1 秒，总共约 1 秒送达（单队列下要排约 200 秒）"}
+  ],
+  "note": "高优先和标准各有队列和 worker 池，再用令牌桶给高优先预留配额：验证码约 1 秒送达。只拆队列不够，配额和 worker 还是共享的。"
+ },
+ "follow": {
+  "ask": "provider 本身变慢（p99 从 1 秒变成 30 秒）时，高优先级怎么继续保持 5 秒？",
+  "over": ["tw"],
+  "overLab": "变慢",
+  "opts": [
+   {"text": "高优先池给每个调用设短超时（约 2 秒）+ 断路器；失败率一高就把验证码切到备用供应商（或改走邮件/语音），标准流量先不切", "tier": "great", "why": "慢的 provider 再隔离也救不了，只能快速失败并换路；备用渠道的成本只花在高优先上。"},
+   {"text": "给高优先池再加 10 倍 worker", "tier": "bad", "why": "每条都要等 30 秒，worker 再多也达不到 5 秒。"},
+   {"text": "把超时调到 60 秒，确保不失败", "tier": "good", "why": "调用不报错了，但验证码 30 秒才到，已经违约。"}
+  ],
+  "after": {
+   "add": [{"id": "bk", "t": "api", "label": "备用供应商", "sub": "只给高优先", "x": 4, "y": 3, "info": {"why": "主 provider 断路器打开时，验证码走这里。"}}],
+   "addE": [{"a": "tb", "b": "bk", "lab": "断路器打开 → 切换", "dash": true}]
+  },
+  "note": "短超时 + 断路器，失败率高时验证码切备用供应商；标准流量不切。"
+ }
+},
+"ns-08": {
+ "title": "至少一次 = 会重复",
+ "hint": "两种重复：worker 发完还没删消息就死了；调用方超时又重发了一次。",
+ "nodes": [
+  {"id": "caller", "t": "client", "label": "调用方", "sub": "超时后重发", "x": 0, "y": 1, "info": {"why": "没收到响应，就带同一个 idempotency key 再发一次。"}},
+  {"id": "q", "t": "queue", "label": "SQS", "sub": "超时重新投递", "x": 1, "y": 1, "info": {"why": "消息没被删除，可见性超时后会重新出现。"}},
+  {"id": "w1", "t": "worker", "label": "Worker #1", "sub": "发完、删除前崩溃", "x": 2, "y": 0, "info": {"why": "Twilio 已经接受了，但它没来得及删消息。"}},
+  {"id": "w2", "t": "worker", "label": "Worker #2", "sub": "接手又发一次", "x": 2, "y": 2, "info": {"why": "它不知道这条已经发过。"}},
+  {"id": "tw", "t": "api", "label": "Twilio", "x": 3, "y": 1},
+  {"id": "user", "t": "client", "label": "用户手机", "sub": "收到 2 条", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "caller", "b": "q", "lab": "入队（可能两次）", "hot": true},
+  {"a": "q", "b": "w1"},
+  {"a": "q", "b": "w2", "lab": "重新投递", "hot": true},
+  {"a": "w1", "b": "tw", "lab": "已发"},
+  {"a": "w2", "b": "tw", "lab": "又发", "hot": true, "bad": true},
+  {"a": "tw", "b": "user", "lab": "×2", "hot": true}
+ ],
+ "after": {
+  "title": "发送前检查，provider 确认后才记录",
+  "add": [
+   {"id": "rd", "t": "cache", "label": "Redis", "sub": "sent:{id} · 48h", "x": 3, "y": 3, "info": {"why": "前面挡一层：存在就说明发过。", "num": "TTL 48 小时，覆盖 DLQ 重放的时间。", "trap": "顺序不能反：先 SET NX 再发，worker 发之前死掉，锁还在，后面的重投全被丢弃 → 变成最多一次。"}},
+   {"id": "pg", "t": "db", "label": "结果表", "sub": "权威来源", "x": 1, "y": 3, "info": {"why": "Redis 挂了就回落查这里。"}}
+  ],
+  "addE": [
+   {"a": "w2", "b": "rd", "lab": "① 发前 GET · ③ 成功后 SET", "hot": true},
+   {"a": "w2", "b": "pg", "lab": "写结果"}
+  ],
+  "set": {"w2": {"sub": "GET 到 sent → 丢弃"}, "user": {"sub": "收到 1 条"}, "caller": {"sub": "id 由 idempotency key 派生"}},
+  "eset": {"w2>tw": {"lab": "② 没标记才发", "bad": false}, "tw>user": {"lab": "×1"}},
+  "note": "稳定 id（idempotency key 派生，campaign 用 campaignId:userId）；发前查 sent:{id}，provider 接受后才写标记。剩下的窗口：发完、写标记前死掉会重复一次，我们接受。"
+ },
+ "follow": {
+  "ask": "Redis 和结果表都挂了，你是发还是不发？为什么？",
+  "over": ["rd", "pg"],
+  "overLab": "都挂了",
+  "opts": [
+   {"text": "发。承诺的是至少一次：宁可重复一条，也不能丢验证码。同时监控「跳过去重检查」的比例，超阈值告警", "tier": "great", "why": "按语义取舍：重复是小麻烦，丢一条验证码是登录失败。监控让降级可见。"},
+   {"text": "不发，等去重服务恢复再说", "tier": "bad", "why": "把至少一次变成了最多一次，验证码全部延误。"},
+   {"text": "验证码发，营销通知先停", "tier": "good", "why": "按类型区分也说得通，但营销消息停在队列里，恢复后会一次涌出来，要同时考虑过期。"}
+  ],
+  "after": {"set": {"rd": {"sub": "挂了 → 直接发 + 监控"}}},
+  "note": "都挂了就发：至少一次优先，监控跳过检查的比例。"
+ }
+},
+"ns-09": {
+ "title": "Twilio 的 p99 涨到 30 秒",
+ "hint": "200 个 worker 共用，35 秒超时，失败原地再试 3 次。找出出问题的那一层。",
+ "nodes": [
+  {"id": "qh", "t": "queue", "label": "高优先队列", "sub": "验证码", "x": 0, "y": 0},
+  {"id": "qs", "t": "queue", "label": "标准队列", "sub": "campaign", "x": 0, "y": 2},
+  {"id": "w", "t": "worker", "label": "共用 Worker", "sub": "35 s 超时 · 原地重试 3 次", "n": "×200", "x": 2, "y": 1, "info": {"why": "一条一条调 provider。", "num": "每个卡住的调用占一个 worker 30 秒：200 ÷ 30 ≈ 7 条/秒。", "trap": "原地重试 3 次，又把压力放大 3 倍；验证码和 campaign 一起被卡住。"}},
+  {"id": "tw", "t": "api", "label": "Twilio", "sub": "p99 30 秒", "x": 4, "y": 1, "info": {"why": "平时 p99 不到 1 秒，现在变成 30 秒。"}}
+ ],
+ "edges": [
+  {"a": "qh", "b": "w", "lab": "验证码也在等", "hot": true},
+  {"a": "qs", "b": "w"},
+  {"a": "w", "b": "tw", "lab": "全部卡住 ~7 条/s", "hot": true, "bad": true, "info": "吞吐从几千/秒掉到个位数。"}
+ ],
+ "bad": ["w"],
+ "badWhy": "对：200 个 worker 每个被一次 30 秒的调用占住，吞吐只剩约 7 条/秒；原地重试放大 3 倍；高优先和标准共用，验证码一起卡死。",
+ "alt": {"tw": "Twilio 变慢是外部事实，我们控制不了。问题在我们怎么对待一个变慢的依赖。", "qh": "队列已经分开了，但它们后面接的是谁？", "qs": "队列本身没问题，积压是结果不是原因。"},
+ "after": {
+  "title": "断路器 + 舱壁 + 备用通道",
+  "set": {"w": {"label": "标准池", "sub": "在飞上限 · 退避重试", "n": "×150", "x": 2, "y": 2}},
+  "add": [
+   {"id": "wh", "t": "worker", "label": "高优先池", "sub": "独立 · 短超时", "n": "×50", "x": 2, "y": 0, "info": {"why": "验证码不和 campaign 抢 worker。"}},
+   {"id": "cb", "t": "rl", "label": "断路器 + 舱壁", "sub": "按 provider", "x": 3, "y": 1, "info": {"why": "断路器：失败/超时率超阈值就打开，调用立刻失败而不是等 30 秒。舱壁：信号量限制同时在飞的 provider 调用数，一个坏 provider 占不满所有 worker。"}},
+   {"id": "bk", "t": "api", "label": "备用供应商", "sub": "只给验证码", "x": 4, "y": 3}
+  ],
+  "drop": ["qh>w", "w>tw"],
+  "addE": [
+   {"a": "qh", "b": "wh", "hot": true},
+   {"a": "wh", "b": "cb", "hot": true},
+   {"a": "w", "b": "cb", "lab": "退避 + 抖动"},
+   {"a": "cb", "b": "tw", "lab": "打开 → 快速失败", "hot": true},
+   {"a": "cb", "b": "bk", "lab": "验证码切换", "hot": true}
+  ],
+  "note": "断路器让调用快速失败、舱壁限制在飞调用；验证码有独立池和备用供应商；重试用指数退避 + 抖动，不原地重试。"
+ },
+ "follow": {
+  "ask": "断路器打开后，被挡下的标准通知怎么办——丢掉还是排队？",
+  "over": ["qs"],
+  "overLab": "挡下的",
+  "opts": [
+   {"text": "排队：留在标准队列里不消费（或带延迟放回），断路器半开时按限速慢慢排空；营销消息设过期时间，超时的进 DLQ 而不是很晚才发", "tier": "great", "why": "不丢、不打爆刚恢复的 provider，也避免「早上的促销晚上才到」。"},
+   {"text": "直接丢掉，营销消息不重要", "tier": "bad", "why": "违背接受即不丢的承诺，市场部也无法知道谁没收到。"},
+   {"text": "排队，断路器一关就全速补发", "tier": "good", "why": "不丢，但积压瞬间涌出可能把刚恢复的 provider 再次打挂。"}
+  ],
+  "after": {"set": {"qs": {"sub": "积压等待 · 过期进 DLQ"}}},
+  "note": "挡下的标准通知留在队列，半开时限速排空；过期的营销消息进 DLQ。"
+ }
+},
+"ns-11": {
+ "title": "联系方式从哪来",
+ "hint": "邮箱、手机号、推送都要知道「发到哪」。哪一种没法从用户服务同步？",
+ "nodes": [
+  {"id": "us", "t": "api", "label": "产品用户服务", "sub": "邮箱 · 手机号", "x": 0, "y": 0, "info": {"why": "用户资料的权威来源，联系方式稳定。"}},
+  {"id": "app", "t": "client", "label": "手机 App", "x": 0, "y": 2, "info": {"why": "只有设备自己知道它当前的推送身份。"}},
+  {"id": "ns", "t": "api", "label": "通知服务", "x": 2, "y": 1},
+  {"id": "ct", "t": "db", "label": "联系方式表", "sub": "按渠道存", "x": 2, "y": 3, "info": {"why": "发送前按 userId + channel 查发到哪。"}},
+  {"id": "pv", "t": "api", "label": "SES/Twilio/APNs", "x": 4, "y": 1}
+ ],
+ "edges": [
+  {"a": "us", "b": "ns", "lab": "同步联系方式", "hot": true},
+  {"a": "app", "b": "ns", "lab": "?", "dash": true},
+  {"a": "ns", "b": "ct", "lab": "存 / 查"},
+  {"a": "ns", "b": "pv", "lab": "发送", "hot": true}
+ ],
+ "after": {
+  "title": "推送 token 由 App 自己上报",
+  "eset": {"app>ns": {"lab": "PUT /users/{id}/devices", "dash": false, "hot": true, "info": "App 在登录和 token 变化时上报设备 token。"}},
+  "set": {"app": {"sub": "登录 / token 变化时上报"}, "ct": {"sub": "邮箱 · 手机号 · 设备 token"}},
+  "note": "Push：设备 token 会轮换，没有稳定值可同步，只能由 App 在登录和变化时上报；邮箱和手机号从用户服务同步。"
+ },
+ "follow": {
+  "ask": "设备 token 失效了（用户卸载 App），你怎么发现并清理？",
+  "over": ["ct"],
+  "overLab": "失效",
+  "opts": [
+   {"text": "看 provider 的响应：APNs 返回 410 Unregistered、FCM 返回 UNREGISTERED 时，worker 立刻删掉这个 token；另外定期清理很久没刷新过的 token", "tier": "great", "why": "provider 会明确告诉你 token 失效，按响应清理最及时；定期清理兜住没再发过推送的设备。"},
+   {"text": "token 永远保留，发失败了就算了", "tier": "bad", "why": "失效 token 越积越多，每次 campaign 都白白浪费配额和调用。"},
+   {"text": "每周让所有 App 重新上报一次", "tier": "good", "why": "能刷新活跃设备，但卸载了的设备永远不会上报，旧 token 还在。"}
+  ],
+  "after": {"addE": [{"a": "pv", "b": "ct", "lab": "410 → 删 token", "dash": true}], "set": {"ct": {"sub": "失效即删 · 定期清理"}}},
+  "note": "按 APNs 410 / FCM UNREGISTERED 响应立即删 token，再定期清理长期未刷新的。"
+ }
+},
+"ns-13": {
+ "title": "验证码排在 100 万条后面",
+ "hint": "只有一个共用队列。问号是你要算的数。",
+ "nodes": [
+  {"id": "mkt", "t": "client", "label": "campaign", "sub": "100 万条已入队", "x": 0, "y": 0},
+  {"id": "login", "t": "client", "label": "登录服务", "sub": "1 条验证码", "x": 0, "y": 2, "info": {"why": "要 5 秒内送到。"}},
+  {"id": "q", "t": "queue", "label": "共用队列", "sub": "前面 100 万条", "x": 1, "y": 1},
+  {"id": "w", "t": "worker", "label": "投递 Worker", "sub": "跑满配额", "x": 3, "y": 1, "info": {"why": "worker 不是瓶颈，配额才是。"}},
+  {"id": "tw", "t": "api", "label": "Provider", "sub": "配额 5,000/s", "x": 4, "y": 2}
+ ],
+ "edges": [
+  {"a": "mkt", "b": "q", "lab": "100 万"},
+  {"a": "login", "b": "q", "lab": "排在队尾", "hot": true},
+  {"a": "q", "b": "w", "lab": "要等 ? 秒才轮到", "hot": true, "info": "5 秒内清空需要 ? 条/秒，是配额的 ? 倍。"},
+  {"a": "w", "b": "tw", "lab": "5,000/s", "hot": true}
+ ],
+ "after": {
+  "title": "数字说明：加 worker 没用，要隔离",
+  "add": [
+   {"id": "qh", "t": "queue", "label": "高优先队列", "sub": "独立 worker", "x": 2, "y": 3, "info": {"why": "验证码不排队。"}},
+   {"id": "tb", "t": "rl", "label": "配额预留", "sub": "高优先留 500/s", "x": 3, "y": 3, "info": {"why": "5,000/s 里留 500 给验证码，campaign 用 4,500/s。", "num": "campaign：100 万 ÷ 4,500/s ≈ 3.7 分钟，慢一点没关系。"}}
+  ],
+  "addE": [{"a": "login", "b": "qh", "lab": "独立排队", "hot": true}, {"a": "qh", "b": "tb"}, {"a": "tb", "b": "tw", "lab": "预留 500/s", "hot": true}],
+  "eset": {"login>q": {"lab": "不再走这里", "hot": false, "dash": true}, "q>w": {"lab": "单队列要等 200 秒", "info": "100 万 ÷ 5,000/s = 200 秒；5 秒内清空要 20 万/秒，是配额的 40 倍。"}, "w>tw": {"lab": "campaign 4,500/s"}},
+  "note": "100 万 ÷ 5,000 = 200 秒；5 秒清空要 20 万/秒（配额 40 倍），加 worker 不可行 → 独立队列 + worker + 配额预留，campaign 约 3.7 分钟发完。"
+ },
+ "follow": {
+  "ask": "如果配额预留给高优先级的 500/s 一直没人用，你怎么看待这笔「浪费」？",
+  "over": ["tb"],
+  "overLab": "闲置",
+  "opts": [
+   {"text": "它是保险，但可以做成「可借用」：高优先没用的令牌标准流量可以借，高优先一来立刻抢回；预留大小按验证码峰值定（平时约 20/s，峰值留几倍）", "tier": "great", "why": "既保住 5 秒的承诺，又不让配额真的闲着；预留量有数据依据。"},
+   {"text": "浪费太大，取消预留，验证码和 campaign 公平竞争", "tier": "bad", "why": "回到 200 秒的老问题，验证码一遇到 campaign 就违约。"},
+   {"text": "预留调小到 50/s", "tier": "good", "why": "省了配额，但要有峰值数据支撑，不然安全告警一爆发就不够。"}
+  ],
+  "after": {"set": {"tb": {"sub": "空闲可借，来了抢回"}}},
+  "note": "预留是保险；做成可借用的令牌桶，高优先来了立刻抢回，大小按验证码峰值定。"
+ }
+},
+"ns-14": {
+ "title": "5000 万人，1 小时送完",
+ "hint": "问号是你要算的数：多少条/秒、多少 worker、结果表扛不扛得住。",
+ "nodes": [
+  {"id": "mkt", "t": "client", "label": "市场部", "sub": "5000 万用户 · 1 小时", "x": 0, "y": 1},
+  {"id": "fan", "t": "worker", "label": "Fan-out", "sub": "分片入队", "x": 1, "y": 0, "info": {"cap": "单实例约 2,500 条/秒入队。"}},
+  {"id": "q", "t": "queue", "label": "标准队列", "x": 1, "y": 2},
+  {"id": "w", "t": "worker", "label": "投递 Worker", "sub": "120 在飞 × 200 ms", "n": "× ?", "x": 2, "y": 1, "info": {"why": "每个 worker 同时约 120 个在飞调用，每次约 200 ms。"}},
+  {"id": "pv", "t": "api", "label": "APNs / FCM", "sub": "配额 5,000/s", "x": 4, "y": 0, "info": {"why": "两路，每路 2,500/s，可以谈提额到每路 1 万或 2 万。", "trap": "加 worker 突破不了第三方配额。"}},
+  {"id": "pg", "t": "db", "label": "结果表 Postgres", "sub": "单行写 8,000/s", "x": 4, "y": 2, "info": {"cap": "单行写约 8,000/秒，批量写约 5 万行/秒。"}}
+ ],
+ "edges": [
+  {"a": "mkt", "b": "fan", "lab": "需要 ? 条/s", "hot": true},
+  {"a": "fan", "b": "q"},
+  {"a": "q", "b": "w", "hot": true},
+  {"a": "w", "b": "pv", "lab": "? 条/s", "hot": true},
+  {"a": "w", "b": "pg", "lab": "每条一行 ? 行/s", "hot": true}
+ ],
+ "after": {
+  "title": "算出来：要约 30 个 worker、批量写、谈提额",
+  "set": {
+   "w": {"n": "×27–30", "sub": "每个约 600 条/s", "info": {"num": "120 ÷ 0.2 s = 600 条/秒；13,900 ÷ 600 ≈ 24，留余量 27–30，算上重试和验证码 30–35。"}},
+   "pv": {"sub": "要提额到 ≥ 1.6 万/s", "info": {"why": "5,000/s 下 5000 万要约 2.8 小时。", "trap": "这是前提：配额谈不下来，加多少 worker 都没用。"}},
+   "pg": {"sub": "批量写 · 按 campaign 分区", "info": {"why": "单行写 1.4 万行/秒超过 8,000 上限；每批 100 行批量写，或成功只记批次、失败才逐条记。"}},
+   "fan": {"n": "×6", "sub": "分片并行入队"}
+  },
+  "eset": {"mkt>fan": {"lab": "约 13,900/s（留余量 1.6 万）"}, "w>pv": {"lab": "约 1.4 万/s"}, "w>pg": {"lab": "批量写，每批 100 行"}},
+  "note": "5000 万 ÷ 3,600 ≈ 13,900/s；每个 worker 600/s → 约 24 个，取 27–30；单行写 1.4 万行/s 超过 8,000，改批量写；配额必须提到 1.4–1.6 万/s。"
+ },
+ "follow": {
+  "ask": "提额谈不下来，只给 8,000/s，你怎么向市场部交代这次活动？",
+  "over": ["pv"],
+  "overLab": "8,000",
+  "opts": [
+   {"text": "用数字说话：5000 万 ÷ 8,000 ≈ 1.7 小时。给两个选项：整体延长到约 1 小时 45 分；或者 1 小时内先发最活跃 / 当前时区的约 2,900 万人，其余顺延", "tier": "great", "why": "把约束和取舍摆给业务方选，而不是硬扛或者含糊答应。"},
+   {"text": "加 worker 到 100 个，尽量赶在 1 小时内", "tier": "bad", "why": "配额是 8,000/s，worker 再多也会被 429 限流。"},
+   {"text": "超出配额的部分改发邮件", "tier": "good", "why": "能多覆盖一些人，但渠道变了效果不同，要市场部同意。"}
+  ],
+  "after": {"set": {"pv": {"sub": "8,000/s → 约 1.7 小时"}, "w": {"n": "×15"}}},
+  "note": "8,000/s 下约 1.7 小时：要么延长，要么 1 小时内先发最活跃的约 2,900 万人。"
+ }
+}
+}
+}

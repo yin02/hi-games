@@ -1,0 +1,332 @@
+{
+ "chapter": "sd__problem-breakdowns__yelp",
+ "q": {
+  "yelp-04": {
+   "title": "搜索、看商家、看评论、写评论",
+   "hint": "读走 Business Service，写评论走 Review Service。答完题会把接口名补上。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "x": 0, "y": 1},
+    {"id": "gw", "t": "gw", "label": "API 网关", "sub": "token → userId", "x": 1, "y": 1, "info": {"why": "从认证信息里取 userId，写评论时不让客户端自己传，免得冒充别人。"}},
+    {"id": "bsv", "t": "api", "label": "Business Svc", "sub": "搜索 / 看商家", "n": "×N", "x": 3, "y": 0, "info": {"why": "搜索和看商家、看评论都是读，模式相似放一起。", "num": "搜索平均约 5,000 QPS，高峰约 1.5 万。"}},
+    {"id": "rsv", "t": "api", "label": "Review Svc", "sub": "写评论", "x": 3, "y": 2, "info": {"why": "写评论约每秒 1 条，单独拆出来独立扩容、独立发布。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "businesses · reviews", "x": 4, "y": 1, "info": {"why": "商家约 10 GB + 评论约 1 TB，单实例放得下。", "trap": "热门商家几千条评论：评论列表不分页，一次返回几 MB。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "lab": "HTTPS", "hot": true},
+    {"a": "gw", "b": "bsv", "lab": "三个读接口 ?", "hot": true, "info": "搜索、看商家、看评论列表。"},
+    {"a": "gw", "b": "rsv", "lab": "写评论 ?", "info": "一个写接口。"},
+    {"a": "bsv", "b": "db", "lab": "读", "hot": true},
+    {"a": "rsv", "b": "db", "lab": "写一行"}
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "set": {"bsv": {"sub": "搜索 / 评论列表分页"}},
+    "eset": {
+     "gw>bsv": {"lab": "GET /businesses?…&page", "info": "GET /businesses?query&location&category&page → Business[]；GET /businesses/:id → Business；GET /businesses/:id/reviews?page → Review[]。搜索结果和评论列表都可能很长，所以分页。"},
+     "gw>rsv": {"lab": "POST /businesses/:id/reviews", "info": "body {rating, text?}；userId 从 token 取。"}
+    },
+    "note": "GET /businesses（搜索，分页）、GET /businesses/:id、GET /businesses/:id/reviews（分页）、POST /businesses/:id/reviews {rating, text?}；结果集大的两个接口分页。"
+   },
+   "follow": {
+    "ask": "热门商家几万条评论，分页用 offset 还是 cursor？为什么？",
+    "over": ["db"],
+    "overLab": "深翻页",
+    "opts": [
+     {"text": "cursor：用上一页最后一条的 (created_at, id) 作为游标，WHERE (created_at, id) < 游标 LIMIT 20，走索引直接定位", "tier": "great", "why": "第 1000 页也只读 20 行；新评论插进来也不会导致翻页重复或漏掉。"},
+     {"text": "offset：LIMIT 20 OFFSET 20000", "tier": "bad", "why": "数据库要先数过前 2 万行再丢掉，越往后越慢；翻页途中有新评论，内容会错位。"},
+     {"text": "一次返回全部，让前端分页", "tier": "good", "why": "几十条时可以，几万条时响应几 MB、首屏很慢。"}
+    ],
+    "after": {"set": {"db": {"sub": "索引 (business_id, created_at, id)"}}},
+    "note": "cursor 分页：用 (created_at, id) 当游标，走复合索引，深翻页也只读一页。"
+   }
+  },
+  "yelp-05": {
+   "title": "这条 SQL 扛得住吗",
+   "hint": "问号是你要算的数。点数据库看这条 SQL 能用上什么索引。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "1 亿日活", "sub": "每人每天搜 5 次", "x": 0, "y": 1, "info": {"why": "晚高峰是平均值的 3 倍。"}},
+    {"id": "bsv", "t": "api", "label": "Business Svc", "sub": "拼 SQL", "x": 2, "y": 1},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "1000 万行", "x": 4, "y": 1, "info": {"why": "WHERE latitude BETWEEN … AND longitude BETWEEN … AND name LIKE '%coffee%'。", "trap": "经纬度是两维范围，name 是前后都有通配符的 LIKE：普通 B-tree 都用不上。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "bsv", "lab": "平均 ? QPS · 高峰 ?", "hot": true},
+    {"a": "bsv", "b": "db", "lab": "每次扫多少行？", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "问题在索引类型，不在机器数",
+    "set": {
+     "db": {"sub": "空间 + 倒排 + B-tree", "info": {"why": "位置用地理索引（PostGIS GiST / geohash），名字用倒排（pg_trgm），类别用普通 B-tree。", "cap": "换索引后一个副本约 3,000 次搜索/s，原来 LIKE 方案约 300 次/s。"}}
+    },
+    "eset": {"u>bsv": {"lab": "平均约 5,000 · 高峰约 1.5 万"}, "bsv>db": {"lab": "走索引 · 几 ms", "bad": false}},
+    "add": [{"id": "rep", "t": "db", "label": "只读副本", "n": "×5", "x": 4, "y": 3, "info": {"why": "1.5 万 ÷ 每个约 3,000 = 5 个。", "trap": "没换索引前加副本是线性的：差两三个数量级，堆不上去。"}}],
+    "addE": [{"a": "bsv", "b": "rep", "lab": "搜索读副本", "hot": true}],
+    "note": "1 亿 × 5 ÷ 10 万秒 ≈ 5,000 QPS，高峰约 1.5 万；原 SQL 等于扫 1000 万行、单机每秒几十次，差几个数量级。换地理索引 + 倒排索引，再用副本扩读。"
+   },
+   "follow": {
+    "ask": "给 (latitude, longitude) 建一个复合 B-tree 索引，能不能解决？",
+    "over": ["db"],
+    "overLab": "二维",
+    "opts": [
+     {"text": "不能：B-tree 只能对第一列做范围，纬度范围内是一条横穿全球的带子，经度还得逐条过滤；要用空间索引（GiST / R-tree）或 geohash 把二维变一维", "tier": "great", "why": "说清了 B-tree 为什么是一维的，以及空间索引怎么解决。"},
+     {"text": "能，复合索引两列都用得上", "tier": "bad", "why": "第一列是范围条件时，第二列在索引里就无序了，用不上。"},
+     {"text": "能缓解一部分，再加缓存就够", "tier": "good", "why": "纬度带确实过滤掉一些，但经纬度千人千面，搜索结果缓存命中率很低。"}
+    ],
+    "after": {"set": {"db": {"sub": "GiST 空间索引 + pg_trgm"}}},
+    "note": "复合 B-tree 只对第一列范围有效；二维要用空间索引或 geohash。"
+   }
+  },
+  "yelp-06": {
+   "title": "两个服务，一个库",
+   "hint": "读和写分成两个服务，却共用同一个 Postgres。点各组件看数字。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "x": 0, "y": 1},
+    {"id": "bsv", "t": "api", "label": "Business Svc", "sub": "搜索 + 看商家", "n": "×N", "x": 2, "y": 0, "info": {"why": "两个都是读、模式相似。", "num": "约 5,000 QPS，高峰约 1.5 万。"}},
+    {"id": "rsv", "t": "api", "label": "Review Svc", "sub": "写评论", "x": 2, "y": 2, "info": {"why": "写比读少三个数量级，单独扩容、单独发布。", "num": "平均约每秒 1 条。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "约 1 TB · 共用", "x": 4, "y": 1, "info": {"why": "商家和评论强耦合，分库就要跨服务 join。", "cap": "约 1 TB，单实例放得下。", "trap": "顾虑：评论写把库拖挂，搜索跟着挂。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "bsv", "lab": "读 ~5,000/s", "hot": true},
+    {"a": "u", "b": "rsv", "lab": "写 ~1/s"},
+    {"a": "bsv", "b": "db", "lab": "读", "hot": true},
+    {"a": "rsv", "b": "db", "lab": "写"}
+   ],
+   "after": {
+    "title": "故障隔离靠复制，不靠拆库",
+    "add": [{"id": "rep", "t": "db", "label": "只读副本", "n": "×2+", "x": 4, "y": 3, "info": {"why": "读走副本，主库出问题时可以提升副本；搜索不再完全依赖主库。"}}],
+    "addE": [{"a": "db", "b": "rep", "lab": "复制"}, {"a": "bsv", "b": "rep", "lab": "读副本", "hot": true}],
+    "eset": {"bsv>db": {"hot": false, "lab": "少量强一致读"}},
+    "note": "拆服务看读写模式和独立扩容；共用库因为数据小且强耦合；故障隔离用复制解决。评论有了独立高写入或团队边界变化再拆库。"
+   },
+   "follow": {
+    "ask": "如果评论突然要支持点赞，每秒几千次写，你还共用这个库吗？",
+    "over": ["db"],
+    "overLab": "高写入",
+    "opts": [
+     {"text": "点赞单独拆：计数放 Redis（INCR）定期批量回写，或单独的 likes 库；评论和商家本体仍共用原库", "tier": "great", "why": "只把新出现的高写入部分拆走，不为它重构整个数据层。"},
+     {"text": "照样写进主库的 reviews.likes 字段", "tier": "bad", "why": "每秒几千次更新同一批热门评论行，行锁争用把评论和搜索一起拖慢。"},
+     {"text": "评论整体拆成独立的库和服务", "tier": "good", "why": "能隔离，但为点赞把评论也搬走，跨库 join 商家的问题又回来了。"}
+    ],
+    "after": {"add": [{"id": "lk", "t": "counter", "label": "点赞计数", "sub": "Redis · 批量回写", "x": 3, "y": 3, "info": {"why": "几千次 INCR/s 对 Redis 很轻；每分钟批量写回一次。"}}], "addE": [{"a": "rsv", "b": "lk", "lab": "几千 INCR/s", "hot": true}]},
+    "note": "只把点赞这块高写入拆出去：Redis 计数 + 批量回写，主库不受影响。"
+   }
+  },
+  "yelp-07": {
+   "title": "要不要从第一天就分 16 片",
+   "hint": "问号是你要估的数据量。点虚线框看同事的提议。",
+   "nodes": [
+    {"id": "bsv", "t": "api", "label": "Business Svc", "sub": "读多", "x": 0, "y": 1},
+    {"id": "rsv", "t": "api", "label": "Review Svc", "sub": "写 ~1/s", "x": 0, "y": 3},
+    {"id": "db", "t": "db", "label": "Postgres 主库", "sub": "商家 ? GB · 评论 ? TB", "x": 2, "y": 1, "info": {"why": "1000 万商家，每家平均 100 条评论，每条约 1 KB。"}},
+    {"id": "sh", "t": "db", "label": "提议：16 分片", "sub": "按地区分", "opt": true, "x": 4, "y": 0, "info": {"trap": "跨分片查询（搜索范围跨两个地区）、重新平衡、运维成本。"}}
+   ],
+   "edges": [
+    {"a": "bsv", "b": "db", "lab": "读", "hot": true},
+    {"a": "rsv", "b": "db", "lab": "写"},
+    {"a": "db", "b": "sh", "lab": "要不要？", "dash": true}
+   ],
+   "after": {
+    "title": "单实例放得下：不分片，用副本和缓存扩读",
+    "drop": ["sh"],
+    "set": {"db": {"sub": "约 1 TB · 不分片", "info": {"why": "商家 1000 万 × 1 KB = 10 GB；评论 10 亿条 × 1 KB ≈ 1 TB。", "cap": "一台现代 Postgres 完全放得下。", "trap": "到几十 TB、或写入成了瓶颈，再考虑分片。"}}},
+    "add": [
+     {"id": "rep", "t": "db", "label": "只读副本", "n": "×2+", "x": 4, "y": 1, "info": {"why": "读多写少，瓶颈在读。"}},
+     {"id": "ca", "t": "cache", "label": "Redis", "sub": "商家详情", "x": 2, "y": 3, "info": {"why": "热门商家详情缓存，命中就不碰库。"}}
+    ],
+    "addE": [{"a": "db", "b": "rep", "lab": "复制"}, {"a": "bsv", "b": "ca", "lab": "先查缓存"}],
+    "note": "商家约 10 GB + 评论约 1 TB，单实例放得下，不分片；读压力用只读副本和缓存解决。"
+   },
+   "follow": {
+    "ask": "如果每条评论还带 3 张照片呢？照片放哪，会改变你的结论吗？",
+    "over": ["db"],
+    "overLab": "照片",
+    "opts": [
+     {"text": "照片放 S3（客户端用预签名 URL 直传）+ CDN 分发，库里只存几十字节的 URL；数据库结论不变", "tier": "great", "why": "照片是 PB 级的大对象，交给对象存储；数据库还是约 1 TB。"},
+     {"text": "照片以 BLOB 存进 reviews 表", "tier": "bad", "why": "10 亿条 × 3 张 × 几百 KB ≈ 几百 TB，数据库立刻需要分片，备份也做不动。"},
+     {"text": "存到共享文件系统，库里存路径", "tier": "good", "why": "能用，但比 S3 贵得多，CDN 也不能直接从它回源。"}
+    ],
+    "after": {"add": [{"id": "s3", "t": "blob", "label": "S3 + CDN", "sub": "照片", "x": 4, "y": 2, "info": {"why": "10 亿条 × 3 张，几百 TB 放对象存储；库里只存 URL。"}}], "addE": [{"a": "rsv", "b": "s3", "lab": "预签名直传 · 库里只存 URL"}]},
+    "note": "照片进 S3 + CDN，数据库只存 URL，仍约 1 TB、不分片。"
+   }
+  },
+  "yelp-08": {
+   "title": "搜索结果里的平均星级",
+   "hint": "搜索每秒几千次都要显示星级；用户刚打完分希望刷新就看到。星级从哪来？",
+   "nodes": [
+    {"id": "s", "t": "client", "label": "搜索用户", "sub": "结果里看星级", "x": 0, "y": 0},
+    {"id": "bsv", "t": "api", "label": "Business Svc", "x": 2, "y": 0},
+    {"id": "w", "t": "client", "label": "写评论的人", "sub": "给小店打 5 星", "x": 0, "y": 2, "info": {"why": "这家店只有 3 条评论，一条 5 星能明显改变均分。"}},
+    {"id": "rsv", "t": "api", "label": "Review Svc", "x": 2, "y": 2},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "businesses · reviews", "x": 4, "y": 1, "info": {"why": "热门商家几千条评论。", "trap": "每次搜索现算 AVG 要 JOIN reviews，直接压垮数据库。"}}
+   ],
+   "edges": [
+    {"a": "s", "b": "bsv", "lab": "搜索 ~5,000/s", "hot": true},
+    {"a": "bsv", "b": "db", "lab": "星级从哪来？", "hot": true, "dash": true},
+    {"a": "w", "b": "rsv", "lab": "写评论 ~1/s"},
+    {"a": "rsv", "b": "db", "lab": "INSERT review"}
+   ],
+   "after": {
+    "title": "预存平均分，写时增量更新",
+    "set": {"db": {"sub": "avg_rating + num_reviews", "info": {"why": "新均分 = (旧均分 × 旧条数 + 新星级) / (旧条数 + 1)，几次乘加，同步做。", "trap": "并发：两人同时读到 100 条 4.0 分，后写的覆盖前一个。用 WHERE num_reviews = 读到的值做乐观锁，0 行就重读重算。"}}},
+    "eset": {"bsv>db": {"lab": "只读一个字段", "dash": false}, "rsv>db": {"lab": "同事务更新 · 乐观锁", "hot": true}},
+    "walk": [
+     {"at": "w", "ms": 0, "note": "用户提交 5 星"},
+     {"at": "rsv", "ms": 30, "note": "到 Review Service"},
+     {"at": "db", "ms": 5, "note": "同一事务：INSERT 评论 + UPDATE avg_rating, num_reviews WHERE num_reviews = 3"},
+     {"at": "s", "ms": 0, "note": "刷新搜索：Business Service 只读 avg_rating 一个字段，立刻看到新分"}
+    ],
+    "note": "businesses 存 avg_rating 和 num_reviews，写评论时同事务增量更新，用 num_reviews 做乐观锁；cron 会滞后，现算每次要 join，队列对每秒 1 条写是过度设计。"
+   },
+   "follow": {
+    "ask": "乐观锁失败重试，在一家网红店开业当天几百人同时打分时会不会变成重试风暴？",
+    "over": ["db"],
+    "overLab": "重试",
+    "opts": [
+     {"text": "改成存 rating_sum 和 num_reviews，用一条原子增量 UPDATE … SET rating_sum = rating_sum + :r, num_reviews = num_reviews + 1，读时再除；不读再写就没有冲突重试", "tier": "great", "why": "数据库在行锁内完成加法，几百个并发只是短暂排队，不会互相作废。"},
+     {"text": "无限重试直到成功", "tier": "bad", "why": "几百个请求反复失败重来，冲突越重试越多。"},
+     {"text": "这种场景改用 cron 每分钟算一次", "tier": "good", "why": "没有冲突了，但又回到了分数滞后。"}
+    ],
+    "after": {"set": {"db": {"sub": "rating_sum += r · 原子增量"}}, "eset": {"rsv>db": {"lab": "原子增量 · 不读再写"}}},
+    "note": "存总分和条数、用原子增量更新：并发只排队不重试，均分读时算。"
+   }
+  },
+  "yelp-09": {
+   "title": "评论写入要不要消息队列",
+   "hint": "问号是你要算的写入速率。虚线框是「几乎每个人都会加」的那个组件。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "1 亿日活", "sub": "看/搜 : 写 ≈ 1000 : 1", "x": 0, "y": 1},
+    {"id": "rsv", "t": "api", "label": "Review Svc", "sub": "写评论", "x": 2, "y": 1},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "单机几千写/s", "x": 4, "y": 1, "info": {"why": "写评论 + 更新平均分。", "cap": "单机 Postgres 每秒几千次写。"}},
+    {"id": "mq", "t": "queue", "label": "Kafka", "sub": "要不要？", "opt": true, "x": 3, "y": 3, "info": {"trap": "多一套组件、最终一致、重复消费、积压监控。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "rsv", "lab": "? 条/秒", "hot": true},
+    {"a": "rsv", "b": "db", "lab": "写评论 + 平均分", "hot": true},
+    {"a": "rsv", "b": "mq", "lab": "?", "dash": true}
+   ],
+   "after": {
+    "title": "不要队列：同步写就够",
+    "drop": ["mq"],
+    "eset": {"u>rsv": {"lab": "约 1 条/s · 高峰十几条"}, "rsv>db": {"lab": "同步写 · 几 ms"}},
+    "set": {"db": {"sub": "负载不到千分之一"}},
+    "note": "1 亿 ÷ 1000 ≈ 每天 10 万条 ≈ 每秒 1 条，高峰十几条；单机每秒几千写，队列换不来任何东西。写入到每秒几千或单行争用严重再改。"
+   },
+   "follow": {
+    "ask": "如果某天一家店上了热搜，一分钟涌进 5000 条一星评论，你的设计哪里先出问题？",
+    "over": ["rsv"],
+    "overLab": "刷评",
+    "opts": [
+     {"text": "约 83 条/s，数据库总量没问题；先出问题的是这家店那一行均分的更新争用和刷评本身：按商家/用户限流，异常激增的评论先进审核再计入均分", "tier": "great", "why": "看对了瓶颈：不是吞吐，是单行热点和信任问题。"},
+     {"text": "数据库写不动了，要加 Kafka", "tier": "bad", "why": "83 条/s 远低于单机几千写/s，加队列解决不了真正的问题。"},
+     {"text": "临时把这家店的评论功能关掉", "tier": "good", "why": "能止血，但真实用户也评不了，而且要人工发现、人工操作。"}
+    ],
+    "after": {"set": {"rsv": {"sub": "按商家限流 + 异常审核"}}, "add": [{"id": "aud", "t": "worker", "label": "审核队列", "sub": "激增评论先审", "x": 2, "y": 3, "info": {"why": "异常激增的评论先不计入均分，审核通过再计入。"}}], "addE": [{"a": "rsv", "b": "aud", "lab": "可疑的先审"}]},
+    "note": "瓶颈不是吞吐：按商家限流、激增评论先审核再计入均分。"
+   }
+  },
+  "yelp-10": {
+   "title": "一人一店只能一条评论",
+   "hint": "写 reviews 表的不止 Review Service 一个。点各个写入方看它们知道什么规则。",
+   "nodes": [
+    {"id": "rsv", "t": "api", "label": "Review Svc", "sub": "用户提交", "x": 0, "y": 0, "info": {"why": "竞争对手会反复提交一星，也可能并发连点两次。"}},
+    {"id": "ns", "t": "api", "label": "将来的新服务", "sub": "也写 reviews", "x": 0, "y": 2, "info": {"trap": "不知道 Review Service 里写了什么检查。"}},
+    {"id": "bf", "t": "worker", "label": "回填脚本", "sub": "数据团队", "x": 2, "y": 3, "info": {"trap": "直接批量 INSERT，绕过所有服务代码。"}},
+    {"id": "db", "t": "db", "label": "reviews 表", "sub": "一人一店一条？", "x": 3, "y": 1}
+   ],
+   "edges": [
+    {"a": "rsv", "b": "db", "lab": "INSERT", "hot": true},
+    {"a": "ns", "b": "db", "lab": "INSERT"},
+    {"a": "bf", "b": "db", "lab": "批量 INSERT"}
+   ],
+   "after": {
+    "title": "约束放在持久层",
+    "set": {"db": {"sub": "UNIQUE (user_id, business_id)", "info": {"why": "数据库引擎强制执行：任何写入方都绕不过，并发两次也只有一个成功。", "trap": "前提是数据在同一个实例；分片后分片键要包含在唯一键里。"}}},
+    "eset": {"rsv>db": {"lab": "冲突 → 「你已评价过」"}, "ns>db": {"lab": "重复就报错"}, "bf>db": {"lab": "重复就报错"}},
+    "note": "UNIQUE (user_id, business_id) 让数据库自己保证；应用层先查有竞态，也管不住别的写入方。插入冲突转成友好提示。"
+   },
+   "follow": {
+    "ask": "如果有一天按 business_id 分片了，这个唯一约束还成立吗？",
+    "over": ["db"],
+    "overLab": "分片",
+    "opts": [
+     {"text": "成立：分片键 business_id 包含在唯一键 (user_id, business_id) 里，同一对一定落在同一片，每片的本地约束就够；只有分片键不在唯一键里才会失效", "tier": "great", "why": "抓住了关键：唯一键必须包含分片键。"},
+     {"text": "不成立，分片后唯一约束都没用了", "tier": "bad", "why": "只要分片键是唯一键的一部分，本地约束就等价于全局约束。"},
+     {"text": "改用分布式锁保证", "tier": "good", "why": "能补，但多一套锁，其它写入方仍可能绕过；没必要。"}
+    ],
+    "after": {"set": {"db": {"sub": "按 business_id 分片 · 约束仍在"}}},
+    "note": "唯一键包含分片键 business_id，同一对落在同一片，本地唯一约束仍然全局有效。"
+   }
+  },
+  "yelp-11": {
+   "title": "附近 5 公里的咖啡店",
+   "hint": "三个过滤条件：位置、名字、类别。点数据库看现在的 SQL 用上了什么。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "coffee · 5 km · 咖啡店", "x": 0, "y": 1},
+    {"id": "bsv", "t": "api", "label": "Business Svc", "x": 2, "y": 1},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "经纬度范围 + LIKE", "x": 4, "y": 1, "info": {"why": "商家约 10 GB，1000 万行。", "trap": "B-tree 只对一维范围有效；前置通配符 LIKE 用不上任何 B-tree：基本全表扫。", "cap": "这种查询一个副本约 300 次/s。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "bsv", "lab": "高峰约 1.5 万/s", "hot": true},
+    {"a": "bsv", "b": "db", "lab": "几百 ms / 次", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "每种过滤用对口的索引",
+    "set": {"db": {"sub": "PostGIS + pg_trgm + B-tree", "info": {"why": "位置：空间索引（GiST，或 geohash / quadtree）；名字：倒排 / trigram；类别：B-tree。一次查询完成。", "cap": "一个副本约 3,000 次/s；约 1 TB 数据，Postgres 扩展完全够。", "trap": "先按格子缩小范围，再用 Haversine 算精确距离二次过滤。"}}},
+    "eset": {"bsv>db": {"lab": "走三种索引 · 几 ms", "bad": false}},
+    "add": [{"id": "es", "t": "search", "label": "Elasticsearch", "sub": "可选 · CDC 同步", "opt": true, "x": 4, "y": 3, "info": {"why": "geo + 全文 + 过滤一条 bool 查询搞定，超大规模全文检索更强。", "trap": "不能当主库：要用 CDC 从 Postgres 同步，带来一致性和运维成本。"}}],
+    "addE": [{"a": "db", "b": "es", "lab": "CDC", "dash": true}, {"a": "bsv", "b": "es", "lab": "路线二", "dash": true}],
+    "note": "位置用空间索引、名字用倒排、类别用 B-tree；Postgres + PostGIS/pg_trgm 一库搞定，或 ES + CDC，按数据量（约 1 TB）选前者更省事。"
+   },
+   "follow": {
+    "ask": "如果面试官不许用 Elasticsearch，你在 geohash 和 quadtree 之间选哪个？为什么？",
+    "over": ["db"],
+    "overLab": "选型",
+    "opts": [
+     {"text": "geohash：一列字符串 + 现成 B-tree 前缀索引就能做，查本格加 8 个邻格解决边界；商家位置很少变，不需要自己在内存里维护树。密度极不均时再考虑 quadtree", "tier": "great", "why": "用数据库现有能力解决，边界问题有标准解法；说清了 quadtree 什么时候更合适。"},
+     {"text": "都不用，直接对所有商家算 Haversine 距离", "tier": "bad", "why": "每次都算 1000 万个距离，就是全表扫。"},
+     {"text": "quadtree，因为它按密度自适应", "tier": "good", "why": "理由对，但要自己在内存里建树、持久化和重建，这个数据量下 geohash 更省事。"}
+    ],
+    "after": {"set": {"db": {"sub": "geohash 列 + 前缀索引"}}},
+    "note": "选 geohash：前缀索引 + 查 9 格；密度极不均再上 quadtree。"
+   }
+  },
+  "yelp-12": {
+   "title": "搜「Mission 区的披萨」",
+   "hint": "先在图上点出有问题的组件。",
+   "bad": ["ctr"],
+   "badWhy": "对：城市和街区不是圆的，也大小悬殊。中心点 + 5 公里要么漏掉边缘的商家，要么把隔壁区算进来；纽约和一个小街区也不能用同一个半径。",
+   "alt": {"geo": "每次实时算是第二个问题；更根本的是：用什么来表示「Mission 区」这个形状？", "bsv": "服务只是照着地名去查；问题在它查到的是什么。", "u": "用户的需求很正常。"},
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "Mission 区的披萨", "x": 0, "y": 1},
+    {"id": "bsv", "t": "api", "label": "Business Svc", "sub": "地名 → 中心点", "x": 1, "y": 1},
+    {"id": "ctr", "t": "db", "label": "地名中心点表", "sub": "名字 → (lat, lng)", "x": 3, "y": 0, "info": {"why": "每个城市/街区存一个中心点。", "trap": "一个点表示不了形状，半径也没法对所有区域通用。"}},
+    {"id": "geo", "t": "search", "label": "搜索索引", "sub": "geo_distance 5 km", "x": 3, "y": 2, "info": {"why": "每个请求都实时做一次距离查询。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "bsv", "lab": "搜索", "hot": true},
+    {"a": "bsv", "b": "ctr", "lab": "查中心点", "hot": true, "bad": true},
+    {"a": "bsv", "b": "geo", "lab": "半径 5 km 实时算", "hot": true}
+   ],
+   "after": {
+    "title": "多边形 + 写入时预计算",
+    "set": {
+     "ctr": {"label": "locations 表", "sub": "名字 + 多边形", "info": {"why": "存名字、类型（城市/街区）和 polygon（来自 GeoJSON 等公开数据）。", "trap": "一个商家属于多个层级：bay_area、san_francisco、mission_district。"}},
+     "geo": {"sub": "location_names 关键词", "info": {"why": "创建商家时用「点在多边形内」算好所属区域，存成列表；搜索时只是一次倒排索引的关键词匹配。"}}
+    },
+    "eset": {"bsv>ctr": {"lab": "写入时算所属区域", "bad": false, "hot": false}, "bsv>geo": {"lab": "location_names = mission"}},
+    "note": "区域用多边形表示；商家位置几乎不变，写入时预计算 location_names，读时走关键词索引，不用每次做空间计算。"
+   },
+   "follow": {
+    "ask": "区域边界本身调整了（比如某街区重新划界），预计算的 location_names 怎么更新？",
+    "over": ["ctr"],
+    "overLab": "重划界",
+    "opts": [
+     {"text": "划界是低频事件：跑一个离线任务，只对新旧多边形差集范围内的商家重算 location_names，批量更新并同步到索引", "tier": "great", "why": "只算受影响的那一小块，读路径完全不受影响。"},
+     {"text": "改回每次搜索实时做点在多边形内判断", "tier": "bad", "why": "为一年几次的划界，让每秒上万次的搜索都多做空间计算。"},
+     {"text": "全量重算所有 1000 万商家", "tier": "good", "why": "结果对，但大部分商家根本没受影响，白算一遍。"}
+    ],
+    "after": {"add": [{"id": "job", "t": "worker", "label": "重算任务", "sub": "只算受影响商家", "x": 4, "y": 1, "info": {"why": "取新旧多边形的差集，找出落在里面的商家，重算并批量更新。"}}], "addE": [{"a": "ctr", "b": "job", "lab": "边界变了"}, {"a": "job", "b": "geo", "lab": "批量更新"}]},
+    "note": "划界后离线重算差集范围内的商家，批量同步到索引。"
+   }
+  }
+ }
+}

@@ -1,0 +1,299 @@
+{
+ "chapter": "sd__deep-dives__data-structures-for-big-data",
+ "q": {
+  "dsbd-01": {
+   "title": "用 Bloom filter 记谁领过券",
+   "bad": [
+    "bf"
+   ],
+   "badWhy": "对，两个问题：①只有 5 万个用户，hash set 也就几 MB，内存根本不紧，用 Bloom filter 是过度设计；②它的误判是「没领过却被判成领过」，会直接拒掉合法用户，业务不能容忍。",
+   "alt": {
+    "db": "数据库是精确的，正确答案反而要靠它。",
+    "svc": "领券服务的流程没错，错在它查的那个结构。",
+    "u": "用户没做错什么。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "5 万注册用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "svc",
+     "t": "api",
+     "label": "领券服务",
+     "sub": "先查再发",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "bf",
+     "t": "cache",
+     "label": "Bloom filter",
+     "sub": "说「在」就拒绝",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "trap": "false positive：没领过的人也可能被判成「在」。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "领券记录",
+     "sub": "userId · couponId",
+     "x": 3,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "svc",
+     "lab": "领券",
+     "hot": true
+    },
+    {
+     "a": "svc",
+     "b": "bf",
+     "lab": "领过吗？",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "svc",
+     "b": "db",
+     "lab": "写记录"
+    }
+   ],
+   "after": {
+    "title": "精确结构：唯一约束",
+    "drop": [
+     "bf"
+    ],
+    "set": {
+     "db": {
+      "sub": "UNIQUE (userId, couponId)",
+      "info": {
+       "why": "5 万行精确判重，并发领券也只有一次成功。",
+       "num": "就算放内存 hash set，5 万个 id 也只有几 MB。"
+      }
+     },
+     "svc": {
+      "sub": "直接 INSERT"
+     }
+    },
+    "eset": {
+     "svc>db": {
+      "lab": "冲突 → 已领过",
+      "hot": true
+     }
+    },
+    "note": "集合只有 5 万，用唯一约束或 hash set 精确判重；Bloom filter 只在几十亿规模、误判只多做点无害工作时才划算。"
+   },
+   "follow": {
+    "ask": "如果用户量是 50 亿、而且只是想在查数据库前挡掉一部分请求，你会怎么用 Bloom filter？",
+    "over": [
+     "db"
+    ],
+    "overLab": "50 亿",
+    "opts": [
+     {
+      "text": "让它只做「肯定没领过」的快速判断：filter 说不在就直接 INSERT（唯一约束兜底），说在才去查库确认；误判只是多查一次库。50 亿按 1% 误判约 6 GB",
+      "tier": "great",
+      "why": "利用它不会漏判的那一面，把误判的后果降成多一次查询。"
+     },
+     {
+      "text": "filter 说在就直接拒绝",
+      "tier": "bad",
+      "why": "又回到误拒合法用户。"
+     },
+     {
+      "text": "50 亿也用 hash set",
+      "tier": "good",
+      "why": "精确，但 50 亿 id 要上百 GB 内存，成本高很多。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "bf2",
+       "t": "cache",
+       "label": "Bloom filter",
+       "sub": "不在 → 直接写 · 在 → 查库",
+       "x": 2,
+       "y": 0,
+       "info": {
+        "why": "约 6 GB，1% 误判只会多查一次库。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "svc",
+       "b": "bf2",
+       "lab": "先过滤",
+       "hot": true
+      }
+     ]
+    },
+    "note": "50 亿时用 Bloom filter 挡「肯定没领过」，「可能领过」再查库，唯一约束兜底。"
+   }
+  },
+  "dsbd-07": {
+   "title": "用 Count-Min Sketch 出账单",
+   "bad": [
+    "cms"
+   ],
+   "badWhy": "对：CMS 只会高估，碰撞只让计数变大，按它出账单等于系统性多收钱，小客户撞上大客户时尤其离谱。而且只有 2 万个客户，精确计数约 1 MB，没有内存压力。",
+   "alt": {
+    "gw": "网关记调用没问题，问题在它往哪记。",
+    "bill": "出账单要的是精确值，坏在上游给它的数。",
+    "c": "客户没做错什么。"
+   },
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "付费客户",
+     "sub": "2 万个",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API 网关",
+     "sub": "每月几百亿次调用",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "cms",
+     "t": "counter",
+     "label": "Count-Min Sketch",
+     "sub": "估计调用次数",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "trap": "碰撞只会让计数变大。"
+     }
+    },
+    {
+     "id": "bill",
+     "t": "api",
+     "label": "月底账单",
+     "sub": "按估计值收费",
+     "x": 4,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "gw",
+     "lab": "调用",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "cms",
+     "lab": "计数",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "cms",
+     "b": "bill",
+     "lab": "估计值",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "按客户精确计数 + 日志对账",
+    "set": {
+     "cms": {
+      "label": "精确计数器",
+      "sub": "Redis INCR · 按 customerId",
+      "info": {
+       "why": "流式聚合后落库，可分片；再用调用日志对账。",
+       "num": "2 万 × 几十字节 ≈ 1 MB。"
+      }
+     },
+     "bill": {
+      "sub": "精确值 · 可对账"
+     }
+    },
+    "add": [
+     {
+      "id": "log",
+      "t": "blob",
+      "label": "调用日志",
+      "sub": "对账用",
+      "x": 2,
+      "y": 2
+     }
+    ],
+    "addE": [
+     {
+      "a": "gw",
+      "b": "log",
+      "lab": "落日志"
+     },
+     {
+      "a": "log",
+      "b": "bill",
+      "lab": "月底对账",
+      "dash": true
+     }
+    ],
+    "eset": {
+     "gw>cms": {
+      "bad": false
+     },
+     "cms>bill": {
+      "bad": false,
+      "lab": "精确值"
+     }
+    },
+    "note": "计费要精确值：按 customerId 精确计数（约 1 MB），用调用日志对账；CMS 只用于能容忍高估的粗略排行或阈值。"
+   },
+   "follow": {
+    "ask": "如果是限流（每个客户每分钟 1000 次），用 CMS 有什么后果？能接受吗？",
+    "over": [
+     "cms"
+    ],
+    "overLab": "误限",
+    "opts": [
+     {
+      "text": "高估会让小客户被大客户撞上时提前 429，对付费客户不可接受；2 万客户直接精确计数就行，CMS 只适合 key 极多、误限能容忍的场景（比如匿名 IP 粗粒度防刷）",
+      "tier": "great",
+      "why": "说出误差方向的后果，并按 key 数量和容忍度选结构。"
+     },
+     {
+      "text": "没影响，限流本来就是近似的",
+      "tier": "bad",
+      "why": "付费客户在额度内被拒，是实打实的事故。"
+     },
+     {
+      "text": "把 sketch 加宽加深就够准了",
+      "tier": "good",
+      "why": "能降低误限概率，但永远不为零，而 2 万个 key 根本不需要近似。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cms": {
+       "sub": "限流也用精确计数"
+      }
+     }
+    },
+    "note": "CMS 只会高估：限流会误伤付费客户；2 万个 key 用精确计数。"
+   }
+  }
+ }
+}

@@ -1,0 +1,330 @@
+{
+ "chapter": "sd__deep-dives__elasticsearch",
+ "q": {
+  "elas-03": {
+   "title": "每次播放都 _update 一次 ES",
+   "hint": "高峰每秒 5 万次播放，每次都给视频文档的计数 +1。找出问题出在哪。",
+   "bad": [
+    "api"
+   ],
+   "badWhy": "对：播放服务每次播放都调 _update。Lucene 的 segment 不可变，更新 = 标记删除 + 重写整份文档，热门视频每秒被重写成百上千次。",
+   "alt": {
+    "es": "ES 确实被打得很惨，但它是受害者：是谁让它每秒重写 5 万次文档？",
+    "u": "用户只是在看视频。",
+    "s": "搜索按热度排序是合理需求。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "播放 / 点赞",
+     "sub": "高峰 5 万次/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "api",
+     "t": "api",
+     "label": "播放服务",
+     "sub": "每次 _update +1",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "_update 不是原地改字段。"
+     }
+    },
+    {
+     "id": "es",
+     "t": "search",
+     "label": "ES 视频索引",
+     "sub": "likes · views 字段",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "为读多写少设计。",
+      "trap": "软删除堆积、频繁 refresh 产生小 segment、merge 压力暴涨。"
+     }
+    },
+    {
+     "id": "s",
+     "t": "client",
+     "label": "搜索",
+     "sub": "按热度排序",
+     "x": 4,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "api",
+     "lab": "5 万次/s",
+     "hot": true
+    },
+    {
+     "a": "api",
+     "b": "es",
+     "lab": "5 万次 _update/s",
+     "hot": true,
+     "bad": true,
+     "info": "每次都是软删除 + 重写整份文档，比插入还贵。"
+    },
+    {
+     "a": "s",
+     "b": "es",
+     "lab": "查询变慢"
+    }
+   ],
+   "after": {
+    "title": "计数在外面累加，定期批量刷热度",
+    "add": [
+     {
+      "id": "rc",
+      "t": "cache",
+      "label": "Redis 计数",
+      "sub": "INCR 累加",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "高频计数在 Redis / 计数服务里累加。",
+       "cap": "单分片约 10 万 ops/s。"
+      }
+     }
+    ],
+    "drop": [
+     "api>es"
+    ],
+    "addE": [
+     {
+      "a": "api",
+      "b": "rc",
+      "lab": "INCR",
+      "hot": true
+     },
+     {
+      "a": "rc",
+      "b": "es",
+      "lab": "每 5 分钟 bulk 刷热度",
+      "hot": true,
+      "info": "变化过的视频合并成一条更新：写入只剩「变化过的视频数 ÷ 300」次/s。"
+     }
+    ],
+    "set": {
+     "es": {
+      "sub": "近似热度分数"
+     }
+    },
+    "eset": {
+     "s>es": {
+      "lab": "按近似热度排序"
+     }
+    },
+    "note": "segment 不可变，更新 = 软删除 + 重写。计数移到 Redis 累加，每几分钟把变化过的视频热度批量刷进 ES；排序用近似热度就够。"
+   },
+   "follow": {
+    "ask": "热度刷新间隔从 5 分钟改成 10 秒，ES 写入量和结果新鲜度各会怎么变？",
+    "over": [
+     "rc"
+    ],
+    "overLab": "10 秒",
+    "opts": [
+     {
+      "text": "写入量 ≈ 每个周期内变化过的视频数 ÷ 周期：周期缩 30 倍，合并效果变差，热门视频每 10 秒都要重写，写入可能涨几十倍；新鲜度换来的排序收益很小，保持分钟级，实时榜单另走 Redis",
+      "tier": "great",
+      "why": "把新鲜度的收益和写入代价都量化，再决定。"
+     },
+     {
+      "text": "写入量不变，新鲜度更好，直接改",
+      "tier": "bad",
+      "why": "合并窗口变小，同一视频被重写的次数成倍增加。"
+     },
+     {
+      "text": "改成 10 秒，同时给 ES 加节点",
+      "tier": "good",
+      "why": "扛得住，但为几乎看不出的新鲜度多花钱。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rc": {
+       "sub": "分钟级刷新 · 榜单走 Redis"
+      }
+     }
+    },
+    "note": "刷新保持分钟级；需要实时的榜单直接读 Redis。"
+   }
+  },
+  "elas-10": {
+   "title": "dynamic mapping 一把梭",
+   "hint": "User 对象 40 个字段全被自动映射进 ES，实际只按昵称和城市搜。点出有问题的字段。",
+   "bad": [
+    "fid",
+    "fbig"
+   ],
+   "badWhy": "对：id 被自动识别成 text 会被分词，精确查找和排序出错；头像 base64、设置 JSON 这些不搜的字段也建了索引，白白放大内存、磁盘，大字段还拖慢写入。",
+   "alt": {
+    "es": "索引本身能用，问题出在它怎么处理具体字段，点那几个字段。",
+    "app": "写入的数据没问题，问题在 mapping。",
+    "q": "只按昵称和城市搜，需求很清楚。"
+   },
+   "nodes": [
+    {
+     "id": "app",
+     "t": "api",
+     "label": "用户服务",
+     "sub": "写整个 User 对象",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "q",
+     "t": "client",
+     "label": "搜索",
+     "sub": "只按昵称 + 城市",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "es",
+     "t": "search",
+     "label": "ES 用户索引",
+     "sub": "dynamic mapping · 40 字段",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "fid",
+     "t": "fs",
+     "label": "id 字段",
+     "sub": "被识别成 text",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "trap": "text 会被分词，精确匹配和排序都不对。"
+     }
+    },
+    {
+     "id": "fbig",
+     "t": "fs",
+     "label": "头像 / 设置 JSON",
+     "sub": "也建了索引",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "trap": "不搜的字段也建倒排 / 列存结构。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "es",
+     "lab": "整个对象",
+     "hot": true
+    },
+    {
+     "a": "q",
+     "b": "es",
+     "lab": "昵称 · 城市"
+    },
+    {
+     "a": "es",
+     "b": "fid",
+     "lab": "分词",
+     "bad": true
+    },
+    {
+     "a": "es",
+     "b": "fbig",
+     "lab": "建索引",
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "显式 mapping，只索引需要的字段",
+    "set": {
+     "es": {
+      "sub": "显式 mapping",
+      "info": {
+       "why": "mapping 是 ES 性能里最主要的可控旋钮之一。",
+       "trap": "改字段类型通常要 reindex，所以要提前想清楚。"
+      }
+     },
+     "fid": {
+      "sub": "keyword · 整值匹配",
+      "info": {
+       "why": "id、城市这类整值匹配用 keyword；昵称要分词模糊搜才用 text。"
+      }
+     },
+     "fbig": {
+      "label": "其余字段",
+      "sub": "不索引 / 不进 ES",
+      "info": {
+       "why": "放 _source 里 index:false，或干脆不进 ES。"
+      }
+     }
+    },
+    "eset": {
+     "es>fid": {
+      "lab": "keyword",
+      "bad": false
+     },
+     "es>fbig": {
+      "lab": "index: false",
+      "bad": false,
+      "dash": true
+     }
+    },
+    "note": "显式写 mapping：昵称 text、城市和 id keyword，其余字段不索引或不进 ES。"
+   },
+   "follow": {
+    "ask": "已经上线的索引发现 id 映射错了，你怎么在不停服的情况下修？",
+    "over": [
+     "es"
+    ],
+    "overLab": "已上线",
+    "opts": [
+     {
+      "text": "新建 mapping 正确的 users_v2，双写 + reindex API 回填，校验数量和抽样查询，再用别名（alias）原子切换读写，最后删旧索引",
+      "tier": "great",
+      "why": "别名让切换对应用透明，回填期间旧索引照常服务。"
+     },
+     {
+      "text": "直接改现有索引的字段类型",
+      "tier": "bad",
+      "why": "已有字段的类型改不了，只能 reindex。"
+     },
+     {
+      "text": "停服一晚重建索引",
+      "tier": "good",
+      "why": "能修好，但要停服。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "v2",
+       "t": "search",
+       "label": "users_v2",
+       "sub": "alias 原子切换",
+       "x": 2,
+       "y": 2,
+       "info": {
+        "why": "正确 mapping 的新索引，回填完成后切别名。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "es",
+       "b": "v2",
+       "lab": "reindex 回填",
+       "dash": true
+      }
+     ]
+    },
+    "note": "新索引 + 双写 / reindex 回填 + alias 原子切换。"
+   }
+  }
+ }
+}

@@ -1,0 +1,87 @@
+{
+ "chapter": "sd__deep-dives__dynamodb",
+ "q": {
+  "ddbd-06": {
+   "title": "靠 GSI 查重保证邮箱唯一",
+   "hint": "两个人几乎同时用同一个邮箱注册。先在图上点出出问题的地方。",
+   "bad": ["gsi", "svc"],
+   "badWhy": "对：两个坑叠在一起。先查后写本身不原子，两个并发注册都通过检查；而 GSI 是异步更新、只支持最终一致读，刚写进去的用户几百毫秒内在 GSI 里可能查不到，连先后两次注册都可能撞。",
+   "alt": {"tb": "主表照常写入了；问题是写之前的那次检查靠不住。", "r1": "用户没做错什么。", "r2": "用户没做错什么。"},
+   "nodes": [
+    {"id": "r1", "t": "client", "label": "注册 A", "sub": "a@x.com", "x": 0, "y": 0},
+    {"id": "r2", "t": "client", "label": "注册 B", "sub": "也是 a@x.com", "x": 0, "y": 2},
+    {"id": "svc", "t": "api", "label": "注册服务", "sub": "先查 GSI 再 Put", "x": 2, "y": 1, "info": {"trap": "Query 和 PutItem 是两步，中间没有任何保护。"}},
+    {"id": "tb", "t": "nosql", "label": "users 表", "sub": "PK = user_id", "x": 4, "y": 0, "info": {"why": "主键是 user_id，表本身不知道 email 要唯一。"}},
+    {"id": "gsi", "t": "nosql", "label": "email GSI", "sub": "异步 · 最终一致", "x": 4, "y": 2, "info": {"why": "从主表异步复制过来。", "trap": "GSI 不支持强一致读。"}}
+   ],
+   "edges": [
+    {"a": "r1", "b": "svc", "lab": "注册", "hot": true},
+    {"a": "r2", "b": "svc", "lab": "同时注册", "hot": true},
+    {"a": "svc", "b": "gsi", "lab": "Query：两次都查不到", "hot": true, "bad": true},
+    {"a": "svc", "b": "tb", "lab": "两次 PutItem 都成功", "hot": true, "bad": true},
+    {"a": "tb", "b": "gsi", "lab": "异步复制 · 几百 ms", "dash": true}
+   ],
+   "after": {
+    "title": "email 唯一性 item + 事务条件写",
+    "drop": ["svc>gsi"],
+    "set": {"svc": {"sub": "TransactWriteItems"}},
+    "add": [{"id": "em", "t": "nosql", "label": "email 唯一 item", "sub": "PK = EMAIL#a@x.com", "x": 2, "y": 3, "info": {"why": "以 email 为 partition key 的一条 item，写入带 attribute_not_exists：第二个注册的条件失败。", "cap": "TransactWriteItems 最多 100 个 item，可以跨表。"}}],
+    "addE": [{"a": "svc", "b": "em", "lab": "attribute_not_exists", "hot": true}],
+    "eset": {"svc>tb": {"lab": "同一事务写用户", "bad": false, "info": "用户 item 和 email item 一起写，任何一条失败整个事务回滚；B 拿到「邮箱已被注册」。"}},
+    "note": "GSI 异步、只能最终一致读，先查后写也不原子；改成以 email 为主键的唯一性 item，和用户 item 一起 TransactWriteItems，email 那条带 attribute_not_exists。"
+   },
+   "follow": {
+    "ask": "用户改邮箱时，这套唯一性 item 要怎么维护？",
+    "over": ["em"],
+    "overLab": "改邮箱",
+    "opts": [
+     {"text": "一个事务里三件事：删旧 email item（条件：属于这个 user）、写新 email item（attribute_not_exists）、更新用户 item 的 email；任何一步失败全部回滚", "tier": "great", "why": "新邮箱被占就整体失败，旧邮箱也不会被提前释放。"},
+     {"text": "先改用户 item，再异步删旧写新", "tier": "bad", "why": "中间窗口里新邮箱可能被别人抢注，旧邮箱也可能一直被占着。"},
+     {"text": "旧的 email item 留着不删", "tier": "good", "why": "不会出错，但旧邮箱永远不能被别人注册，数据还越积越多。"}
+    ],
+    "after": {"set": {"em": {"sub": "改邮箱：事务删旧写新"}}},
+    "note": "改邮箱用一个事务：删旧、写新（条件写）、改用户 item。"
+   }
+  },
+  "ddbd-07": {
+   "title": "早上看到的还是旧价格",
+   "hint": "API 走 DAX，夜间批处理直接写表。先在图上点出问题的源头。",
+   "bad": ["bl"],
+   "badWhy": "对：DAX 是读穿 / 写穿缓存，只有经过它的写才会让缓存失效。批处理用普通 SDK 绕过 DAX 直接写表，DAX 里旧的 item 和 query 结果一直留到 TTL 过期或被淘汰。",
+   "alt": {"dax": "DAX 照常工作：它只知道经过它的写。是谁绕开了它？", "tb": "表里已经是新价格了；问题是用户读到的不是表。", "api": "API 正确地走了 DAX。", "u": "用户只是在看价格。"},
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "x": 0, "y": 3},
+    {"id": "api", "t": "api", "label": "商品 API", "sub": "读写都走 DAX", "x": 0, "y": 1},
+    {"id": "dax", "t": "cache", "label": "DAX", "sub": "缓存着旧价格", "x": 2, "y": 1, "info": {"why": "item 缓存和 query 缓存，默认 TTL 5 分钟。", "trap": "看不到绕过它直接写表的变更。"}},
+    {"id": "tb", "t": "nosql", "label": "DynamoDB 商品表", "sub": "已是新价格", "x": 4, "y": 1},
+    {"id": "bl", "t": "worker", "label": "夜间批处理", "sub": "SDK 直接改价", "x": 4, "y": 3, "info": {"why": "Lambda 用普通 DynamoDB SDK 批量更新价格。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "api", "lab": "看价格", "hot": true},
+    {"a": "api", "b": "dax", "lab": "读", "hot": true},
+    {"a": "dax", "b": "tb", "lab": "命中就不回源", "bad": true},
+    {"a": "bl", "b": "tb", "lab": "绕过 DAX 改价", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "所有写都让缓存知道",
+    "set": {"bl": {"sub": "改用 DAX 客户端写"}, "dax": {"sub": "收到变更即失效"}},
+    "eset": {"bl>tb": {"lab": "改价 → Streams 通知", "bad": false}, "dax>tb": {"lab": "未命中回源", "bad": false}},
+    "add": [{"id": "st", "t": "queue", "label": "DynamoDB Streams", "sub": "变更 → 失效缓存", "x": 2, "y": 3, "info": {"why": "兜底：任何绕过 DAX 的写都会出现在 Streams 里，消费者据此刷新或失效缓存。", "trap": "下单时用强一致读核对价格：DAX 会直接透传强一致读，不走缓存。"}}],
+    "addE": [{"a": "tb", "b": "st", "lab": "变更事件"}, {"a": "st", "b": "dax", "lab": "失效 / 刷新"}],
+    "note": "DAX 只对经过它的写自动失效：让批处理也走 DAX 客户端，或用 Streams 触发失效；价格这类敏感数据下单时用强一致读核对。"
+   },
+   "follow": {
+    "ask": "缩短 TTL 会让表的 RCU 压力怎样变化？你怎么估？",
+    "over": ["dax"],
+    "overLab": "回源",
+    "opts": [
+     {"text": "回源读 ≈ 热 key 数 ÷ TTL + 长尾未命中。比如 10 万个热门商品，TTL 从 5 分钟降到 30 秒，回源从约 330 次/s 涨到约 3,300 次/s；最终一致读每次 0.5 RCU，约 1,650 RCU。先看 DAX 的 miss 指标再定", "tier": "great", "why": "给出了估算公式、具体数字和验证手段。"},
+     {"text": "TTL 只影响缓存，和表没关系", "tier": "bad", "why": "TTL 越短，过期越频繁，每次过期都要回源读表。"},
+     {"text": "RCU 和 TTL 成反比，TTL 缩 10 倍 RCU 涨 10 倍", "tier": "good", "why": "对热 key 部分大致成立，但没算长尾未命中，也没给出具体数字。"}
+    ],
+    "after": {"set": {"dax": {"sub": "TTL 30 s · 回源约 ×10"}}},
+    "note": "回源 ≈ 热 key 数 ÷ TTL：TTL 缩 10 倍，热 key 回源涨约 10 倍，按 0.5 RCU/次估。"
+   }
+  }
+ }
+}

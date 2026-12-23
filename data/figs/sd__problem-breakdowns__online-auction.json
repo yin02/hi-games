@@ -1,0 +1,365 @@
+{
+ "chapter": "sd__problem-breakdowns__online-auction",
+ "q": {
+  "auc-04": {
+   "title": "三条功能，两个服务",
+   "hint": "创建 / 查看和出价走不同的服务。答完题会把接口名补上。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "买家 / 卖家", "x": 0, "y": 1},
+    {"id": "gw", "t": "gw", "label": "API 网关", "sub": "鉴权 → userId", "x": 1, "y": 1, "info": {"why": "从认证 token 里取 userId，下游接口不让客户端自己填。"}},
+    {"id": "as", "t": "api", "label": "拍卖服务", "sub": "创建 / 查看", "x": 3, "y": 0, "info": {"why": "普通 CRUD，读多写少。", "num": "1000 万场 / 周 ≈ 每秒十几场新拍卖。"}},
+    {"id": "bs", "t": "api", "label": "出价服务", "sub": "比价 · 并发", "n": "×N", "x": 3, "y": 2, "info": {"why": "出价量约是创建的 100 倍，比价、并发、实时推送都在这里。", "num": "平均约 1,400 次/s，峰值约 1.5 万次/s。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "auctions · bids", "x": 4, "y": 1, "info": {"why": "拍卖和出价都要强一致，用关系库。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "lab": "HTTPS", "hot": true, "info": "用户到机房约 30 ms。"},
+    {"a": "gw", "b": "as", "lab": "创建 / 查看 ?", "info": "两个接口。"},
+    {"a": "gw", "b": "bs", "lab": "出价 ?", "hot": true, "info": "一个接口，流量最大。"},
+    {"a": "as", "b": "db", "lab": "读写拍卖"},
+    {"a": "bs", "b": "db", "lab": "比价 + 写出价", "hot": true}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "买家点「出价」"},
+    {"at": "gw", "ms": 30, "note": "到网关约 30 ms，校验 token 取出 userId"},
+    {"at": "bs", "ms": 1, "note": "转给出价服务"},
+    {"at": "db", "ms": 5, "note": "比较当前最高价并写入出价，约 5 ms"},
+    {"at": "u", "ms": 30, "note": "返回结果，总共约 70 ms"}
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "eset": {
+     "gw>as": {"lab": "POST /auctions · GET /:id", "info": "POST /auctions {item, startDate, endDate, startingPrice} → Auction & Item；GET /auctions/:auctionId → Auction & Item。"},
+     "gw>bs": {"lab": "POST /auctions/:id/bids", "info": "body 只有 {amount}，返回 Bid；userId 从 token 取。"}
+    },
+    "note": "POST /auctions 建拍卖、GET /auctions/:id 看拍卖、POST /auctions/:id/bids {amount} 出价；出价单独成服务：流量约 100 倍、独立扩容、并发逻辑集中。"
+   },
+   "follow": {
+    "ask": "出价接口返回 200 的时候，代表出价已经被接受了吗？",
+    "over": ["bs"],
+    "overLab": "语义",
+    "opts": [
+     {"text": "看设计：同步比价时 200 = 已接受；引入队列后应返回 202「已收到」，接受还是被超过通过推送告诉用户", "tier": "great", "why": "把「收到」和「接受」分开说清楚，客户端才知道该显示什么。"},
+     {"text": "是，200 就是最高价", "tier": "bad", "why": "下一毫秒就可能被别人超过；用队列时 200 只说明写进去了。"},
+     {"text": "不返回结果，让客户端自己轮询", "tier": "good", "why": "能用，但用户要自己刷新才知道结果，体验差。"}
+    ],
+    "after": {"set": {"bs": {"sub": "202 已收到 · 结果推送"}}, "eset": {"gw>bs": {"lab": "POST …/bids → 202"}}},
+    "note": "异步出价返回 202「已收到」；接受或被超过的结果通过 SSE 推送。"
+   }
+  },
+  "auc-05": {
+   "title": "A 出 $100，B 紧接着出 $20",
+   "hint": "先在图上点出出错的地方。当前最高价 $10。",
+   "bad": ["s1", "s2"],
+   "badWhy": "对：出价服务先读最高价、再插入，两步之间没有锁或条件。B 读到的还是 $10，$20 也被接受了，两个人都以为自己最高。",
+   "alt": {"db": "数据库照指令执行了两次 INSERT。比较和写入是谁拆成两步的？", "ua": "买家没做错什么。", "ub": "买家没做错什么。"},
+   "nodes": [
+    {"id": "ua", "t": "client", "label": "买家 A", "sub": "出 $100", "x": 0, "y": 0},
+    {"id": "ub", "t": "client", "label": "买家 B", "sub": "出 $20", "x": 0, "y": 2},
+    {"id": "s1", "t": "api", "label": "出价服务 #1", "sub": "读 MAX → INSERT", "x": 1, "y": 0, "info": {"trap": "读和写之间有空档，别人的出价可能插进来。"}},
+    {"id": "s2", "t": "api", "label": "出价服务 #2", "sub": "读 MAX → INSERT", "x": 1, "y": 2, "info": {"trap": "几乎同时读，读到的也是 $10。"}},
+    {"id": "db", "t": "db", "label": "bids 表", "sub": "当前最高 $10", "x": 3, "y": 1, "info": {"why": "每次出价一行。", "trap": "每次都要 SELECT MAX，出价越多越慢。"}}
+   ],
+   "edges": [
+    {"a": "ua", "b": "s1", "lab": "$100", "hot": true},
+    {"a": "ub", "b": "s2", "lab": "$20", "hot": true},
+    {"a": "s1", "b": "db", "lab": "① 读到 $10 → ③ 接受 $100", "hot": true, "bad": true, "info": "t=0 ms 读到 $10，t=3 ms 插入 accepted。"},
+    {"a": "s2", "b": "db", "lab": "② 也读到 $10 → ④ 接受 $20", "hot": true, "bad": true, "info": "t=1 ms 读到旧值 $10，t=4 ms 也插入 accepted：B 的出价本该被拒。"}
+   ],
+   "after": {
+    "title": "比较和写入变成一个原子操作",
+    "set": {
+     "db": {"label": "auctions + bids", "sub": "max_bid 单行 · 条件更新", "info": {"why": "当前最高价收敛到 auctions 表的一行：锁这一行做短事务，或条件更新。", "trap": "只锁尽量少的行、锁尽量短的时间。"}},
+     "s1": {"sub": "原子比较并写"}, "s2": {"sub": "原子比较并写"}
+    },
+    "eset": {
+     "s1>db": {"lab": "WHERE max_bid=10 → 成功", "bad": false},
+     "s2>db": {"lab": "条件不成立 → 拒绝 $20", "bad": false, "info": "更新 0 行，重读到 $100，$20 被拒。"}
+    },
+    "note": "根因是读最高价和写出价不原子；把比较和写入放进一个原子操作（锁 auctions 这一行或条件更新），B 的 $20 被拒。"
+   },
+   "follow": {
+    "ask": "你说加锁，锁哪些行？锁多久？",
+    "over": ["db"],
+    "overLab": "锁范围",
+    "opts": [
+     {"text": "只锁 auctions 表里这场拍卖的那一行（max_bid），事务里只做比较 + 写出价记录，几毫秒内提交", "tier": "great", "why": "锁一行、锁几毫秒：不同拍卖互不影响，同一场的出价短暂排队。"},
+     {"text": "锁住 bids 表里这场拍卖的所有出价行再求 MAX", "tier": "bad", "why": "锁不住新插入的行（幻读），出价越多锁的行越多、越慢。"},
+     {"text": "用 Redis 分布式锁按 auctionId 加锁", "tier": "good", "why": "能串行化，但锁不在数据库事务里，锁过期或进程卡顿时仍可能并发写。"}
+    ],
+    "after": {"set": {"db": {"sub": "只锁 1 行 · 几 ms"}}},
+    "note": "只锁 auctions 里这一行，事务几毫秒内提交。"
+   }
+  },
+  "auc-06": {
+   "title": "第一版：围观者定时轮询",
+   "hint": "围观者每 2 秒问一次最高价。点「请求走一遍」看一次轮询看到了什么。",
+   "nodes": [
+    {"id": "v", "t": "client", "label": "围观者", "sub": "每 2 秒问一次", "x": 0, "y": 1, "info": {"why": "打开拍卖页的人，想看最新最高价。"}},
+    {"id": "as", "t": "api", "label": "拍卖服务", "sub": "GET 最高价", "x": 2, "y": 1, "info": {"why": "每次轮询都要处理一次。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "auctions.max_bid", "x": 4, "y": 1},
+    {"id": "bd", "t": "client", "label": "出价者", "x": 0, "y": 3},
+    {"id": "bs", "t": "api", "label": "出价服务", "x": 2, "y": 3}
+   ],
+   "edges": [
+    {"a": "v", "b": "as", "lab": "GET · 每 2 s", "hot": true},
+    {"a": "as", "b": "db", "lab": "读 max_bid", "hot": true},
+    {"a": "bd", "b": "bs", "lab": "出价"},
+    {"a": "bs", "b": "db", "lab": "更新 max_bid"}
+   ],
+   "walk": [
+    {"at": "v", "ms": 0, "note": "围观者发一次轮询"},
+    {"at": "as", "ms": 30, "note": "到拍卖服务约 30 ms"},
+    {"at": "db", "ms": 5, "note": "读 max_bid 约 5 ms"},
+    {"at": "v", "ms": 30, "note": "拿到价格；下一次要等 2 秒"}
+   ],
+   "after": {
+    "title": "升级：SSE + Pub/Sub",
+    "set": {"as": {"label": "SSE 推送服务", "sub": "长连接 · 变了才推", "info": {"why": "服务器到客户端单向推送，比 WebSocket 轻。", "cap": "一台调优后约 10 万条长连接。"}}, "v": {"sub": "SSE 长连接"}},
+    "eset": {"v>as": {"lab": "变价才推", "info": "价格没变就不发任何东西。"}, "as>db": {"lab": "连上时读一次", "hot": false}},
+    "add": [{"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "Redis", "x": 1, "y": 2, "info": {"why": "出价服务发布新最高价，所有推送服务器订阅，跨服务器广播。"}}],
+    "addE": [{"a": "bs", "b": "ps", "lab": "发布新最高价", "hot": true}, {"a": "ps", "b": "as", "lab": "订阅", "hot": true}],
+    "walk": [
+     {"at": "bd", "ms": 0, "note": "有人出价"},
+     {"at": "bs", "ms": 30, "note": "出价服务接受，约 30 ms"},
+     {"at": "ps", "ms": 1, "note": "发布到 Pub/Sub"},
+     {"at": "as", "ms": 1, "note": "推送服务器收到"},
+     {"at": "v", "ms": 30, "note": "通过 SSE 推给围观者：从出价到看到约 60 ms，而不是最多 2 秒"}
+    ],
+    "note": "轮询先让功能成立；但热门拍卖 2 秒太慢，而且绝大多数轮询拿到的是没变的价格。升级为 SSE 推送 + Pub/Sub 跨服务器广播。"
+   },
+   "follow": {
+    "ask": "一场热门拍卖有 10 万人在看，每 2 秒轮询一次，后端每秒要扛多少请求？",
+    "over": ["as"],
+    "overLab": "5 万/s",
+    "opts": [
+     {"text": "10 万 ÷ 2 = 每秒 5 万次，而价格每秒可能只变几次：几乎全是白问；换 SSE 后只在变价时推", "tier": "great", "why": "先把数算出来，浪费就一目了然。"},
+     {"text": "每秒 10 万次", "tier": "bad", "why": "每人 2 秒一次，是 5 万次/秒。"},
+     {"text": "每秒 5 万次，前面加个缓存就行", "tier": "good", "why": "数对了，缓存能护住数据库，但请求量一点没少，延迟也还是最多 2 秒。"}
+    ],
+    "after": {"set": {"v": {"sub": "10 万人 · 只收变价"}}},
+    "note": "轮询要 5 万次/秒，SSE 只在变价时推。"
+   }
+  },
+  "auc-07": {
+   "title": "同一场拍卖的并发出价",
+   "hint": "两个出价几乎同时到。怎么保证只接受真正更高的那个，又不拖慢出价？",
+   "nodes": [
+    {"id": "ua", "t": "client", "label": "买家 A", "sub": "出 $120", "x": 0, "y": 0},
+    {"id": "ub", "t": "client", "label": "买家 B", "sub": "出 $110", "x": 0, "y": 2},
+    {"id": "bs", "t": "api", "label": "出价服务", "sub": "比价 + 写入", "n": "×N", "x": 2, "y": 1, "info": {"why": "多台并行，同一场的出价可能落在不同实例上。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "auctions · bids", "x": 4, "y": 1, "info": {"why": "出价记录和拍卖都在这里。", "trap": "bids 表一场可能几百行，每次求 MAX 越来越慢。"}}
+   ],
+   "edges": [
+    {"a": "ua", "b": "bs", "lab": "$120", "hot": true},
+    {"a": "ub", "b": "bs", "lab": "$110", "hot": true},
+    {"a": "bs", "b": "db", "lab": "怎么原子比较？", "hot": true, "dash": true}
+   ],
+   "after": {
+    "title": "max_bid 单行 + 条件更新（OCC）",
+    "set": {"db": {"sub": "auctions.max_bid 单行", "info": {"why": "当前最高价收敛到一行，相当于把数据库自己当缓存；一致性留在同一个库里。", "num": "多数拍卖不会同时有人出价，冲突少，几乎不重试。", "trap": "Redis 存最高价：Redis 和数据库之间没有事务，最高价和出价记录可能对不上。"}}, "bs": {"sub": "失败就重读重试"}},
+    "eset": {"bs>db": {"lab": "UPDATE … WHERE max_bid=:old", "dash": false, "info": "更新 1 行才写出价记录；0 行说明被别人抢先，重读 max_bid 再比。"}},
+    "walk": [
+     {"at": "ua", "ms": 0, "note": "A 出 $120"},
+     {"at": "bs", "ms": 30, "note": "读到 max_bid = $100"},
+     {"at": "db", "ms": 3, "note": "UPDATE … SET max_bid=120 WHERE max_bid=100 → 1 行，接受，写出价记录"},
+     {"at": "bs", "ms": 3, "note": "B 也带着 old=$100 条件更新 → 0 行；重读到 $120，$110 被拒"}
+    ],
+    "note": "最高价放在 auctions 表一行，条件更新成功才写出价记录，失败重读重试；只碰一行、不长时间持锁。"
+   },
+   "follow": {
+    "ask": "热门拍卖最后 10 秒每秒几千次出价，OCC 的冲突率会怎样？",
+    "over": ["db"],
+    "overLab": "冲突",
+    "opts": [
+     {"text": "冲突率会飙升，大量重试白白浪费；这场拍卖的出价按 auctionId 进 Kafka 同一分区，由一个消费者顺序比价，不再冲突", "tier": "great", "why": "热点下 OCC 约 2,000/s 还在被重试吃掉；串行消费约 1,800/s 稳定，多出来的在 Kafka 里排队不丢。"},
+     {"text": "OCC 不加锁，所以没有影响", "tier": "bad", "why": "不加锁不等于不冲突：几千个请求带着同一个 old 值，只有一个成功，其余全部重试。"},
+     {"text": "改成 SELECT … FOR UPDATE 锁这一行", "tier": "good", "why": "不再重试，但几千个事务排队等一把行锁，延迟会拉长。"}
+    ],
+    "after": {"add": [{"id": "kq", "t": "queue", "label": "Kafka bids", "sub": "按 auctionId 分区", "x": 2, "y": 3, "info": {"why": "同一场拍卖的出价进同一分区，消费者按顺序比价。"}}], "addE": [{"a": "kq", "b": "bs", "lab": "同一场顺序消费", "hot": true}], "set": {"bs": {"sub": "单消费者串行比价"}}},
+    "note": "热点拍卖改成按 auctionId 分区串行处理，冲突消失，峰值在 Kafka 里排队。"
+   }
+  },
+  "auc-08": {
+   "title": "结束前几分钟的出价尖峰",
+   "hint": "一个出价都不能丢。点出价服务看它能扛多少。",
+   "nodes": [
+    {"id": "bd", "t": "client", "label": "出价者", "sub": "300/s → 3,000/s", "x": 0, "y": 1, "info": {"why": "热门拍卖最后几分钟，出价突然涨 10 倍。"}},
+    {"id": "bs", "t": "api", "label": "出价服务", "sub": "同步处理每个出价", "x": 2, "y": 1, "info": {"why": "收到就比价、写库、返回。", "cap": "同一场拍卖热点下约 2,000/s。", "trap": "超过处理能力就报错，用户重试让流量更大。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "max_bid · bids", "x": 4, "y": 1}
+   ],
+   "edges": [
+    {"a": "bd", "b": "bs", "lab": "3,000/s", "hot": true, "bad": true},
+    {"a": "bs", "b": "db", "lab": "条件更新", "hot": true}
+   ],
+   "after": {
+    "title": "先写 Kafka，再按自己的速度处理",
+    "add": [{"id": "kq", "t": "queue", "label": "Kafka bids", "sub": "按 auctionId 分区", "x": 2, "y": 3, "info": {"why": "落盘 + 多副本，写入成功就能告诉用户「已收到」；同一场的出价在一个分区里按到达顺序处理，同价先到者赢。", "cap": "几个分区就能扛住全站约 1.5 万/s。", "trap": "「已收到」不等于「已接受」；出价时间以入队时间为准。"}}],
+    "drop": ["bd>bs"],
+    "addE": [{"a": "bd", "b": "kq", "lab": "写入即「已收到」", "hot": true}, {"a": "kq", "b": "bs", "lab": "按自己速度消费", "hot": true}],
+    "set": {"bs": {"sub": "顺序消费 · 挂了可重试"}},
+    "walk": [
+     {"at": "bd", "ms": 0, "note": "点出价"},
+     {"at": "kq", "ms": 35, "note": "到机房约 30 ms，写入 Kafka 约 2–10 ms，落盘多副本"},
+     {"at": "bd", "ms": 30, "note": "返回「已收到」"},
+     {"at": "bs", "ms": 5, "note": "出价服务从分区里按顺序取出，平时几毫秒；高峰时在队列里排一会儿"},
+     {"at": "db", "ms": 3, "note": "条件更新 max_bid，写出价记录"}
+    ],
+    "note": "出价先写进按 auctionId 分区的 Kafka：写入即持久化、尖峰被缓冲、同一场按到达顺序处理；代价是多几毫秒和「收到 ≠ 接受」。"
+   },
+   "follow": {
+    "ask": "用户点完出价只看到「已收到」，他要等多久才知道自己是不是最高价？",
+    "over": ["kq"],
+    "overLab": "等多久",
+    "opts": [
+     {"text": "平时几十毫秒：消费者处理完立刻通过 SSE 推结果；高峰时取决于队列积压，要监控 consumer lag，界面显示「排队中」", "tier": "great", "why": "说清楚了正常和高峰两种情况，以及怎么让用户看到进度。"},
+     {"text": "马上就知道，Kafka 很快", "tier": "bad", "why": "写入快不代表处理快；高峰时积压可能有几秒。"},
+     {"text": "让用户刷新页面看", "tier": "good", "why": "能看到，但要用户自己操作，最后几秒根本来不及。"}
+    ],
+    "after": {"add": [{"id": "push", "t": "api", "label": "SSE 推送", "sub": "接受 / 被超过", "x": 4, "y": 3, "info": {"why": "出价服务处理完就推结果给出价者和所有围观者。"}}], "addE": [{"a": "bs", "b": "push", "lab": "处理结果", "hot": true}]},
+    "note": "处理完立刻 SSE 推结果；积压时监控 lag 并在界面显示排队中。"
+   }
+  },
+  "auc-09": {
+   "title": "出价在 A，围观者在 B",
+   "hint": "推送服务器有几百台。出价落在 A，看这场拍卖的人连在 B 上。",
+   "nodes": [
+    {"id": "bd", "t": "client", "label": "出价者", "x": 0, "y": 0},
+    {"id": "sa", "t": "api", "label": "服务器 A", "sub": "处理了新出价", "x": 2, "y": 0, "info": {"why": "出价可能被任意一台处理。"}},
+    {"id": "sb", "t": "api", "label": "服务器 B", "sub": "持有围观者连接", "n": "×几百", "x": 2, "y": 2, "info": {"why": "围观者的长连接随机分布在几百台上。", "trap": "B 的内存里不知道 A 刚处理了什么。"}},
+    {"id": "v", "t": "client", "label": "围观者", "sub": "连在 B 上", "x": 0, "y": 2}
+   ],
+   "edges": [
+    {"a": "bd", "b": "sa", "lab": "出价 $150", "hot": true},
+    {"a": "sb", "b": "v", "lab": "怎么知道变价？", "dash": true, "hot": true}
+   ],
+   "after": {
+    "title": "SSE + Pub/Sub",
+    "set": {"sb": {"sub": "SSE 长连接"}, "sa": {"sub": "发布新最高价"}},
+    "eset": {"sb>v": {"lab": "SSE 推 $150", "dash": false}},
+    "add": [{"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "Redis Pub/Sub", "x": 4, "y": 1, "info": {"why": "任何一台收到的出价都能广播到所有持有连接的服务器。", "trap": "断线重连后要先拉一次最新价格，Pub/Sub 不保留历史。"}}],
+    "addE": [{"a": "sa", "b": "ps", "lab": "发布", "hot": true}, {"a": "ps", "b": "sb", "lab": "订阅", "hot": true}],
+    "walk": [
+     {"at": "bd", "ms": 0, "note": "出价 $150"},
+     {"at": "sa", "ms": 30, "note": "服务器 A 接受出价"},
+     {"at": "ps", "ms": 1, "note": "发布「拍卖 X 新最高价 $150」"},
+     {"at": "sb", "ms": 1, "note": "服务器 B 订阅了，收到"},
+     {"at": "v", "ms": 30, "note": "B 推给自己身上关注 X 的连接，出价到看到约 60 ms"}
+    ],
+    "note": "SSE 单向推送正好够用；Pub/Sub 解决出价和围观者不在同一台的问题。"
+   },
+   "follow": {
+    "ask": "1000 万场拍卖，每台服务器订阅所有拍卖的消息吗？还是按拍卖订阅频道？",
+    "over": ["ps"],
+    "overLab": "扇出",
+    "opts": [
+     {"text": "按拍卖分频道：连接打开时 SUBSCRIBE auction:{id}，这台上最后一个围观者离开时 UNSUBSCRIBE；每台只收自己身上有人看的拍卖", "tier": "great", "why": "每台收到的消息量只和它身上的围观者相关，而不是全网所有出价。"},
+     {"text": "每台都订阅全部拍卖，自己过滤", "tier": "bad", "why": "几百台每台都要收全网约 1.5 万/s 的峰值消息，绝大部分直接丢掉。"},
+     {"text": "按 auctionId 把围观者路由到固定的推送服务器", "tier": "good", "why": "能减少广播，但爆款拍卖的几万人全挤在一台上，那台扛不住。"}
+    ],
+    "after": {"set": {"ps": {"sub": "auction:{id} 频道"}}},
+    "note": "按拍卖分频道，有人看才订阅，人走了退订。"
+   }
+  },
+  "auc-10": {
+   "title": "出价速率",
+   "hint": "问号是你要算的数。答完题会自动填上。",
+   "nodes": [
+    {"id": "au", "t": "client", "label": "1000 万场拍卖", "sub": "每场一周 ~100 次出价", "x": 0, "y": 1},
+    {"id": "kq", "t": "queue", "label": "Kafka bids", "x": 1, "y": 1, "info": {"why": "先收下出价。", "cap": "单分区约 1 万条/s。"}},
+    {"id": "bs", "t": "api", "label": "出价服务", "x": 3, "y": 0},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "单库扛得住？", "n": "× ?", "x": 3, "y": 2, "info": {"why": "每次出价都是写：条件更新 max_bid + 插入出价记录。", "cap": "单个 Postgres 安全写入几千次/s。"}}
+   ],
+   "edges": [
+    {"a": "au", "b": "kq", "lab": "平均 ? /s", "hot": true},
+    {"a": "kq", "b": "bs", "lab": "峰值 ? /s", "hot": true},
+    {"a": "bs", "b": "db", "lab": "每次出价 2 次写", "hot": true}
+   ],
+   "after": {
+    "title": "算出来的数",
+    "set": {"db": {"sub": "按 auctionId 分片", "n": "×几片", "info": {"why": "峰值约 1.5 万写/s 超过单库安全范围；按 auctionId 分片，同一场的读写都在同一片上，没有跨片查询。", "trap": "总量不难，难的是单场拍卖最后几秒的局部热点。"}}},
+    "eset": {"au>kq": {"lab": "平均约 1,400/s"}, "kq>bs": {"lab": "峰值约 1.5 万/s"}},
+    "note": "1000 万 × 100 ÷ 7 天 ≈ 1.4 亿/天 ÷ 10 万秒 ≈ 1,400/s；峰值按 10 倍约 1.5 万/s。Kafka 轻松扛，单库写不住 → 按 auctionId 分片。"
+   },
+   "follow": {
+    "ask": "按 auctionId 分片后，某场爆款拍卖最后 10 秒每秒 3000 次出价，全落在一个分片的同一行上，怎么办？",
+    "over": ["db"],
+    "overLab": "单行热",
+    "opts": [
+     {"text": "这场的出价已在 Kafka 同一分区里排好队，由一个消费者在内存里维护当前最高价顺序比较：低于当前价的直接拒绝不碰库，只有更高的才更新那一行", "tier": "great", "why": "3000 次里大部分低于当前价，根本不用写；真正要写的那一行没有并发冲突。"},
+     {"text": "给这个分片再拆成更多分片", "tier": "bad", "why": "一行只能在一个分片上，拆多少片都分不开它。"},
+     {"text": "这场拍卖改用 Redis 存最高价", "tier": "good", "why": "比价快了，但 Redis 和数据库之间没有事务，最高价和出价记录可能对不上。"}
+    ],
+    "after": {"set": {"bs": {"sub": "内存比价 · 低价直接拒"}}},
+    "note": "同一分区单消费者内存比价：低价直接拒，只有更高价才写那一行。"
+   }
+  },
+  "auc-11": {
+   "title": "一年存多少",
+   "hint": "问号是你要估的数。注意出价记录。",
+   "nodes": [
+    {"id": "au", "t": "client", "label": "每年 5.2 亿场", "sub": "每场 ~100 次出价", "x": 0, "y": 1},
+    {"id": "bs", "t": "api", "label": "拍卖 + 出价服务", "x": 1, "y": 1},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "一年 ? TB", "x": 3, "y": 1, "info": {"why": "Auction 每条约 1 KB，Bid 每条约 500 字节。"}},
+    {"id": "cold", "t": "blob", "label": "冷存储", "sub": "需要吗？", "opt": true, "x": 3, "y": 3}
+   ],
+   "edges": [
+    {"a": "au", "b": "bs", "lab": "5.2 亿场/年", "hot": true},
+    {"a": "bs", "b": "db", "lab": "每场 ? KB", "hot": true},
+    {"a": "db", "b": "cold", "lab": "?", "dash": true}
+   ],
+   "after": {
+    "title": "估出来：存储不是瓶颈",
+    "set": {"db": {"sub": "约 25 TB/年", "info": {"why": "每场 1 KB + 100 × 0.5 KB = 51 KB；5.2 亿 × 51 KB ≈ 26 TB。", "cap": "几十 TB，分片集群和现代 SSD 都放得下；要做热备复制。", "trap": "逼你分片的是峰值约 1.5 万写/s，不是容量。"}}, "cold": {"sub": "结束的拍卖归档", "opt": false}},
+    "eset": {"bs>db": {"lab": "每场约 51 KB"}, "db>cold": {"lab": "出价占 98%，可归档", "dash": false}},
+    "note": "51 KB × 5.2 亿 ≈ 25 TB/年；存储不是瓶颈，分片是为了写吞吐；出价记录占大头，结束的拍卖可归档到冷存储。"
+   },
+   "follow": {
+    "ask": "如果要永久保留出价历史用于审计，十年后怎么办？",
+    "over": ["cold"],
+    "overLab": "十年",
+    "opts": [
+     {"text": "十年约 250 TB：结束几个月后把出价迁到 S3（Parquet 压缩 + Object Lock 不可改写），数据库只留活跃和近期；审计查询用 Athena 直接扫 S3", "tier": "great", "why": "便宜、不可篡改、还能查；在线库保持小而快。"},
+     {"text": "全部留在在线 Postgres，加分片就行", "tier": "bad", "why": "为了几乎不读的历史数据长期付在线 SSD 和副本的钱，备份恢复也越来越慢。"},
+     {"text": "导出成文件放磁带归档", "tier": "good", "why": "便宜，但审计要查的时候恢复一次要几天。"}
+    ],
+    "after": {"set": {"cold": {"sub": "S3 Object Lock · 十年约 250 TB"}}},
+    "note": "冷热分层：近期在 Postgres，历史出价进 S3（压缩、不可改写），审计用 Athena 查。"
+   }
+  },
+  "auc-12": {
+   "title": "推送要多少台机器",
+   "hint": "问号是你要算的数。两个数字分别影响不同的设计决定。",
+   "nodes": [
+    {"id": "users", "t": "client", "label": "1 亿在线", "sub": "每人一条 SSE", "x": 0, "y": 1},
+    {"id": "push", "t": "api", "label": "推送服务器", "sub": "每台约 10 万连接", "n": "× ?", "x": 2, "y": 1, "info": {"why": "持有长连接，收到新价就推。", "cap": "一台调优后约 10 万条长连接（要靠压测确认）。"}},
+    {"id": "ps", "t": "queue", "label": "Pub/Sub", "x": 4, "y": 1, "info": {"why": "出价服务把新最高价发到这里。"}},
+    {"id": "hot", "t": "client", "label": "爆款拍卖", "sub": "5 万人 · 每秒变 20 次", "x": 2, "y": 3, "info": {"why": "最后 10 秒最高价每秒变 20 次。"}},
+    {"id": "bs", "t": "api", "label": "出价服务", "x": 4, "y": 3}
+   ],
+   "edges": [
+    {"a": "push", "b": "users", "lab": "SSE", "hot": true},
+    {"a": "ps", "b": "push", "lab": "每台收多少？", "hot": true},
+    {"a": "bs", "b": "ps", "lab": "发布"},
+    {"a": "push", "b": "hot", "lab": "每秒推 ? 条", "hot": true}
+   ],
+   "after": {
+    "title": "算出来的数",
+    "set": {"push": {"n": "×1000", "sub": "连接装不进一台"}, "ps": {"sub": "按拍卖分频道"}},
+    "eset": {"push>hot": {"lab": "约 100 万条/s"}, "ps>push": {"lab": "有人看才订阅"}},
+    "note": "1 亿 ÷ 10 万 = 1000 台，必须靠 Pub/Sub 跨服务器广播；爆款 5 万 × 20 = 每秒 100 万条推送，按拍卖分频道或 100 ms 合并来控扇出。"
+   },
+   "follow": {
+    "ask": "100ms 合并一次推送，会不会让最后一秒的出价者看不到别人的更高价？",
+    "over": ["push"],
+    "overLab": "合并",
+    "opts": [
+     {"text": "合并只丢中间值，最后一个值一定推，最多晚 100 ms；而且比价在服务端按真实最高价做，拿旧价出价只会被拒并收到最新价；最后几秒可以对这场关掉合并", "tier": "great", "why": "公平性由服务端保证，推送只影响显示；还能按拍卖阶段动态调整。"},
+     {"text": "会，所以绝对不能合并", "tier": "bad", "why": "每秒 100 万条推送全量发，成本翻倍，换来的只是几十毫秒。"},
+     {"text": "合并间隔拉到 1 秒更省", "tier": "good", "why": "更省，但最后几秒价格每秒变 20 次，1 秒的延迟用户会明显感觉到。"}
+    ],
+    "after": {"set": {"push": {"sub": "合并 100 ms · 末值必推"}}},
+    "note": "合并只丢中间值、末值必推；比价在服务端，旧价出价会被拒并拿到最新价。"
+   }
+  }
+ }
+}

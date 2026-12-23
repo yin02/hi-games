@@ -1,0 +1,50 @@
+{
+"chapter": "sd__core-concepts__api-design",
+"q": {
+"apid-05": {
+ "title": "这套 API 谁都能用、谁都能「误用」",
+ "hint": "三类调用方打同一套接口。点连线看每个请求实际会发生什么。",
+ "nodes": [
+  {"id": "app", "t": "client", "label": "App", "sub": "user_id = 42", "x": 0, "y": 0},
+  {"id": "atk", "t": "client", "label": "攻击者", "sub": "把 42 改成 43", "x": 0, "y": 1.5, "info": {"why": "body 里的 user_id 是自己填的。"}},
+  {"id": "bot", "t": "client", "label": "爬虫 / 预取", "sub": "见到链接就 GET", "x": 0, "y": 3, "info": {"why": "爬虫、浏览器预取、重试都默认 GET 是安全的、可以随便发。"}},
+  {"id": "gw", "t": "gw", "label": "对外 API", "sub": "现在的接口形状", "x": 2, "y": 1.5, "info": {"why": "POST /getUserBookings、GET /cancelBooking、/events?status 与 /bookings?state 并存；出错统一 200 + success:false。"}},
+  {"id": "bs", "t": "api", "label": "订单服务", "x": 4, "y": 0.5},
+  {"id": "mon", "t": "counter", "label": "监控 / 重试", "sub": "全是 200", "x": 4, "y": 2.5, "info": {"why": "按状态码统计成功率、决定要不要重试。", "trap": "出错也返回 200，失败全被当成功。"}}
+ ],
+ "edges": [
+  {"a": "app", "b": "gw", "lab": "POST /getUserBookings", "hot": true},
+  {"a": "atk", "b": "gw", "lab": "{\"user_id\": 43}", "hot": true, "bad": true, "info": "直接看到别人的订单。"},
+  {"a": "bot", "b": "gw", "lab": "GET /cancelBooking?id=987", "hot": true, "bad": true, "info": "爬虫顺手把订单取消了。"},
+  {"a": "gw", "b": "bs"},
+  {"a": "gw", "b": "mon", "lab": "失败也 200", "bad": true}
+ ],
+ "bad": ["gw"],
+ "badWhy": "对：①动作式命名、用 POST 读数据；②身份从请求体取并被信任，改个数字就能看别人的订单；③GET 改状态，爬虫、预取、重试都能把订单取消；④status / state 不一致；⑤出错返回 200，监控、重试、缓存都把失败当成功。",
+ "alt": {"bs": "订单服务的实现可以没问题；问题出在对外接口的形状。", "mon": "监控只能看到 API 返回的东西，是接口让它看不见失败。", "app": "App 只是照着接口调用。"},
+ "after": {
+  "title": "资源化命名 + 身份从 token + 正确的方法和状态码",
+  "set": {"gw": {"sub": "REST · 统一错误结构", "info": {"why": "GET /bookings（用户从 token 取并做授权）；DELETE 或 PATCH 改状态；参数统一用 status；错误用 4xx/5xx + {error: {code, message}}。"}}, "mon": {"sub": "4xx / 5xx 可区分", "info": {"why": "4xx 是调用方的错不重试，5xx 是我们的错可以重试；code 给程序判断，message 给人看。"}}},
+  "eset": {
+   "app>gw": {"lab": "GET /bookings（token 里的人）"},
+   "atk>gw": {"lab": "改 id → 403", "bad": false},
+   "bot>gw": {"lab": "DELETE /bookings/987", "bad": false, "info": "GET 不再有副作用；改状态必须用非安全方法。"},
+   "gw>mon": {"lab": "4xx/5xx + error.code", "bad": false}
+  },
+  "note": "GET /bookings，身份从 token 取并校验权限；取消用 DELETE / PATCH；status 统一命名；出错用 4xx/5xx 加 {error: {code, message}}。"
+ },
+ "follow": {
+  "ask": "取消订单你用 DELETE 还是 PATCH status=cancelled？为什么？",
+  "over": ["gw"],
+  "overLab": "取消",
+  "opts": [
+   {"text": "PATCH /bookings/{id} {status: cancelled}：取消后订单仍然存在（要退款、要留历史、还能查），这是一次状态变化，不是资源消失", "tier": "great", "why": "按资源语义选方法：DELETE 意味着资源没了，取消只是状态流转。"},
+   {"text": "GET /bookings/{id}/cancel，简单好记", "tier": "bad", "why": "又回到了 GET 改状态，爬虫和预取会触发取消。"},
+   {"text": "DELETE /bookings/{id}，语义上就是「不要了」", "tier": "good", "why": "能用，但之后 GET 这个订单该返回 404 还是已取消的订单？语义会别扭。"}
+  ],
+  "after": {"eset": {"bot>gw": {"lab": "PATCH status=cancelled"}}},
+  "note": "PATCH status=cancelled：取消后订单还在，是状态变化不是删除。"
+ }
+}
+}
+}

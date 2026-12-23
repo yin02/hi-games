@@ -1,0 +1,370 @@
+{
+ "chapter": "sd__problem-breakdowns__web-crawler",
+ "q": {
+  "wcr-04": {
+   "title": "输入是种子 URL，输出是文本",
+   "hint": "这不是对外 REST 服务，而是一条数据管道。中间几步还空着，答完题会补上。",
+   "nodes": [
+    {"id": "seed", "t": "client", "label": "种子 URL", "sub": "一批起点", "x": 0, "y": 0, "info": {"why": "输入：给定的一批种子 URL（先问清是给定的还是要自己找）。"}},
+    {"id": "fr", "t": "queue", "label": "Frontier", "sub": "待爬 URL", "x": 0, "y": 2, "info": {"why": "所有待爬的 URL 都排在这里。"}},
+    {"id": "cr", "t": "worker", "label": "Crawler", "sub": "取一个 URL", "x": 2, "y": 1, "info": {"why": "从 Frontier 取 URL，一路处理到产出文本。"}},
+    {"id": "s3", "t": "blob", "label": "S3 文本", "sub": "输出", "x": 4, "y": 2, "info": {"why": "输出：从网页里提取出的文本。"}}
+   ],
+   "edges": [
+    {"a": "seed", "b": "fr", "lab": "初始入队"},
+    {"a": "fr", "b": "cr", "lab": "取 URL", "hot": true},
+    {"a": "cr", "b": "s3", "lab": "中间几步 ?", "hot": true, "dash": true}
+   ],
+   "after": {
+    "title": "一个 URL 的完整数据流",
+    "add": [
+     {"id": "dns", "t": "api", "label": "DNS", "sub": "域名 → IP", "x": 2, "y": 3, "info": {"why": "每个 URL 先解析域名。", "trap": "规模上去后 DNS 会成为瓶颈，要缓存。"}},
+     {"id": "web", "t": "client", "label": "外部网站", "sub": "系统边界外", "x": 4, "y": 0, "info": {"why": "被爬的网页服务器不归我们管：会宕机、会慢、会限速。"}}
+    ],
+    "eset": {
+     "fr>cr": {"lab": "① 取 URL / ⑥ 新链接回队列", "info": "从页面里抽出的新链接放回 Frontier，循环直到爬完。"},
+     "cr>s3": {"lab": "④ 提取文本 → ⑤ 存储", "dash": false}
+    },
+    "addE": [
+     {"a": "cr", "b": "dns", "lab": "② 查 IP", "hot": true},
+     {"a": "cr", "b": "web", "lab": "③ 抓 HTML", "hot": true}
+    ],
+    "walk": [
+     {"at": "fr", "ms": 0, "note": "① 从 Frontier 取一个 URL"},
+     {"at": "cr", "ms": 5, "note": "Crawler 拿到 URL"},
+     {"at": "dns", "ms": 50, "note": "② 查域名的 IP，没缓存时几十毫秒"},
+     {"at": "web", "ms": 1000, "note": "③ 用 IP 抓 HTML，每页约 2 MB，慢站点要几秒"},
+     {"at": "s3", "ms": 50, "note": "④ 提取文本 ⑤ 存进 S3"},
+     {"at": "fr", "ms": 5, "note": "⑥ 页面里的新链接放回 Frontier，循环"}
+    ],
+    "note": "取 URL → DNS → 抓 HTML → 提取文本 → 存 S3 → 新链接回 Frontier，循环直到爬完；先用串行版本讲清边界和数据流。"
+   },
+   "follow": {
+    "ask": "这个数据流里哪一步最容易失败？",
+    "over": ["web"],
+    "overLab": "易失败",
+    "opts": [
+     {"text": "抓取：对方站点会宕机、超时、返回超大页面或限速。要设超时、退避重试、重试上限和死信", "tier": "great", "why": "失败来自外部世界，不归我们控制，所以重试和兜底都围绕这一步设计。"},
+     {"text": "写 S3", "tier": "bad", "why": "S3 是托管服务，可用性很高，远不如外部网站不稳定。"},
+     {"text": "DNS 解析", "tier": "good", "why": "确实会慢、会失败，但比起抓取本身，频率和种类都少得多。"}
+    ],
+    "after": {"set": {"cr": {"sub": "抓取超时 + 退避重试"}}},
+    "note": "最容易失败的是抓取：超时 + 退避重试 + 上限 + 死信。"
+   }
+  },
+  "wcr-05": {
+   "title": "最简设计：队列里放什么",
+   "hint": "抓下来的页面每个约 2 MB。还缺几个组件，答完题会补上。",
+   "nodes": [
+    {"id": "fr", "t": "queue", "label": "Frontier", "sub": "消息里放什么？", "x": 0, "y": 1, "info": {"why": "待爬 URL 队列；技术先不选（Kafka / Redis / SQS 都行）。", "trap": "队列不适合大消息：2 MB 的 HTML 放进去又贵又慢。"}},
+    {"id": "cr", "t": "worker", "label": "Crawler", "sub": "抓 · 提取 · 抽链接", "x": 2, "y": 1},
+    {"id": "web", "t": "client", "label": "外部网站", "sub": "系统边界外", "x": 4, "y": 1},
+    {"id": "q", "t": "blob", "label": "?", "sub": "2 MB 的页面放哪？", "opt": true, "x": 2, "y": 3}
+   ],
+   "edges": [
+    {"a": "fr", "b": "cr", "lab": "取消息", "hot": true},
+    {"a": "cr", "b": "web", "lab": "抓 2 MB", "hot": true},
+    {"a": "cr", "b": "q", "lab": "?", "dash": true}
+   ],
+   "after": {
+    "title": "队列只放 id，内容放 S3",
+    "drop": ["q"],
+    "set": {"fr": {"sub": "消息 = url_id"}},
+    "eset": {"fr>cr": {"lab": "url_id（几十字节）"}},
+    "add": [
+     {"id": "meta", "t": "db", "label": "元数据库", "sub": "URL 表 · 状态", "x": 0, "y": 3, "info": {"why": "每个 URL 一行：地址、状态、S3 路径；队列消息只是「去处理这个 id」的指令。"}},
+     {"id": "s3", "t": "blob", "label": "S3", "sub": "HTML + 文本", "x": 2, "y": 3, "info": {"why": "大对象放 blob 存储，便宜、能扛 PB 级。"}},
+     {"id": "dns", "t": "api", "label": "DNS", "sub": "域名 → IP", "x": 4, "y": 3}
+    ],
+    "addE": [
+     {"a": "cr", "b": "meta", "lab": "按 id 查 URL"},
+     {"a": "cr", "b": "s3", "lab": "存 HTML / 文本", "hot": true},
+     {"a": "cr", "b": "dns", "lab": "查 IP"}
+    ],
+    "note": "Frontier、Crawler、DNS、S3、元数据库；队列只放 url_id，2 MB 的 HTML 放 S3，队列消息只当「去处理这个 id」的指令。"
+   },
+   "follow": {
+    "ask": "队列技术你先不选，那你需要它具备哪些能力？",
+    "over": ["fr"],
+    "overLab": "能力",
+    "opts": [
+     {"text": "持久化（crawler 挂了不丢）、处理成功才确认（否则重新投递）、延迟重投做退避、死信兜底、吞吐够大，最好还能按域名分桶", "tier": "great", "why": "每一条都对应一个具体需求：不丢进度、重试、礼貌、规模。"},
+     {"text": "越快越好，内存队列就行", "tier": "bad", "why": "进程一挂所有待爬 URL 全丢，5 天的爬取等于重来。"},
+     {"text": "只要能持久化就行", "tier": "good", "why": "必要但不够：没有确认和延迟重投，失败重试和 crawler 宕机都要自己处理。"}
+    ],
+    "after": {"set": {"fr": {"sub": "持久 · ack · 延迟 · 死信"}}},
+    "note": "持久化、成功才确认、延迟重投、死信、足够吞吐。"
+   }
+  },
+  "wcr-06": {
+   "title": "抓取失败了怎么办",
+   "hint": "对方站点宕机或很慢。要重试，但不能无限重试，crawler 挂了也不能丢进度。",
+   "nodes": [
+    {"id": "fr", "t": "queue", "label": "Frontier", "x": 0, "y": 1},
+    {"id": "cr", "t": "worker", "label": "Crawler", "sub": "抓取失败", "n": "×N", "x": 2, "y": 1, "info": {"why": "失败后要决定：什么时候重试、重试几次。", "trap": "在内存里 sleep 几秒再试：crawler 一挂定时器就丢，几秒后多半还是失败。"}},
+    {"id": "web", "t": "client", "label": "对方站点", "sub": "宕机 / 慢 / 超大", "x": 4, "y": 1, "info": {"why": "外部世界的杂乱，不归我们控制。"}}
+   ],
+   "edges": [
+    {"a": "fr", "b": "cr", "lab": "取 URL", "hot": true},
+    {"a": "cr", "b": "web", "lab": "超时 / 5xx", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "可见性超时做退避，死信兜底",
+    "set": {
+     "fr": {"label": "SQS Frontier", "sub": "成功才删除", "info": {"why": "消息被显式删除前一直在队列里；crawler 挂了，可见性超时一过就重新出现，别的 crawler 接手。", "cap": "按 ApproximateReceiveCount 用 ChangeMessageVisibility 调大超时 = 指数退避。"}},
+     "cr": {"sub": "成功才删消息"}
+    },
+    "eset": {"cr>web": {"lab": "失败 → 不删，延后可见", "bad": false}},
+    "add": [{"id": "dlq", "t": "queue", "label": "死信队列", "sub": "maxReceiveCount = 5", "x": 2, "y": 3, "info": {"why": "超过 5 次就认为站点下线，不再占用 crawler。"}}],
+    "addE": [{"a": "fr", "b": "dlq", "lab": "第 6 次 → 死信", "hot": true}],
+    "walk": [
+     {"at": "fr", "ms": 0, "note": "crawler 取到消息，消息对别人暂时不可见"},
+     {"at": "cr", "ms": 5, "note": "开始抓"},
+     {"at": "web", "ms": 10000, "note": "10 秒超时，失败：不删消息"},
+     {"at": "fr", "ms": 0, "note": "按接收次数把可见性超时调到 30 s、2 min、10 min……之后重新可见"},
+     {"at": "dlq", "ms": 0, "note": "第 5 次还失败：自动进死信队列"}
+    ],
+    "note": "SQS 消息成功才删除，crawler 挂了自动重新可见；按接收次数调大可见性超时做指数退避，超过 maxReceiveCount 进死信。Kafka 也能做，但重试要自己搭。"
+   },
+   "follow": {
+    "ask": "一个页面重试 5 次后进了死信队列，你怎么处理它？",
+    "over": ["dlq"],
+    "overLab": "死信",
+    "opts": [
+     {"text": "按失败原因分流：404/410 标记死链不再爬；超时和 5xx 隔几小时到一天重放一次；按域名聚合，整站都失败就把这个域名暂时跳过", "tier": "great", "why": "不同原因不同处理，死信既不丢也不无限重试。"},
+     {"text": "直接丢掉", "tier": "bad", "why": "临时宕机的站点过几小时就恢复了，丢掉就永久漏爬。"},
+     {"text": "立刻全部放回 Frontier 再试", "tier": "good", "why": "能捞回一部分，但站点没恢复就是再白跑 5 次。"}
+    ],
+    "after": {"set": {"dlq": {"sub": "按原因分流 · 定期重放"}}},
+    "note": "死信按原因分流：死链标记、临时故障定期重放、整站下线跳过域名。"
+   }
+  },
+  "wcr-07": {
+   "title": "抓取和解析拆成两段",
+   "hint": "中间隔着 S3 和一个队列。点各个组件看它们各自按什么扩。",
+   "nodes": [
+    {"id": "fr", "t": "queue", "label": "Frontier", "x": 0, "y": 1},
+    {"id": "fe", "t": "worker", "label": "Fetcher", "sub": "按网络扩", "x": 1, "y": 0, "info": {"why": "DNS + 抓取，瓶颈在网络和并发连接数。", "trap": "抓取最容易失败、也最贵：抓下来的页面不能因为后面出错而白费。"}},
+    {"id": "s3", "t": "blob", "label": "S3 原始 HTML", "sub": "20 PB", "x": 2, "y": 1, "info": {"why": "原始页面先落盘，后面哪个阶段出错都只重试那个阶段。"}},
+    {"id": "pq", "t": "queue", "label": "解析队列", "sub": "html_id", "x": 3, "y": 0},
+    {"id": "pa", "t": "worker", "label": "Parser", "sub": "按 CPU 扩", "x": 4, "y": 1, "info": {"why": "提取文本和链接，瓶颈在 CPU。"}},
+    {"id": "txt", "t": "blob", "label": "S3 文本", "x": 4, "y": 3}
+   ],
+   "edges": [
+    {"a": "fr", "b": "fe", "lab": "取 URL", "hot": true},
+    {"a": "fe", "b": "s3", "lab": "落原始 HTML", "hot": true},
+    {"a": "fe", "b": "pq", "lab": "发 html_id"},
+    {"a": "pq", "b": "pa", "lab": "消费", "hot": true},
+    {"a": "pa", "b": "s3", "lab": "读 HTML"},
+    {"a": "pa", "b": "txt", "lab": "写文本", "hot": true}
+   ],
+   "after": {
+    "title": "拆开的收益",
+    "set": {"pa": {"sub": "按队列长度自动伸缩", "info": {"why": "可以用 Lambda / Fargate 跟着解析队列长度伸缩，不用先估算。", "trap": "代价：多一次存储读写和一个队列。爬几万页的小任务一体化更简单。"}}},
+    "eset": {"pa>s3": {"lab": "需求变了只重跑解析", "hot": true, "info": "比如要保留图片 alt 文本：从 S3 重读原始 HTML 重新解析，不用重抓 100 亿页。"}},
+    "note": "隔离失败（解析出错不用重抓）、两段独立扩缩（网络 vs CPU）、需求变化只重跑解析；代价是多一次存储和一个队列。"
+   },
+   "follow": {
+    "ask": "链接提取和文本提取要不要再拆成两个阶段？",
+    "over": ["pa"],
+    "overLab": "再拆？",
+    "opts": [
+     {"text": "一般不拆：两者读同一份 HTML、都是 CPU 解析，放一起 DOM 只解析一次；除非某一边很重（比如要渲染 JS）或需要单独反复重跑，才值得拆", "tier": "great", "why": "拆分要有理由：故障隔离或扩缩差异。这两步失败模式和资源画像都一样。"},
+     {"text": "要拆，阶段越多越好扩展", "tier": "bad", "why": "每多一段就多一次读 2 MB 的 HTML 和一个队列，换不来任何隔离。"},
+     {"text": "拆成两个线程，但在同一个服务里", "tier": "good", "why": "无害，但和不拆区别不大。"}
+    ],
+    "after": {"set": {"pa": {"sub": "文本 + 链接一起解析"}}},
+    "note": "文本和链接一起解析：同一份 DOM，资源画像相同，不值得再拆。"
+   }
+  },
+  "wcr-08": {
+   "title": "礼貌限速：先读 lastCrawlTime",
+   "hint": "先在图上点出出问题的地方。某域名有几十万 URL，被很多台 crawler 同时取到。",
+   "bad": ["db", "c1", "c2"],
+   "badWhy": "对：「读 lastCrawlTime 再决定抓」和「抓完才更新」之间有时间窗，是典型的 check-then-act。多台 crawler 同时读到同一个旧时间，都认为可以抓，同一瞬间对一个域名发起一堆请求。",
+   "alt": {"site": "对方站点是受害者。"},
+   "nodes": [
+    {"id": "c1", "t": "worker", "label": "Crawler #1", "sub": "读 → 抓 → 再更新", "x": 0, "y": 0},
+    {"id": "c2", "t": "worker", "label": "Crawler #2…#N", "sub": "同时读到旧值", "x": 0, "y": 2},
+    {"id": "db", "t": "db", "label": "Domain 表", "sub": "lastCrawlTime", "x": 2, "y": 1, "info": {"why": "每个域名一行，记上次抓取时间。", "trap": "抓取要几秒，抓完才更新：这几秒里所有人读到的都是旧值。"}},
+    {"id": "site", "t": "client", "label": "某域名", "sub": "Crawl-delay 10 s", "x": 4, "y": 1}
+   ],
+   "edges": [
+    {"a": "c1", "b": "db", "lab": "已过 10 s ✓", "hot": true},
+    {"a": "c2", "b": "db", "lab": "也读到 ✓", "hot": true, "bad": true},
+    {"a": "c1", "b": "site", "lab": "抓"},
+    {"a": "c2", "b": "site", "lab": "同一瞬间 N 个请求", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "原子占住域名，拿不到就延后",
+    "set": {
+     "db": {"t": "cache", "label": "Redis 域名锁", "sub": "SET NX · TTL = 10 s", "info": {"why": "抓之前先原子地占住域名：SET domain NX EX 10，只有一台能拿到。", "trap": "还要跨 crawler 的每域名限速（例如 1 请求/秒，Redis 滑动窗口）。"}},
+     "c1": {"sub": "拿到锁才抓"}, "c2": {"sub": "拿不到 → 延后消息"}
+    },
+    "eset": {"c1>db": {"lab": "SET NX → 成功"}, "c2>db": {"lab": "SET NX → 失败", "bad": false}, "c2>site": {"lab": "不发请求", "bad": false, "hot": false, "dash": true}},
+    "add": [{"id": "fr", "t": "queue", "label": "SQS Frontier", "sub": "延后可见 + 抖动", "x": 2, "y": 3, "info": {"why": "拿不到锁的 crawler 不 sleep，用 ChangeMessageVisibility 把消息延后，加随机抖动避免一起醒来再抢。"}}],
+    "addE": [{"a": "c2", "b": "fr", "lab": "延后 10 s ± 随机", "hot": true}],
+    "note": "check-then-act 有竞态：改成 Redis SET NX + TTL = Crawl-delay 原子占域名；拿不到就延后消息可见性并加抖动，不占着 crawler 等。"
+   },
+   "follow": {
+    "ask": "robots.txt 里没有 Crawl-delay，你默认用多少？为什么？",
+    "over": ["db"],
+    "overLab": "默认值",
+    "opts": [
+     {"text": "默认每域名 1 请求/秒，并按对方的响应自适应：响应变慢、返回 429/503 就退让加大间隔", "tier": "great", "why": "1 req/s 是保守的业界惯例；自适应让我们对小站更温和。"},
+     {"text": "没写就不限速", "tier": "bad", "why": "几千并发打一个小站，等于 DDoS，会被封 IP 甚至惹上法律问题。"},
+     {"text": "统一用 10 秒", "tier": "good", "why": "很礼貌，但大站要爬几年，5 天的目标更不可能。"}
+    ],
+    "after": {"set": {"db": {"sub": "默认 1 req/s · 遇 429 退让"}}},
+    "note": "默认每域名 1 请求/秒，遇到变慢或 429/503 自适应退让。"
+   }
+  },
+  "wcr-09": {
+   "title": "两个 URL，同一份内容",
+   "hint": "http://example.com 和 http://www.example.com 字符串不同、内容一样。点解析器看它在干什么。",
+   "nodes": [
+    {"id": "fr", "t": "queue", "label": "Frontier", "sub": "URL 字符串已去重", "x": 0, "y": 1, "info": {"why": "入队前按 URL 查过元数据库，同一个 URL 不会进两次。", "trap": "不同 URL 指向同一份内容时拦不住。"}},
+    {"id": "fe", "t": "worker", "label": "Fetcher", "x": 2, "y": 1},
+    {"id": "pa", "t": "worker", "label": "Parser", "sub": "重复内容也解析", "x": 4, "y": 1, "info": {"why": "解析和存储是昂贵的步骤。"}},
+    {"id": "s3", "t": "blob", "label": "S3 文本", "sub": "存了两份", "x": 4, "y": 3}
+   ],
+   "edges": [
+    {"a": "fr", "b": "fe", "lab": "2 个 URL", "hot": true},
+    {"a": "fe", "b": "pa", "lab": "同一份 HTML ×2", "hot": true, "bad": true},
+    {"a": "pa", "b": "s3", "lab": "写两次"}
+   ],
+   "after": {
+    "title": "内容哈希 + 索引",
+    "set": {"pa": {"sub": "只解析新内容"}, "s3": {"sub": "只存一份"}},
+    "eset": {"fe>pa": {"lab": "只有新内容", "bad": false}},
+    "add": [{"id": "meta", "t": "db", "label": "元数据库", "sub": "content_hash 索引", "x": 2, "y": 3, "info": {"why": "抓取后算内容哈希，查索引：已有就跳过解析。精确、无误判。", "cap": "索引会很大（百 GB 级），但数据库处理索引很成熟。", "trap": "Bloom filter 也行，但有假阳性，会把没爬过的页面当重复丢掉。"}}],
+    "addE": [{"a": "fe", "b": "meta", "lab": "查哈希 · 命中就跳过", "hot": true}],
+    "note": "两层去重：入队前 URL 级，抓取后内容哈希 + 索引，命中就跳过解析；Bloom filter 省空间但有假阳性。另外要设深度上限防爬虫陷阱。"
+   },
+   "follow": {
+    "ask": "两个页面只差一个页脚的时间戳，内容哈希会认为它们不同，你怎么办？",
+    "over": ["meta"],
+    "overLab": "近似",
+    "opts": [
+     {"text": "近似去重：先去掉模板、导航、时间戳只留正文，再算 SimHash / MinHash 指纹，汉明距离很小（比如 ≤ 3）就当重复", "tier": "great", "why": "对小改动不敏感，正好处理「几乎一样」的页面。"},
+     {"text": "换一个更强的哈希函数", "tier": "bad", "why": "任何精确哈希都会因为一个字符不同而完全不同。"},
+     {"text": "只对正文前 1 KB 算哈希", "tier": "good", "why": "能挡住页脚的差异，但正文开头有动态内容时就失效了。"}
+    ],
+    "after": {"set": {"meta": {"sub": "+ SimHash 近似去重"}}},
+    "note": "正文抽取后算 SimHash，汉明距离小即视为重复。"
+   }
+  },
+  "wcr-11": {
+   "title": "5 天爬完要几台",
+   "hint": "问号是你要算的数。注意瓶颈是带宽。",
+   "nodes": [
+    {"id": "fr", "t": "queue", "label": "Frontier", "sub": "100 亿页", "x": 0, "y": 1},
+    {"id": "cr", "t": "worker", "label": "Crawler", "sub": "每台 ? 页/s", "n": "× ?", "x": 2, "y": 1, "info": {"why": "网络优化型机型，单台最高约 200 Gbps ≈ 25 GB/s。", "num": "实际只能用 30%：DNS、对方慢、限速、重试。", "trap": "按 CPU 估算是错的，瓶颈是带宽。"}},
+    {"id": "web", "t": "client", "label": "全网站点", "sub": "每页约 2 MB", "x": 4, "y": 0},
+    {"id": "s3", "t": "blob", "label": "S3", "sub": "总共 ? PB", "x": 4, "y": 2},
+    {"id": "dns", "t": "api", "label": "DNS", "x": 2, "y": 3}
+   ],
+   "edges": [
+    {"a": "fr", "b": "cr", "lab": "5 天 = 43.2 万秒", "hot": true},
+    {"a": "cr", "b": "web", "lab": "25 GB/s × 30%", "hot": true},
+    {"a": "cr", "b": "s3", "lab": "落盘"},
+    {"a": "cr", "b": "dns", "lab": "每页查一次？"}
+   ],
+   "after": {
+    "title": "算出来的数",
+    "set": {
+     "cr": {"n": "×7–8", "sub": "每台约 3,750 页/s", "info": {"why": "7.5 GB/s ÷ 2 MB ≈ 3,750 页/s；单台要约 31 天，5 天要约 6.2 台，取 7–8 台（8 台约 3.9 天）。", "trap": "每台每秒几千页 = 几千个并发连接，要异步 I/O；每域名 1 请求/秒，所以要同时抓几千个域名。"}},
+     "s3": {"sub": "约 20 PB"},
+     "dns": {"sub": "缓存 + 多提供商", "info": {"why": "这个量级下 DNS 成为瓶颈：本地缓存，多个 DNS 提供商轮换。"}}
+    },
+    "eset": {"cr>web": {"lab": "约 7.5 GB/s · 几千并发"}, "cr>dns": {"lab": "缓存命中就不查"}},
+    "note": "100 亿 × 2 MB = 20 PB；25 GB/s × 30% ÷ 2 MB ≈ 3,750 页/s/台；单台约 31 天 → 7–8 台。每台几千并发、同时几千个域名、DNS 要缓存。"
+   },
+   "follow": {
+    "ask": "如果 30% 的利用率实际只有 10%，你的机器数和 5 天目标怎么办？",
+    "over": ["cr"],
+    "overLab": "10%",
+    "opts": [
+     {"text": "单台降到约 1,250 页/s，要约 19–20 台（3 倍）；先查利用率为什么低（DNS、慢站点超时、并发不够），能修就修，修不了再加机器", "tier": "great", "why": "数字跟着假设线性变化；同时把利用率本身当成要优化的指标。"},
+     {"text": "5 天做不到了，改成 15 天", "tier": "bad", "why": "机器是可以加的，目标不用先放弃。"},
+     {"text": "直接加到 20 台", "tier": "good", "why": "数对了，但没去找利用率低的原因，钱花得可能冤枉。"}
+    ],
+    "after": {"set": {"cr": {"n": "×20", "sub": "每台约 1,250 页/s"}}},
+    "note": "利用率 10% → 每台约 1,250 页/s → 约 20 台；同时排查 DNS、超时和并发。"
+   }
+  },
+  "wcr-12": {
+   "title": "礼貌限速下的大站",
+   "hint": "同一域名最多 1 请求/秒。问号是你要算的数。",
+   "nodes": [
+    {"id": "fr", "t": "queue", "label": "Frontier", "sub": "目标 3,750 页/s", "x": 0, "y": 1},
+    {"id": "rl", "t": "rl", "label": "每域名限速", "sub": "1 请求/秒", "x": 2, "y": 1, "info": {"why": "礼貌规则：同一域名最多 1 请求/秒。", "trap": "对一个域名开几百个并发就违反了礼貌。"}},
+    {"id": "big", "t": "client", "label": "巨型站点", "sub": "500 万页", "x": 4, "y": 0},
+    {"id": "oth", "t": "client", "label": "其它域名", "sub": "同时要几个？", "x": 4, "y": 2}
+   ],
+   "edges": [
+    {"a": "fr", "b": "rl", "lab": "3,750 页/s", "hot": true},
+    {"a": "rl", "b": "big", "lab": "1 页/s → 抓完 ? 天", "hot": true},
+    {"a": "rl", "b": "oth", "lab": "同时 ? 个域名", "hot": true}
+   ],
+   "after": {
+    "title": "并发来自域名数量，而不是单域名并发",
+    "set": {
+     "big": {"sub": "5 天最多约 43 万页", "info": {"why": "500 万 ÷ 1 = 500 万秒 ≈ 58 天；5 天 = 43.2 万秒，最多约 43 万页，不到 9%。", "trap": "加机器不能让它变快；可以用 sitemap 或站点数据转储替代。"}},
+     "oth": {"sub": "至少约 3,750 个"},
+     "fr": {"sub": "按域名分桶 · 单站上限"}
+    },
+    "eset": {"rl>big": {"lab": "约 58 天 → 只抓最重要的"}, "rl>oth": {"lab": "同时 ≥ 3,750 个域名"}},
+    "note": "大站 500 万秒 ≈ 58 天，5 天只够 43 万页：按重要度设单站页数上限；3,750 页/s 要同时抓至少约 3,750 个域名，队列按域名分桶打散。"
+   },
+   "follow": {
+    "ask": "对方站点的 Crawl-delay 写的是 10 秒，上面三个数字分别变成多少？",
+    "over": ["rl"],
+    "overLab": "10 s",
+    "opts": [
+     {"text": "全部 ×10：抓完要约 580 天；5 天最多约 4.3 万页；每域名 0.1 页/s，要同时约 3.75 万个域名", "tier": "great", "why": "三个数都和单域名速率成反比，按比例算就对了。"},
+     {"text": "不变，Crawl-delay 只影响那一个站", "tier": "bad", "why": "如果大部分站都写了 10 秒，要同时抓的域名数也会跟着变 10 倍。"},
+     {"text": "只有大站的天数变成 580 天", "tier": "good", "why": "第一个数对了，但另外两个也一起变。"}
+    ],
+    "after": {"set": {"big": {"sub": "5 天约 4.3 万页"}, "oth": {"sub": "约 3.75 万个"}}, "eset": {"rl>big": {"lab": "约 580 天"}}},
+    "note": "Crawl-delay 10 s：约 580 天、5 天约 4.3 万页、要同时约 3.75 万个域名。"
+   }
+  },
+  "wcr-13": {
+   "title": "100 亿个哈希怎么判重",
+   "hint": "两条路：精确的数据库索引，或省空间的 Bloom filter。问号是你要算的大小。",
+   "nodes": [
+    {"id": "fe", "t": "worker", "label": "Fetcher", "sub": "每页算哈希", "x": 0, "y": 1},
+    {"id": "idx", "t": "db", "label": "哈希索引", "sub": "? GB", "x": 3, "y": 0, "info": {"why": "每个哈希 16 字节，索引项约 24–32 字节（哈希 + 指针）。"}},
+    {"id": "bf", "t": "cache", "label": "Bloom filter", "sub": "? GB · 1% 误判", "x": 3, "y": 2, "info": {"why": "1% 误判率约每元素 10 比特。", "trap": "假阳性 = 把没爬过的页面当成重复，永久丢掉。"}}
+   ],
+   "edges": [
+    {"a": "fe", "b": "idx", "lab": "精确：? GB", "hot": true},
+    {"a": "fe", "b": "bf", "lab": "近似：? GB", "hot": true}
+   ],
+   "after": {
+    "title": "Bloom 在前挡，数据库兜底确认",
+    "set": {
+     "idx": {"x": 4, "y": 1, "sub": "约 240–320 GB · 分片", "info": {"why": "100 亿 × 24–32 B ≈ 240–320 GB；单台放不下要分片，但完全可做。"}},
+     "bf": {"x": 2, "y": 1, "sub": "约 12.5 GB · 一台内存", "info": {"why": "100 亿 × 10 bit = 1,000 亿比特 ≈ 12.5 GB。", "trap": "1% 误判 ≈ 1 亿页被错误跳过。"}}
+    },
+    "drop": ["fe>idx"],
+    "eset": {"fe>bf": {"lab": "没见过 → 一定是新的"}},
+    "addE": [{"a": "bf", "b": "idx", "lab": "说见过 → 再确认", "hot": true}],
+    "note": "索引约 240–320 GB、Bloom 约 12.5 GB；1% 误判 ≈ 丢 1 亿页。精确优先，或 Bloom 在前当第一道、命中再查数据库确认：又快又不丢页。"
+   },
+   "follow": {
+    "ask": "Bloom filter 满了（元素远超设计容量）会怎样？",
+    "over": ["bf"],
+    "overLab": "满了",
+    "opts": [
+     {"text": "位越来越多变成 1，误判率急剧上升，最后几乎什么都判成「见过」；要按容量预留、监控填充率，接近上限就加一层新的（可扩展 Bloom）或重建", "tier": "great", "why": "说清了退化方式和运维手段。"},
+     {"text": "会报错拒绝插入", "tier": "bad", "why": "Bloom filter 不会报错，它是悄悄地变得越来越不准。"},
+     {"text": "没关系，后面有数据库确认", "tier": "good", "why": "不会丢页，但几乎每次都要查库，Bloom 就失去意义了。"}
+    ],
+    "after": {"set": {"bf": {"sub": "可扩展 Bloom · 监控填充率"}}},
+    "note": "满了误判率飙升：监控填充率，用可扩展 Bloom 或重建。"
+   }
+  }
+ }
+}

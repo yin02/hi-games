@@ -391,5 +391,237 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "ntk-sb1",
+   "kind": "flow",
+   "title": "订单系统：先算再决定要不要分库",
+   "brief": "面试官：订单服务每天约 3.5 亿次写（下单、改状态），都是带主键的简单写；用户和骑手 app 还会每隔几秒轮询订单状态。现在一台 Postgres 扛着全部读写，CPU 93%。大促晚高峰是平时的 3 倍。团队里有人提议前面上 Kafka 削峰，再按 user_id 分 8 个库。用数字判断，把设计改到能扛住 ×3、没有单点、不超预算。",
+   "facts": [
+    "平时：写约 4,000/s（3.5 亿 ÷ 86,400），订单状态轮询读约 10,000/s；峰值 ×3",
+    "单台 Postgres 简单主键读写约 1.5 万次/s",
+    "Redis 单实例约 10 万 ops/s；订单状态 value 很小，热数据几 GB",
+    "订单 API 每台约 3,000 次/s",
+    "月预算 $3.3K（AWS 价）/ $4.1K（GCP 价）"
+   ],
+   "target": 3,
+   "budget": 3300,
+   "classes": [
+    {
+     "id": "write",
+     "label": "下单 / 改状态",
+     "rate": 4000,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "kafka",
+      "consumer",
+      "db"
+     ]
+    },
+    {
+     "id": "poll",
+     "label": "轮询订单状态",
+     "rate": 10000,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "cache",
+      "db"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户 / 骑手 app",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 4,
+     "cost": 104,
+     "cost0": 204,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "订单 API",
+     "x": 2,
+     "y": 1,
+     "n": 5,
+     "cap": 3000,
+     "max": 40,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "kafka",
+     "type": "queue",
+     "label": "Kafka 削峰（broker）",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 3,
+     "cap": 300000,
+     "max": 12,
+     "cost": 253,
+     "note": "下单写进 Kafka 立刻返回，consumer 异步批量写库",
+     "cost0": 253,
+     "svc": "kafka",
+     "costG": 312
+    },
+    {
+     "id": "consumer",
+     "type": "service",
+     "label": "Consumer 批量写库",
+     "x": 4,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 10000,
+     "max": 20,
+     "cost": 128,
+     "cost0": 250,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "cache",
+     "type": "cache",
+     "label": "Redis 订单状态缓存",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "cap": 100000,
+     "hit": 0.95,
+     "max": 10,
+     "cost": 160,
+     "note": "cache-aside；状态变更时删 key；命中率约 95%",
+     "capNote": "单实例约 10 万 ops/s，热数据几 GB 一台就装得下；两台是为了高可用不是为了吞吐",
+     "cost0": 312,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres 主库",
+     "x": 5,
+     "y": 1,
+     "n": 1,
+     "cap": 15000,
+     "max": 1,
+     "cost": 385,
+     "capNote": "简单主键读写约 1.5 万次/s；单主，不能靠加机器扩写",
+     "cost0": 755,
+     "svc": "pg.m",
+     "costG": 369
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "cache",
+     "label": "加 Redis 缓存订单状态",
+     "desc": "轮询先读 Redis，未命中查库回填；状态变更时删 key",
+     "on": [
+      "cache"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "Postgres 同步备库 + 自动故障切换",
+     "desc": "主库挂了几秒内切到备库，不丢已提交的订单",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 380,
+     "cost0": 740,
+     "costG": 360
+    },
+    {
+     "id": "bigger",
+     "label": "主库换大一号机型",
+     "desc": "核数和内存翻倍",
+     "set": {
+      "db": {
+       "cap": 24000,
+       "cost": 770,
+       "capNote": "约 2.4 万次/s",
+       "cost0": 1510,
+       "svc": "pg.m",
+       "scaled": 2,
+       "costG": 738
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "kafka",
+     "label": "前面加 Kafka 削峰 + consumer 批量写",
+     "desc": "下单先进 Kafka，consumer 每批几百条写库",
+     "on": [
+      "kafka",
+      "consumer"
+     ],
+     "set": {
+      "db": {
+       "cap": 20000,
+       "capNote": "批量插入更省，约 2 万次/s"
+      }
+     },
+     "risk": "下单变成异步：用户付完款查不到订单、失败只能事后补偿；还多了一套要运维的集群，而峰值写一台库本来就扛得住",
+     "cost0": 0
+    },
+    {
+     "id": "shard",
+     "label": "按 user_id 分库",
+     "desc": "订单表拆到多个 Postgres 上",
+     "set": {
+      "db": {
+       "max": 8,
+       "capNote": "每片约 1.5 万次/s"
+      }
+     },
+     "risk": "写入峰值 1.2 万/s 一台就够：分库后按商家、按时间的查询要扇出所有分片，跨片事务没了，以后还要 resharding",
+     "cost0": 0
+    }
+   ],
+   "rubric": {
+    "answer": "先算写：3.5 亿 ÷ 86,400 ≈ 4,000/s，峰值 ×3 ≈ 1.2 万/s，单台 Postgres 简单主键写约 1.5 万/s，一台就扛得住，所以 Kafka 削峰和按 user_id 分 8 个库都没必要——前者把下单变成异步，后者带来跨片查询、跨片事务和 resharding。真正逼你扩的是读：轮询峰值 3 万/s，加上写一共 4.2 万/s，是单库的近 3 倍，换大一号机型（约 2.4 万）也不够。订单状态 value 很小、热数据几 GB，加 Redis cache-aside，状态变更时删 key，命中 95% 后落库只剩 1,500/s，主库合计约 1.35 万/s；Redis 3 万 ops/s 一个实例（约 10 万 ops）就够，放 2 台是为了高可用不是为了吞吐。订单 API 4.2 万 ÷ 3,000 = 14 台，负载均衡 2 台，主库加同步备库去单点。合计约 $3,085/月（GCP 约 $3,861），在 $3.3K（AWS 价）/ $4.1K（GCP 价） 以内。",
+    "must": [
+     "算出写入峰值约 1.2 万/s，在单台 Postgres 1–2 万 TPS 以内，所以写不用 Kafka 也不用分库",
+     "算出轮询读峰值 3 万/s，加上写超过单库上限，指出真正逼你扩的是读",
+     "用 Redis 缓存轮询读，按 95% 命中算出落库约 1,500/s，并说明 Redis 单实例 10 万 ops 足够、两台只为高可用",
+     "主库加同步备库去单点，按每台 3,000/s 算出 API 台数"
+    ],
+    "traps": [
+     "上 Kafka 削峰，把下单变成异步",
+     "数据和写入量都没到上限就按 user_id 分 8 个库"
+    ]
+   },
+   "budget0": 6400,
+   "budgetG": 4100
+  }
  ]
 }

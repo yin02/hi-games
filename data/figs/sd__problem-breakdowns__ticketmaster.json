@@ -1,0 +1,615 @@
+{
+ "chapter": "sd__problem-breakdowns__ticketmaster",
+ "q": {
+  "tkm-04": {
+   "title": "三条路：看活动、搜活动、订票",
+   "hint": "三类请求走三个服务。点连线看每一跳带什么、回什么；答完题会把接口名补上。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "App / 网页", "x": 0, "y": 1},
+    {"id": "gw", "t": "gw", "label": "API Gateway", "sub": "鉴权 · 路由", "x": 1, "y": 1,
+     "info": {"why": "统一入口：鉴权、限流，按路径把请求分给三个服务。", "cap": "无状态，单台约 3 万次/秒，可以水平扩。"}},
+    {"id": "evt", "t": "api", "label": "Event Service", "sub": "活动详情", "n": "×N", "x": 2, "y": 0,
+     "info": {"why": "看活动页的流量最大（平时约 3,000 次/秒），单独一组服务好扩容。", "num": "开票峰值约 ×100。"}},
+    {"id": "ssvc", "t": "api", "label": "Search Service", "sub": "关键词 · 日期", "x": 2, "y": 1,
+     "info": {"why": "搜索平时约 2,000 次/秒，查询方式和看详情完全不同，单独拆开。", "trap": "结果可能成千上万条，接口一定要分页。"}},
+    {"id": "book", "t": "api", "label": "Booking Service", "sub": "订票", "x": 2, "y": 2,
+     "info": {"why": "唯一要强一致的写路径：一个座位只能卖一次。", "num": "平时点选座位约 100 次/秒，开票时 ×100。", "trap": "用户填支付信息要几分钟，这段时间座位怎么办？"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "Event / Ticket / Booking", "x": 4, "y": 1,
+     "info": {"why": "订票要事务，Event、Venue、Performer、Ticket、Booking 关系清楚，用关系库。", "cap": "短事务和主键读约 6,000 次/秒。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "lab": "HTTPS", "hot": true, "info": "用户到机房一次往返约 30 ms。"},
+    {"a": "gw", "b": "evt", "lab": "看活动", "info": "带 eventId，要回活动、场馆、艺人和全部座位状态，用来画座位图。"},
+    {"a": "gw", "b": "ssvc", "lab": "搜活动", "info": "带关键词、日期范围、页码。"},
+    {"a": "gw", "b": "book", "lab": "订票", "hot": true, "info": "带要买的座位 id 和支付信息。"},
+    {"a": "evt", "b": "db", "info": "按主键读活动和这一场的 Ticket 列表。"},
+    {"a": "ssvc", "b": "db", "info": "按关键词和日期查 events。"},
+    {"a": "book", "b": "db", "lab": "事务：改座位 + 写订单", "hot": true, "info": "一个短事务里把座位改成已售并写 Booking 记录。"}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "用户选好座位，点「购买」"},
+    {"at": "gw", "ms": 30, "note": "到机房入口约 30 ms，鉴权后转给 Booking Service"},
+    {"at": "book", "ms": 1, "note": "机房内转发约 1 ms"},
+    {"at": "db", "ms": 5, "note": "一个短事务：检查座位、改状态、写订单，约 5 ms"},
+    {"at": "u", "ms": 30, "note": "原路返回 bookingId；总共约 70 ms"}
+   ],
+   "after": {
+    "title": "接口补上，订票拆成两步",
+    "add": [
+     {"id": "pay", "t": "api", "label": "支付方 Stripe", "sub": "只收 token", "x": 4, "y": 2,
+      "info": {"why": "卡号由客户端直接交给支付方，我们只拿到 payment token，不碰原始卡号。", "trap": "订票接口直接收卡号 = 自己背 PCI 合规。"}}
+    ],
+    "addE": [
+     {"a": "book", "b": "pay", "lab": "用 token 扣款", "info": "确认购买时用 token 扣款，成功后才把座位改成 booked。"}
+    ],
+    "set": {"book": {"sub": "占座 → 确认"}},
+    "eset": {
+     "gw>evt": {"lab": "GET /events/:eventId", "info": "→ Event & Venue & Performer & Ticket[]（座位状态用来画座位图）"},
+     "gw>ssvc": {"lab": "GET /events/search", "info": "?keyword&start&end&page&pageSize → Event[]，必须分页。"},
+     "gw>book": {"lab": "POST /bookings/reserve → 确认", "info": "第一步 POST /bookings/reserve {eventId, ticketIds} 先占座；第二步 POST /bookings/:id/confirm {paymentToken} 付款确认。"}
+    },
+    "note": "GET /events/:eventId、GET /events/search（分页）；订票从一个 POST /bookings 拆成「占座」+「确认支付」两步：填卡要几分钟，得先把座位占住。"
+   },
+   "follow": {
+    "ask": "占座接口返回什么，客户端才能显示倒计时并去付款？",
+    "over": ["book"], "overLab": "返回值",
+    "opts": [
+     {"text": "返回 bookingId、占住的 ticketIds、服务端算好的 expiresAt（绝对时间），以及支付方的 clientSecret", "tier": "great",
+      "why": "客户端按 expiresAt 画倒计时，不依赖本机时钟；拿 clientSecret 直接去支付方付款，确认时带 bookingId。"},
+     {"text": "只返回 200 OK，倒计时前端自己从 10:00 开始数", "tier": "bad",
+      "why": "前端不知道服务端何时真正过期，网络慢或刷新页面后倒计时就和实际对不上；后续确认也没有 bookingId 可用。"},
+     {"text": "返回 bookingId 和剩余秒数 ttl=600", "tier": "good",
+      "why": "能用，但相对秒数受网络延迟影响，刷新页面要重新算；绝对时间更稳。"}
+    ],
+    "after": {
+     "eset": {"gw>book": {"lab": "reserve → bookingId, 过期时间"}}
+    },
+    "note": "占座返回 {bookingId, ticketIds, expiresAt, clientSecret}：倒计时以服务端 expiresAt 为准，付款直接对接支付方。"
+   }
+  },
+
+  "tkm-05": {
+   "title": "开票前 10 分钟的活动页",
+   "hint": "1000 万人守着同一个活动页，每 10 秒刷一次，每次都把整场 Ticket[] 带回来。图上的问号是你要算的数。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "1000 万人", "sub": "每 10 秒刷新", "x": 0, "y": 1},
+    {"id": "gw", "t": "lb", "label": "负载均衡", "x": 1, "y": 1,
+     "info": {"why": "把请求分给 Event Service 实例。"}},
+    {"id": "evt", "t": "api", "label": "Event Service", "sub": "回全部 Ticket[]", "n": "× ?", "x": 2, "y": 1,
+     "info": {"why": "无状态，可以水平扩。", "cap": "单台约 5,000 次/秒（小响应）。", "trap": "每次响应都很大时，瓶颈先是网卡和序列化，不是 CPU。"}},
+    {"id": "rc", "t": "cache", "label": "Redis", "sub": "活动缓存", "x": 3, "y": 0,
+     "info": {"why": "活动、场馆信息长 TTL 缓存，挡住数据库。", "cap": "单实例约 10 万次/秒。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "5 万条 Ticket", "x": 4, "y": 1,
+     "info": {"why": "一场 5 万座，每条 Ticket JSON 约 100 字节（id、区排座、价格、状态）。", "cap": "约 6,000 次/秒，单主。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "lab": "? 次/秒", "hot": true, "info": "1000 万人 ÷ 刷新间隔。"},
+    {"a": "gw", "b": "evt", "lab": "每次响应 ? MB", "hot": true, "info": "5 万条 × 每条约 100 字节。"},
+    {"a": "evt", "b": "rc", "lab": "读缓存", "hot": true},
+    {"a": "evt", "b": "db", "lab": "未命中", "info": "缓存过期时回源。"},
+    {"a": "gw", "b": "u", "lab": "出口带宽 ? /秒", "dash": true, "info": "QPS × 每次响应大小。"}
+   ],
+   "after": {
+    "title": "拆开静态和动态，座位状态压成 bitmap",
+    "drop": ["gw>u"],
+    "add": [
+     {"id": "cdn", "t": "cdn", "label": "CDN", "sub": "座位图布局 · 长 TTL", "x": 1, "y": 0,
+      "info": {"why": "活动详情、场馆座位图布局、价格分区对所有人一样，几乎不变，放 CDN 长 TTL。", "cap": "边缘吞吐不是问题。"}},
+     {"id": "room", "t": "gw", "label": "虚拟候车室", "sub": "顶级场次才开", "opt": true, "x": 1, "y": 2,
+      "info": {"why": "真正顶级的场次，限制同时看座位图、选座的人数。", "cap": "按售出进度放人，约 2,500 人/秒。"}}
+    ],
+    "addE": [
+     {"a": "u", "b": "cdn", "lab": "静态部分", "info": "一次加载，之后命中浏览器和 CDN 缓存。"},
+     {"a": "u", "b": "room", "dash": true, "lab": "可选"}
+    ],
+    "set": {
+     "evt": {"sub": "只回座位状态 bitmap", "n": "×N"},
+     "rc": {"sub": "状态 bitmap · TTL 1 s"}
+    },
+    "eset": {
+     "u>gw": {"lab": "100 万次/秒"},
+     "gw>evt": {"lab": "5 MB → 约 6 KB", "info": "5 万座一个 bit 约 6 KB，或者只推变化的座位。"}
+    },
+    "note": "1000 万 ÷ 10 s = 100 万次/秒；5 万 × 100 B = 5 MB/次 → 5 TB/秒出口，不可能。静态拆到 CDN，座位状态压成约 6 KB 的 bitmap，服务无状态水平扩，Redis 挡库，顶级场次再上候车室。"
+   },
+   "follow": {
+    "ask": "所有人都在读同一个 eventId 的缓存 key，Redis 单个 key 能扛住每秒 100 万次吗？",
+    "over": ["rc"], "overLab": "热 key",
+    "opts": [
+     {"text": "扛不住（单实例约 10 万/秒）。Event Service 加 1 秒 TTL 的进程内缓存，座位状态 bitmap 也让 CDN 短 TTL 缓存", "tier": "great",
+      "why": "热 key 在每台实例内存里命中，Redis 只收到每台每秒一次；CDN 再挡掉一大半。"},
+     {"text": "给 Redis 加分片", "tier": "bad",
+      "why": "同一个 key 永远落在同一个分片，加分片对它没用。"},
+     {"text": "把这个 key 复制成 10 份带后缀，随机读一份", "tier": "good",
+      "why": "能把压力分到 10 个分片，但写入要更新 10 份，单份也还在 10 万/秒的边上。"}
+    ],
+    "after": {
+     "set": {"evt": {"sub": "进程内缓存 1 s"}},
+     "eset": {"evt>rc": {"lab": "每台每秒 1 次"}}
+    },
+    "note": "进程内缓存 1 秒：假设 200 台 Event Service，Redis 上这个 key 只剩约 200 次/秒。"
+   }
+  },
+
+  "tkm-06": {
+   "title": "搜索打在哪个库上",
+   "hint": "搜索用 LIKE '%Taylor%'，查的是订票也在写的那个主库。点组件找出问题。",
+   "bad": ["db", "ssvc"],
+   "badWhy": "对：前置通配符的 LIKE 用不上索引，每次全表扫（还 OR 两列、SELECT *），活动一多就超过 500 ms；而且它打在订票事务写入的主库上，开票时搜索暴涨，会和订票抢 CPU 和 IO，把最要一致性的路径拖慢。",
+   "alt": {
+    "book": "订票事务本身没毛病，它是被拖累的那一方。是谁在跟它抢主库？",
+    "u": "用户搜「Taylor」很正常。",
+    "gw": "网关只负责转发。"
+   },
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "搜「Taylor」", "x": 0, "y": 1},
+    {"id": "gw", "t": "gw", "label": "API Gateway", "x": 1, "y": 1},
+    {"id": "ssvc", "t": "api", "label": "Search Service", "sub": "LIKE '%Taylor%'", "x": 2, "y": 0,
+     "info": {"why": "把关键词拼进 SQL 直接查。", "trap": "name LIKE '%x%' OR description LIKE '%x%'，SELECT * 全列都搬。"}},
+    {"id": "book", "t": "api", "label": "Booking Service", "sub": "订票事务", "x": 2, "y": 2,
+     "info": {"why": "开票时点选座位约 1 万次/秒（平时 100 × 峰值 100）。"}},
+    {"id": "db", "t": "db", "label": "Postgres 主库", "sub": "搜索 + 订票共用", "x": 4, "y": 1,
+     "info": {"why": "存全部活动和票。", "cap": "短事务和主键读约 6,000 次/秒；全表扫的 LIKE 只能扛约 500 次/秒。", "trap": "单主，不能水平扩。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "hot": true},
+    {"a": "gw", "b": "ssvc", "lab": "搜索 2,000/s → 开票 ×100", "hot": true},
+    {"a": "gw", "b": "book", "lab": "订票"},
+    {"a": "ssvc", "b": "db", "lab": "全表扫 >500 ms", "hot": true, "bad": true, "info": "每次扫两遍 events（OR 两个字段），活动越多越慢。"},
+    {"a": "book", "b": "db", "lab": "事务变慢", "hot": true, "bad": true, "info": "主库 CPU/IO 被搜索吃掉，订票事务排队、超时。"}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "开票前，大量用户搜「Taylor」"},
+    {"at": "gw", "ms": 30, "note": "到机房约 30 ms"},
+    {"at": "ssvc", "ms": 1, "note": "拼出 LIKE '%Taylor%' OR …"},
+    {"at": "db", "ms": 600, "note": "主库全表扫两遍，约 600 ms；同时在跑的订票事务一起变慢"},
+    {"at": "u", "ms": 30, "note": "搜索要等快 700 ms，订票那边也开始超时"}
+   ],
+   "after": {
+    "title": "搜索搬出主库，换全文索引",
+    "drop": ["ssvc>db"],
+    "add": [
+     {"id": "es", "t": "search", "label": "Elasticsearch", "sub": "倒排索引 · 模糊匹配", "x": 4, "y": 0,
+      "info": {"why": "倒排索引做全文检索，还能容忍拼写错误。", "cap": "单数据节点约 5,000 次/秒这种查询。", "trap": "只当搜索副本，不当主库；和主库之间有同步延迟。"}}
+    ],
+    "addE": [
+     {"a": "ssvc", "b": "es", "lab": "全文检索 约 30 ms", "hot": true},
+     {"a": "db", "b": "es", "lab": "CDC 同步", "info": "捕获主库的增删改，近实时同步到 ES。"}
+    ],
+    "set": {
+     "ssvc": {"sub": "查 ES · LIMIT 分页"},
+     "db": {"sub": "只跑订票事务"}
+    },
+    "eset": {"book>db": {"lab": "订票事务", "bad": false}},
+    "walk": [
+     {"at": "u", "ms": 0, "note": "用户搜「Taylor」"},
+     {"at": "gw", "ms": 30, "note": "到机房约 30 ms"},
+     {"at": "ssvc", "ms": 1, "note": "转给 Search Service"},
+     {"at": "es", "ms": 30, "note": "倒排索引查到匹配的活动，约 30 ms"},
+     {"at": "u", "ms": 30, "note": "总共约 90 ms；主库只剩订票事务"}
+    ],
+    "note": "止血：搜索至少走只读副本、加 LIMIT、只取需要的列。根治：全文索引（Postgres tsvector + GIN，或 ES + CDC），主库只给订票用。"
+   },
+   "follow": {
+    "ask": "用了 ES，新活动发布后多久能搜到？用户能接受吗？",
+    "over": ["es"], "overLab": "延迟",
+    "opts": [
+     {"text": "CDC → ES 一般秒级（ES 默认每 1 秒 refresh），而活动通常提前几天发布，几秒延迟用户感觉不到；运营发布后要立刻验证的，可以发布接口里直接写一次索引", "tier": "great",
+      "why": "先量化延迟，再对照业务：几秒的最终一致对搜索完全够用。"},
+     {"text": "必须做到发布即可搜，所以发布活动时同步双写 Postgres 和 ES，两边都成功才返回", "tier": "bad",
+      "why": "双写没有事务，一边失败就不一致；为了几秒延迟把发布路径变脆弱，不值得。"},
+     {"text": "每 5 分钟跑一次批量同步", "tier": "good",
+      "why": "能用，但延迟变成分钟级，而且每次要扫变更，不如 CDC 自然。"}
+    ],
+    "after": {
+     "set": {"es": {"sub": "refresh 1 s"}},
+     "eset": {"db>es": {"lab": "CDC 约 1–3 s"}}
+    },
+    "note": "CDC + ES refresh，新活动约 1–3 秒可搜；活动提前几天发布，这点延迟可以接受。"
+   }
+  },
+
+  "tkm-07": {
+   "title": "填完卡号才发现座位没了",
+   "hint": "流程不会一座两卖。但「检查座位」发生在什么时候？点组件找出问题。",
+   "bad": ["book"],
+   "badWhy": "对：Booking Service 要等用户填完卡号、点确认时才去检查座位。用户花了几分钟，结果座位早被手快的人买走；热门场次里这会发生在大多数人身上。座位应该在选座那一刻就被占住。",
+   "alt": {
+    "db": "数据库事务保证了不会一座两卖，这一层没错。问题出在「什么时候」去查座位。",
+    "pg": "填卡号要时间是正常的；问题是这几分钟里座位没被占住。",
+    "u2": "别人手快买走不是错，是正常的竞争。",
+    "u": "用户按流程操作，没做错什么。"
+   },
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户 A", "sub": "选了 A12", "x": 0, "y": 0},
+    {"id": "u2", "t": "client", "label": "用户 B", "sub": "也看中 A12", "x": 0, "y": 2},
+    {"id": "pg", "t": "browser", "label": "支付页", "sub": "填卡号约 3 分钟", "x": 1, "y": 0,
+     "info": {"why": "填卡号、地址、验证码。", "num": "付款中位数约 3 分钟，99 分位约 9 分钟。"}},
+    {"id": "book", "t": "api", "label": "Booking Service", "sub": "确认时才查座位", "x": 2, "y": 1,
+     "info": {"why": "开一个事务：查 available → 改 booked → 写 Booking。", "trap": "选座时什么都不做，座位在这几分钟里谁都能买。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "available / booked", "x": 4, "y": 1,
+     "info": {"why": "事务保证一个座位只卖一次。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "pg", "lab": "选座后直接去付款"},
+    {"a": "pg", "b": "book", "lab": "3 分钟后才点确认", "hot": true, "bad": true, "info": "这 3 分钟里座位没被任何人占住。"},
+    {"a": "u2", "b": "book", "lab": "早 2 分钟买走 A12", "hot": true},
+    {"a": "book", "b": "db", "lab": "查 available → 已售", "hot": true, "info": "A 的事务查到 A12 已是 booked，返回失败。"}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "t=0：A 点了 A12，进入支付页"},
+    {"at": "u2", "ms": 60000, "note": "t=1 分钟：B 也点了 A12，B 填卡快"},
+    {"at": "book", "ms": 60000, "note": "t=2 分钟：B 先确认，事务把 A12 改成 booked"},
+    {"at": "pg", "ms": 60000, "note": "t=3 分钟：A 终于填完卡号，点确认"},
+    {"at": "db", "ms": 5, "note": "A 的事务查到 A12 已售，回滚"},
+    {"at": "u", "ms": 30, "note": "A 白填了 3 分钟：「座位已被订走」"}
+   ],
+   "after": {
+    "title": "选座时先占住，付款后再确认",
+    "add": [
+     {"id": "hold", "t": "cache", "label": "占座记录", "sub": "带过期时间", "x": 3, "y": 0,
+      "info": {"why": "选座那一刻占住座位一段时间（比如 10 分钟），页面显示倒计时。", "trap": "不能用开几分钟的数据库事务 / 行锁来占：会占满连接、加剧争用。"}}
+    ],
+    "addE": [
+     {"a": "book", "b": "hold", "lab": "选座即占 10 分钟", "hot": true}
+    ],
+    "set": {
+     "book": {"sub": "选座占座 → 付款确认"},
+     "pg": {"sub": "倒计时 10:00"}
+    },
+    "eset": {
+     "pg>book": {"lab": "付款成功 → 确认", "bad": false},
+     "u2>book": {"lab": "A12 已被占 → 选别的"}
+    },
+    "note": "选座时就占住座位约 10 分钟（够 99 分位完成支付），付款成功转 booked，超时自动释放给别人；占座靠带过期时间的状态，不靠长事务。"
+   },
+   "follow": {
+    "ask": "占座 10 分钟，到点自动释放，具体靠什么机制实现？",
+    "over": ["hold"], "overLab": "怎么过期",
+    "opts": [
+     {"text": "Redis SET ticket:{id} {userId} NX EX 600：NX 保证只有一个人拿到，600 秒到点自己消失；数据库用 OCC 兜底", "tier": "great",
+      "why": "原子占位 + 自动过期一条命令完成，不需要清扫任务；锁挂了数据库仍防一座两卖。"},
+     {"text": "Ticket 表加 reserved_at，cron 每分钟把超过 10 分钟的改回 available", "tier": "good",
+      "why": "能用，但过期到释放有最多 1 分钟空窗；cron 挂了座位会一直显示被占。"},
+     {"text": "SELECT … FOR UPDATE 锁住座位，事务开着直到用户付完款", "tier": "bad",
+      "why": "数据库锁是给毫秒级事务的，开 10 分钟会占满连接、引发死锁。"}
+    ],
+    "after": {
+     "set": {"hold": {"label": "Redis 占座锁", "sub": "SET NX EX 600"}},
+     "eset": {"book>hold": {"lab": "SET ticket:A12 NX EX 600"}}
+    },
+    "note": "Redis SET NX EX 600：一个人拿到、10 分钟自动释放；付款确认时数据库再用 OCC 兜底。"
+   }
+  },
+
+  "tkm-08": {
+   "title": "两个人同时点 A12，怎么占座",
+   "hint": "要求：只有一个人占到、10 分钟后几乎准点自动释放、付款后变已售、数据库是最终防线。Booking Service 有多台。",
+   "nodes": [
+    {"id": "ua", "t": "client", "label": "用户 A", "sub": "点 A12", "x": 0, "y": 0},
+    {"id": "ub", "t": "client", "label": "用户 B", "sub": "同一秒点 A12", "x": 0, "y": 2},
+    {"id": "b1", "t": "api", "label": "Booking #1", "sub": "占座 = ?", "x": 1, "y": 0,
+     "info": {"why": "处理 A 的请求。", "trap": "多台实例之间不共享内存。"}},
+    {"id": "b2", "t": "api", "label": "Booking #2", "sub": "占座 = ?", "x": 1, "y": 2,
+     "info": {"why": "处理 B 的请求，和 #1 是两台机器。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "最终防线", "x": 4, "y": 0,
+     "info": {"why": "付款确认后把 Ticket 改成 booked。", "cap": "短事务约 6,000 次/秒。", "trap": "Postgres 没有行级 TTL：「10 分钟后自己失效」它做不到。"}}
+   ],
+   "edges": [
+    {"a": "ua", "b": "b1", "lab": "选座", "hot": true},
+    {"a": "ub", "b": "b2", "lab": "选座", "hot": true},
+    {"a": "b1", "b": "db", "lab": "占住 10 分钟？", "hot": true, "info": "怎么既只让一个人拿到，又能到点自动释放？"},
+    {"a": "b2", "b": "db", "lab": "占住 10 分钟？", "info": "同一个座位，同一秒。"}
+   ],
+   "after": {
+    "title": "Redis SET NX EX 占座，数据库兜底",
+    "drop": ["b2>db"],
+    "add": [
+     {"id": "lock", "t": "cache", "label": "Redis 占座锁", "sub": "ticket:{id} → userId", "x": 2.5, "y": 1,
+      "info": {"why": "SET ticket:{id} {userId} NX EX 600：NX 原子地只让一个人拿到，600 秒到点自动消失，不需要清扫任务。", "cap": "单实例约 10 万次/秒；被占座位的请求在这里直接被拒，开票时约 80% 的点选挡在这。", "trap": "座位图显示被占座位要用按过期时间打分的 sorted set，普通 Set 会留下幽灵占座；多座位要么全拿到、要么全释放（Lua 原子加多把）。"}}
+    ],
+    "addE": [
+     {"a": "b1", "b": "lock", "lab": "SET NX EX 600 → OK", "hot": true},
+     {"a": "b2", "b": "lock", "lab": "SET NX → nil 被拒", "info": "A12 已被 A 占住，B 立刻收到「已被占」，不进数据库。"}
+    ],
+    "set": {
+     "b1": {"sub": "占座成功 · 10:00"},
+     "b2": {"sub": "返回已被占"},
+     "db": {"sub": "available/booked + OCC"}
+    },
+    "eset": {"b1>db": {"lab": "付款后 booked（OCC）", "info": "确认时校验锁里的 userId 是本人，再用 OCC 把 available 改成 booked，删锁。"}},
+    "walk": [
+     {"at": "ua", "ms": 0, "note": "A 点 A12"},
+     {"at": "b1", "ms": 31, "note": "到机房约 30 ms，转给 Booking #1"},
+     {"at": "lock", "ms": 0.5, "note": "SET ticket:A12 A NX EX 600 → OK，约 0.5 ms"},
+     {"at": "ua", "ms": 31, "note": "返回 bookingId + 10 分钟倒计时"},
+     {"at": "b1", "ms": 180000, "note": "约 3 分钟后 A 付款成功"},
+     {"at": "db", "ms": 5, "note": "OCC 把 A12 改成 booked，删锁"}
+    ],
+    "note": "Redis SET NX EX 一条命令做到「只一个人拿到 + 到点自动释放」；Ticket 表只剩 available/booked 两态，OCC 兜底，锁服务挂了也不会一座两卖。"
+   },
+   "follow": {
+    "ask": "锁的 TTL 是 10 分钟，用户第 11 分钟才付款成功，而座位在第 10 分钟被别人锁走了，怎么办？",
+    "over": ["lock"], "overLab": "过期了",
+    "opts": [
+     {"text": "用户发起支付时先续期锁（校验仍是本人才续）；真过期被抢了，确认时数据库 OCC 只让先确认的一方成功，另一方自动退款", "tier": "great",
+      "why": "续期把「付款途中过期」变成极少数；剩下的极端情况由 OCC 保证正确、退款保证体验兜底。"},
+     {"text": "付款成功就直接把座位改成 booked，覆盖别人的锁", "tier": "bad",
+      "why": "第二个人也可能付了款，就一座两卖了。"},
+     {"text": "把 TTL 改成 60 分钟，就不会过期了", "tier": "good",
+      "why": "确实少了这种冲突，但弃单的座位要白占一小时，热门场次前一小时显示售罄。"}
+    ],
+    "after": {
+     "set": {
+      "lock": {"sub": "发起支付时续期"},
+      "db": {"sub": "OCC · 输了自动退款"}
+     }
+    },
+    "note": "发起支付时续期锁；万一还是被抢，数据库 OCC 只让一方成功，另一方自动退款。"
+   }
+  },
+
+  "tkm-09": {
+   "title": "TTL 设多长",
+   "hint": "5 万座开票一分钟内全被占，约 30% 的人会弃单。图上的问号是你要算和要选的。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "5 万人", "sub": "1 分钟占满", "x": 0, "y": 1},
+    {"id": "book", "t": "api", "label": "Booking Service", "x": 1, "y": 1},
+    {"id": "lock", "t": "cache", "label": "Redis 占座锁", "sub": "TTL = ?", "x": 3, "y": 0,
+     "info": {"why": "锁到期自动释放座位。", "trap": "太短：付款途中过期；太长：弃单的座位白占着。"}},
+    {"id": "pay", "t": "api", "label": "支付方 Stripe", "sub": "中位 3 分 · P99 9 分", "x": 3, "y": 2,
+     "info": {"why": "约 70% 的人会去付款。", "num": "占座到付款成功：中位数 3 分钟，99 分位 9 分钟。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "sub": "付款后 booked", "x": 4, "y": 1,
+     "info": {"why": "付款成功后 OCC 把座位改成 booked。"}},
+    {"id": "room", "t": "queue", "label": "候车室", "sub": "等回流座位", "x": 0, "y": 0,
+     "info": {"why": "大量没抢到的人在排队，等弃单的座位放出来。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "book", "lab": "5 万次占座", "hot": true},
+    {"a": "book", "b": "lock", "lab": "SET NX EX ?", "hot": true},
+    {"a": "book", "b": "pay", "lab": "约 70% 去付款"},
+    {"a": "pay", "b": "db", "lab": "付款成功 → booked"},
+    {"a": "lock", "b": "room", "lab": "弃单 ? 座 · 白占 ? 分钟", "hot": true, "dash": true, "info": "弃单的人不付款也不点取消，座位要等锁过期才回流。"}
+   ],
+   "after": {
+    "title": "TTL 10 分钟 + 付款时续期",
+    "set": {
+     "lock": {"sub": "TTL 10 分钟", "info": {"why": "覆盖付款的 99 分位（9 分钟）。", "trap": "1 分钟：中位数 3 分钟的人大多付款途中过期；60 分钟：1.5 万座要一小时才放出来，前一小时显示售罄。"}},
+     "room": {"sub": "回流座位先放给队列"}
+    },
+    "eset": {
+     "book>lock": {"lab": "SET NX EX 600"},
+     "lock>room": {"lab": "弃单约 1.5 万座 · ≤10 分钟回流"}
+    },
+    "note": "5 万 × 30% ≈ 1.5 万座被弃单占住。TTL 60 分钟白占一小时，1 分钟会让多数人付款途中过期，10 分钟覆盖 P99；发起支付时续期，真过期了靠 OCC + 自动退款兜底。"
+   },
+   "follow": {
+    "ask": "续期是谁来做、什么时候做？客户端掉线了还续不续？",
+    "over": ["lock"], "overLab": "续期",
+    "opts": [
+     {"text": "服务端在用户发起支付（创建 PaymentIntent）那一刻续一次，并设总时长上限；不靠客户端心跳，掉线就不续，到点照常释放", "tier": "great",
+      "why": "续期挂在一个明确的服务端事件上，掉线的人不会无限占座；支付回调来时锁已过期就走 OCC + 退款。"},
+     {"text": "客户端每 30 秒发一次心跳续期，掉线就停", "tier": "good",
+      "why": "能做，但心跳让流量翻几倍，而且开着页面不付款的人可以一直占座，得再加上限。"},
+     {"text": "支付方回调到达时再续期", "tier": "bad",
+      "why": "回调到达时付款已经完成了，续期太晚，锁可能早过期了。"}
+    ],
+    "after": {
+     "set": {"lock": {"sub": "发起支付时续 1 次"}},
+     "eset": {"book>pay": {"lab": "发起支付 → 续期"}}
+    },
+    "note": "服务端在发起支付时续期一次、有总时长上限；掉线不续，到点释放给候车室。"
+   }
+  },
+
+  "tkm-10": {
+   "title": "座位图一打开就被点满",
+   "hint": "千万人同时盯着同一批座位，点什么都是「已被占」，还反复点击。点 Booking Service 看撞车率。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "1000 万人", "sub": "反复点空座", "x": 0, "y": 1},
+    {"id": "gw", "t": "gw", "label": "API Gateway", "x": 1, "y": 1,
+     "info": {"why": "统一入口。", "cap": "无状态，单台约 6 万次/秒。"}},
+    {"id": "evt", "t": "api", "label": "Event Service", "sub": "座位图", "x": 2, "y": 0,
+     "info": {"why": "返回座位状态。", "trap": "座位图刚拿到手就已经过时了。"}},
+    {"id": "book", "t": "api", "label": "Booking Service", "sub": "约 80% 已被占", "x": 2, "y": 2,
+     "info": {"why": "处理占座请求。", "num": "热门开票时约 80% 的点选撞上已被占的座位；用户失败后马上再点，请求量翻几倍。"}},
+    {"id": "lock", "t": "cache", "label": "Redis 占座锁", "x": 4, "y": 2,
+     "info": {"why": "SET NX EX 占座，被占的直接拒。"}},
+    {"id": "db", "t": "db", "label": "Postgres", "x": 4, "y": 0,
+     "info": {"cap": "约 6,000 次/秒，单主。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "lab": "反复点击", "hot": true},
+    {"a": "gw", "b": "evt", "lab": "刷座位图"},
+    {"a": "gw", "b": "book", "lab": "80% 撞上已被占", "hot": true, "bad": true, "info": "看到的空座其实已被别人占了，失败、重试、再失败。"},
+    {"a": "book", "b": "lock", "lab": "大多 nil 被拒", "hot": true},
+    {"a": "evt", "b": "db"}
+   ],
+   "after": {
+    "title": "虚拟候车室：按售出进度放人",
+    "drop": ["u>gw"],
+    "add": [
+     {"id": "room", "t": "queue", "label": "虚拟候车室", "sub": "Redis zset 排队", "x": 1, "y": 0,
+      "info": {"why": "管理员为超热门场次开启：用户先进队列，SSE 推排队位置和预计等待。", "cap": "按售出和弃单回流的速度放人，约 2,500 人/秒。", "trap": "排队时间长，必须持续给准确的位置和预计等待，否则用户会反复刷新。"}}
+    ],
+    "addE": [
+     {"a": "u", "b": "room", "lab": "进队列 · SSE 推位置", "hot": true},
+     {"a": "room", "b": "gw", "lab": "分批放行", "hot": true, "info": "放行时把会话写进带 TTL 的 admitted:{eventId} 集合。"}
+    ],
+    "set": {
+     "book": {"sub": "只收已放行会话"},
+     "evt": {"sub": "座位图是真的能选"}
+    },
+    "eset": {"gw>book": {"lab": "已放行的人才能占座", "bad": false, "info": "Booking Service 校验会话在 admitted 集合里，否则拒绝。"}},
+    "note": "根因是同时抢的人太多，推送和轮询只会让人更快看到失败。候车室按容量放人，Booking Service 校验放行凭证；SSE 实时座位图留给普通热门场次。"
+   },
+   "follow": {
+    "ask": "候车室里先来的一定先放吗？开票前一小时就来的人和开票那一秒来的人怎么排？",
+    "over": ["room"], "overLab": "排序",
+    "opts": [
+     {"text": "开票前到的人都进等候区，开票那一刻统一随机分配排位；开票后来的按到达时间排在他们后面", "tier": "great",
+      "why": "提前一小时和提前一秒没有实质区别，随机化让早到的人公平，又消掉脚本卡点刷新的优势。"},
+     {"text": "严格按到达时间先来先放", "tier": "good",
+      "why": "直观，但会逼所有人提前几小时守着，开票那一秒的毫秒级差距也让脚本占便宜。"},
+     {"text": "完全随机，不管什么时候来", "tier": "bad",
+      "why": "开票后半小时来的人能排到守了很久的人前面，体验和口碑都差。"}
+    ],
+    "after": {"set": {"room": {"sub": "开票时随机排位"}}},
+    "note": "开票前到的统一随机排位，开票后到的按时间排在后面。"
+   }
+  },
+
+  "tkm-11": {
+   "title": "搜「Tayler Swift」",
+   "hint": "要求 < 500 ms，支持关键词、艺人、日期，还要容忍拼错。现在是在只读副本上 LIKE 全表扫。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "搜「Tayler Swift」", "x": 0, "y": 1},
+    {"id": "gw", "t": "gw", "label": "API Gateway", "x": 1, "y": 1},
+    {"id": "ssvc", "t": "api", "label": "Search Service", "x": 2, "y": 1,
+     "info": {"why": "把关键词拼进 SQL。", "num": "平时约 2,000 次/秒，开票 ×100。"}},
+    {"id": "rep", "t": "db", "label": "只读副本", "sub": "LIKE 全表扫", "n": "×5", "x": 4, "y": 0,
+     "info": {"why": "搜索已经从主库挪到副本。", "cap": "LIKE '%x%' 用不上索引，每个副本约 500 次/秒。", "trap": "拼错一个字母就是 0 条结果。"}},
+    {"id": "db", "t": "db", "label": "Postgres 主库", "sub": "订票事务", "x": 4, "y": 2,
+     "info": {"why": "订票写入的地方。", "cap": "约 6,000 次/秒。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "gw", "hot": true},
+    {"a": "gw", "b": "ssvc", "hot": true},
+    {"a": "ssvc", "b": "rep", "lab": "约 800 ms → 0 条", "hot": true, "bad": true, "info": "LIKE '%tayler%' 全表扫，而且拼错了匹配不到。"},
+    {"a": "db", "b": "rep", "lab": "复制"}
+   ],
+   "after": {
+    "title": "Elasticsearch 当搜索副本，CDC 同步",
+    "drop": ["rep"],
+    "add": [
+     {"id": "es", "t": "search", "label": "Elasticsearch", "sub": "倒排 + fuzzy", "x": 4, "y": 0,
+      "info": {"why": "倒排索引做全文检索，fuzzy 匹配让「Tayler」也能命中「Taylor」。", "cap": "单数据节点约 5,000 次/秒这种查询。", "trap": "只当搜索副本，不当主库：没有订票要的事务和强一致。"}}
+    ],
+    "addE": [
+     {"a": "ssvc", "b": "es", "lab": "模糊匹配 约 30 ms", "hot": true},
+     {"a": "db", "b": "es", "lab": "CDC 近实时", "info": "捕获主库增删改同步过去，新活动晚几秒可搜。"}
+    ],
+    "walk": [
+     {"at": "u", "ms": 0, "note": "搜「Tayler Swift」"},
+     {"at": "gw", "ms": 30, "note": "到机房约 30 ms"},
+     {"at": "ssvc", "ms": 1, "note": "转给 Search Service"},
+     {"at": "es", "ms": 30, "note": "倒排索引 + fuzzy，约 30 ms 找到 Taylor Swift 的场次"},
+     {"at": "u", "ms": 30, "note": "总共约 90 ms，远低于 500 ms"}
+    ],
+    "note": "ES 只做搜索副本，CDC 从 Postgres 同步；代价是多一套集群和几秒同步延迟。不想加系统就用 Postgres tsvector + GIN，模糊匹配弱一些。"
+   },
+   "follow": {
+    "ask": "开票当天「taylor swift」这一个查询占了搜索流量的一大半，你还怎么减轻 ES 的压力？",
+    "over": ["es"], "overLab": "热查询",
+    "opts": [
+     {"text": "搜索结果不个性化，把热门查询的结果放 CDN（cache key = 关键词 + 日期 + 分页，TTL 1 分钟），命中约 90%；ES 自带的 request cache 再挡一层", "tier": "great",
+      "why": "同一个查询所有人结果一样，最适合边缘缓存，ES 只收到回源的那一成。"},
+     {"text": "给 ES 加节点扛住", "tier": "good",
+      "why": "能扛，但为了开票那 10 分钟养一大群节点，大部分时间闲着。"},
+     {"text": "把 ES 的副本数调到 10", "tier": "bad",
+      "why": "副本多了写入和磁盘成本翻倍，而且节点数不变时多副本并不能多扛查询。"}
+    ],
+    "after": {
+     "add": [
+      {"id": "cdn", "t": "cdn", "label": "CDN", "sub": "热门查询 TTL 1 分钟", "x": 1, "y": 0,
+       "info": {"why": "结果不个性化，同一关键词所有人一样。", "cap": "命中约 90%。"}}
+     ],
+     "addE": [
+      {"a": "u", "b": "cdn", "lab": "命中 90%"},
+      {"a": "cdn", "b": "ssvc", "lab": "回源 10%"}
+     ]
+    },
+    "note": "热门查询放 CDN（TTL 1 分钟，命中约 90%），ES 只接回源流量。"
+   }
+  },
+
+  "tkm-12": {
+   "title": "开票前 10 分钟的搜索",
+   "hint": "1000 万人每人平均搜 3 次，几乎都是同一个关键词。图上的问号是你要算的数。",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "1000 万用户", "sub": "10 分钟搜 3 次", "x": 0, "y": 1},
+    {"id": "cdn", "t": "cdn", "label": "CDN", "sub": "预计命中 90%", "opt": true, "x": 1, "y": 0,
+     "info": {"why": "搜索结果不个性化，可以放边缘缓存。", "trap": "前提是同一个查询对所有人返回一样。"}},
+    {"id": "ssvc", "t": "api", "label": "Search Service", "x": 2, "y": 1},
+    {"id": "es", "t": "search", "label": "Elasticsearch", "sub": "单节点 5,000/s", "n": "× ?", "x": 4, "y": 1,
+     "info": {"why": "全文检索 + 模糊匹配。", "cap": "一个数据节点每秒约 5,000 次这种查询。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "ssvc", "lab": "不加 CDN：? QPS", "hot": true, "info": "1000 万 × 3 ÷ 600 秒。"},
+    {"a": "u", "b": "cdn", "lab": "可选", "dash": true},
+    {"a": "cdn", "b": "ssvc", "lab": "回源 ? /s", "dash": true},
+    {"a": "ssvc", "b": "es", "lab": "要几个节点？", "hot": true}
+   ],
+   "after": {
+    "title": "算出来：CDN 把 ES 从 20 台压到 3 台",
+    "set": {
+     "cdn": {"sub": "命中 90% · TTL 1 分钟", "opt": false},
+     "es": {"n": "×3", "sub": "回源 5,000/s + 余量"}
+    },
+    "eset": {
+     "u>ssvc": {"lab": "不加 CDN 5 万/s → 10–20 节点", "hot": false, "dash": true},
+     "u>cdn": {"lab": "5 万/s", "hot": true, "dash": false},
+     "cdn>ssvc": {"lab": "回源 5,000/s", "hot": true, "dash": false},
+     "ssvc>es": {"lab": "5,000/s"}
+    },
+    "note": "1000 万 × 3 ÷ 600 s = 5 万 QPS。不加 CDN：5 万 ÷ 5,000 = 10 节点，留余量 20；加 CDN 命中 90%：回源 5,000/s，1–2 个够、留余量 3 个。前提是结果不个性化，cache key 包含关键词、日期、分页；代价是失效难，要短 TTL 或按标签失效。"
+   },
+   "follow": {
+    "ask": "活动刚宣布加场，CDN 上的旧搜索结果还没有新场次，你怎么让它尽快出现？",
+    "over": ["cdn"], "overLab": "旧结果",
+    "opts": [
+     {"text": "响应打上 surrogate key（艺人、活动标签），CDC 发现新场次就按标签 purge 相关缓存；平时 TTL 1 分钟兜底", "tier": "great",
+      "why": "只清和这个艺人有关的查询，秒级生效；漏了也最多 1 分钟自动过期。"},
+     {"text": "把 CDN 全站缓存清空", "tier": "bad",
+      "why": "开票前 10 分钟清空全部缓存，5 万 QPS 全部回源，ES 直接被打穿。"},
+     {"text": "等 TTL 自然过期", "tier": "good",
+      "why": "TTL 1 分钟的话最多晚 1 分钟，多数情况能接受；但没法立刻生效。"}
+    ],
+    "after": {
+     "add": [
+      {"id": "pw", "t": "worker", "label": "失效服务", "sub": "听 CDC 事件", "x": 3, "y": 0,
+       "info": {"why": "新场次写进主库 → CDC 事件 → 按 tag:taylor-swift purge CDN。"}}
+     ],
+     "addE": [
+      {"a": "pw", "b": "cdn", "lab": "purge tag:taylor-swift"}
+     ],
+     "set": {"cdn": {"sub": "按标签 purge + TTL 60 s"}}
+    },
+    "note": "按标签精确 purge，新场次秒级可见；TTL 1 分钟兜底。"
+   }
+  },
+
+  "tkm-14": {
+   "title": "谁把请求分给三台 Event Service",
+   "hint": "Event Service 无状态、开了三台。中间那个问号是什么组件？",
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "看活动页", "x": 0, "y": 1},
+    {"id": "x", "t": "gw", "label": "?", "sub": "分发请求", "x": 2, "y": 1,
+     "info": {"why": "把进来的请求分到多个实例上。"}},
+    {"id": "e1", "t": "api", "label": "Event #1", "x": 4, "y": 0},
+    {"id": "e2", "t": "api", "label": "Event #2", "x": 4, "y": 1},
+    {"id": "e3", "t": "api", "label": "Event #3", "x": 4, "y": 2,
+     "info": {"why": "无状态：任何一台都能处理任何请求，所以可以随便加机器。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "x", "lab": "3,000 次/秒", "hot": true},
+    {"a": "x", "b": "e1", "lab": "约 1,000/s"},
+    {"a": "x", "b": "e2", "lab": "约 1,000/s", "hot": true},
+    {"a": "x", "b": "e3", "lab": "约 1,000/s"}
+   ],
+   "after": {
+    "title": "负载均衡器",
+    "set": {
+     "x": {"t": "lb", "label": "负载均衡器", "sub": "轮询 / 最少连接",
+      "info": {"why": "按轮询或最少连接把请求分给无状态实例，这是水平扩容的前提。", "cap": "托管 LB 每秒百万级请求。", "trap": "还要做健康检查，把挂掉的实例摘掉。"}}
+    },
+    "walk": [
+     {"at": "u", "ms": 0, "note": "请求 1"},
+     {"at": "x", "ms": 30, "note": "负载均衡器按轮询选下一台"},
+     {"at": "e2", "ms": 1, "note": "这次轮到 #2；下一条会去 #3"}
+    ],
+    "note": "负载均衡器按轮询 / 最少连接把请求分到无状态的 Event Service 上，加机器就能扩容。"
+   }
+  }
+ }
+}

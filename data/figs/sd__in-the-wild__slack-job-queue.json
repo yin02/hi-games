@@ -1,0 +1,201 @@
+{
+ "chapter": "sd__in-the-wild__slack-job-queue",
+ "q": {
+  "sl-07": {
+   "title": "先提交 offset，再写 Redis",
+   "hint": "JQRelay 把 Kafka 的任务搬到 Redis：先 commit_offset，再 write_to_redis。Redis 暂时不可用就抛异常重启。",
+   "bad": [
+    "relay"
+   ],
+   "badWhy": "对：relay 先提交 offset 再写 Redis。提交成功后 Redis 写失败或进程崩溃，重启时 Kafka 认为这条已处理，直接跳过，任务永久丢失。",
+   "alt": {
+    "r": "Redis 暂时挂掉是正常故障，系统应当扛住。问题是挂之前已经做了什么。",
+    "k": "Kafka 按约定保存进度，它记的是 relay 告诉它的。",
+    "off": "offset 只是记录 relay 报的进度，错在报告的时机。"
+   },
+   "nodes": [
+    {
+     "id": "k",
+     "t": "queue",
+     "label": "Kafka",
+     "sub": "topic / partition",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "意义就是不丢任务。",
+      "cap": "峰值约 3.3 万任务/s。"
+     }
+    },
+    {
+     "id": "relay",
+     "t": "worker",
+     "label": "JQRelay",
+     "sub": "先提交后写",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "提交和写入之间崩溃，这条任务就没了。"
+     }
+    },
+    {
+     "id": "off",
+     "t": "db",
+     "label": "已提交 offset",
+     "sub": "重启从这里继续",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "r",
+     "t": "cache",
+     "label": "Redis",
+     "sub": "暂时不可用",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "50 个集群，派发记录在内存里。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "k",
+     "b": "relay",
+     "lab": "consume",
+     "hot": true
+    },
+    {
+     "a": "relay",
+     "b": "off",
+     "lab": "① commit_offset",
+     "hot": true
+    },
+    {
+     "a": "relay",
+     "b": "r",
+     "lab": "② 写 → 失败 / 崩溃",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "k",
+     "ms": 0,
+     "note": "relay 读到任务 #42"
+    },
+    {
+     "at": "relay",
+     "ms": 1,
+     "note": "处理"
+    },
+    {
+     "at": "off",
+     "ms": 2,
+     "note": "① 先提交 offset：Kafka 认为 #42 已处理"
+    },
+    {
+     "at": "r",
+     "ms": 0,
+     "note": "② 写 Redis 失败，进程重启"
+    },
+    {
+     "at": "k",
+     "ms": 0,
+     "note": "重启从提交的位置之后继续：#42 永久丢失"
+    }
+   ],
+   "after": {
+    "title": "先写成功再提交，至少一次 + 去重",
+    "set": {
+     "relay": {
+      "sub": "写成功才提交 · 至少一次",
+      "info": {
+       "why": "Redis 不可用就无限重试，Kafka 在后面吸收积压。",
+       "trap": "新问题：写成功、提交前崩溃会重复写入，下游要幂等，或靠 Redis 里相同 id 的任务已在等待就丢弃。"
+      }
+     }
+    },
+    "eset": {
+     "relay>r": {
+      "lab": "① 写成功（失败就重试）",
+      "bad": false
+     },
+     "relay>off": {
+      "lab": "② 再提交 offset"
+     }
+    },
+    "walk": [
+     {
+      "at": "k",
+      "ms": 0,
+      "note": "relay 读到任务 #42"
+     },
+     {
+      "at": "r",
+      "ms": 1,
+      "note": "① 先写 Redis；不可用就重试，Kafka 吸收积压"
+     },
+     {
+      "at": "off",
+      "ms": 2,
+      "note": "② 写成功后才提交 offset"
+     },
+     {
+      "at": "relay",
+      "ms": 0,
+      "note": "若在①②之间崩溃：重启后 #42 会再写一次，靠去重 / 幂等处理"
+     }
+    ],
+    "note": "改成写 Redis 成功后再提交 offset，Redis 宕机时重试、由 Kafka 吸收积压。代价是变成至少一次投递，下游要幂等或靠 Redis 里的 id 去重。"
+   },
+   "follow": {
+    "ask": "你怎么保证同一个 topic 同时只有一个 relay 在搬运？",
+    "over": [
+     "relay"
+    ],
+    "overLab": "单实例",
+    "opts": [
+     {
+      "text": "每个 topic 一把 Consul / ZooKeeper 分布式锁，拿到锁才搬运；会话过期丢锁就立刻停止并退出重启",
+      "tier": "great",
+      "why": "丢锁即退出，避免两个 relay 同时写造成重复和乱序。"
+     },
+     {
+      "text": "部署时只起一个实例",
+      "tier": "bad",
+      "why": "它挂了就没人搬，重启时还可能和旧进程短暂重叠。"
+     },
+     {
+      "text": "靠 Kafka consumer group 分配分区",
+      "tier": "good",
+      "why": "正常时能保证，但 rebalance 期间旧实例可能还在写。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "lock",
+       "t": "api",
+       "label": "Consul 锁",
+       "sub": "每 topic 一把",
+       "x": 0,
+       "y": 0,
+       "info": {
+        "why": "拿不到锁或丢锁就退出重启。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "relay",
+       "b": "lock",
+       "lab": "持锁才搬运"
+      }
+     ]
+    },
+    "note": "每个 topic 一把分布式锁，丢锁立即退出重启。"
+   }
+  }
+ }
+}

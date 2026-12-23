@@ -1,0 +1,327 @@
+{
+ "chapter": "sd__deep-dives__zookeeper",
+ "q": {
+  "zkpr-06": {
+   "title": "写成功了，Pricing 却读到旧配置",
+   "hint": "① 写配置成功 ② RPC 通知 Pricing ③ Pricing 连另一台 follower 读。找出旧值从哪来。",
+   "bad": [
+    "f2"
+   ],
+   "badWhy": "对：Pricing 连的 follower 还没同步到这次写。follower 直接用自己内存里的数据回答读请求，不问 leader；写成功只代表多数派落盘，不代表每台都追上了。",
+   "alt": {
+    "leader": "leader 已经写好了，而且多数派也落盘了。",
+    "pub": "写确实成功了，但「写成功」只保证多数派，不保证 Pricing 连的那台。",
+    "price": "Pricing 照常读，问题在它连的那台给出了什么数据。"
+   },
+   "nodes": [
+    {
+     "id": "pub",
+     "t": "client",
+     "label": "发布工具",
+     "sub": "写新配置",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "leader",
+     "t": "api",
+     "label": "ZK leader",
+     "sub": "多数派已落盘",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "f2",
+     "t": "api",
+     "label": "follower B",
+     "sub": "还没同步",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "读请求直接用本地内存回答。",
+      "trap": "为了读扩展，读走任意节点，不经过 leader。"
+     }
+    },
+    {
+     "id": "price",
+     "t": "api",
+     "label": "Pricing 服务",
+     "sub": "getData",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "pub",
+     "b": "leader",
+     "lab": "① 写成功",
+     "hot": true
+    },
+    {
+     "a": "pub",
+     "b": "price",
+     "lab": "② RPC：去读吧",
+     "hot": true,
+     "info": "ZooKeeper 之外的通知渠道。"
+    },
+    {
+     "a": "leader",
+     "b": "f2",
+     "lab": "同步中…",
+     "dash": true
+    },
+    {
+     "a": "price",
+     "b": "f2",
+     "lab": "③ getData → 旧值",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "读前 sync，或改用 watch",
+    "drop": [
+     "pub>price"
+    ],
+    "eset": {
+     "price>f2": {
+      "lab": "先 sync() 再 getData",
+      "bad": false
+     },
+     "leader>f2": {
+      "lab": "sync 让它追上 leader",
+      "dash": false
+     }
+    },
+    "addE": [
+     {
+      "a": "f2",
+      "b": "price",
+      "lab": "watch 通知 → 再读",
+      "hot": true,
+      "dash": true
+     }
+    ],
+    "set": {
+     "f2": {
+      "sub": "追上后再回答"
+     }
+    },
+    "note": "ZooKeeper 保证单客户端顺序一致，不保证经外部渠道通知后别的客户端立刻读到。修法：读前 sync；或者 Pricing 直接 watch 节点；或 RPC 带版本号，读到旧版本就重试。"
+   },
+   "follow": {
+    "ask": "100 台 Pricing 服务每次读之前都 sync，会有什么代价？",
+    "over": [
+     "price"
+    ],
+    "overLab": "×100",
+    "opts": [
+     {
+      "text": "每次 sync 都要和 leader 走一次，100 台每次读都 sync 会把读扩展的好处吃掉并压到 leader；配置很少变，用 watch：变了才收通知再读，sync 只留给必须读最新的场景",
+      "tier": "great",
+      "why": "读扩展是 ZooKeeper 的设计取舍，别用 sync 把它抵消掉。"
+     },
+     {
+      "text": "没代价，sync 很快",
+      "tier": "bad",
+      "why": "它要等所连的服务器追上 leader，读延迟和 leader 压力都上去。"
+     },
+     {
+      "text": "让 Pricing 全部连 leader",
+      "tier": "bad",
+      "why": "失去读扩展能力，ZooKeeper 不是这么用的。"
+     }
+    ],
+    "after": {
+     "set": {
+      "price": {
+       "sub": "watch 驱动 · 少用 sync"
+      }
+     }
+    },
+    "note": "用 watch 驱动读取，sync 只在必须读最新时用。"
+   }
+  },
+  "zkpr-08": {
+   "title": "把 ZooKeeper 当数据库用",
+   "hint": "会话和头像缩略图存成 znode；事务日志和应用日志共用一块盘；内存紧张开了 swap。点出所有问题。",
+   "bad": [
+    "data",
+    "disk",
+    "mem"
+   ],
+   "badWhy": "对，三处都有问题：znode 只适合几百字节的协调数据、全部在内存里且写要过多数派；事务日志每次写都要同步落盘，和别的 IO 抢盘就抖；请求严格有序，一次 swap 读盘拖住后面所有请求。",
+   "alt": {
+    "app": "应用要用协调服务没问题，问题在往里放了什么、怎么部署。",
+    "zk": "ensemble 本身是对的，问题在它上面的三处用法和部署。"
+   },
+   "nodes": [
+    {
+     "id": "app",
+     "t": "api",
+     "label": "应用",
+     "sub": "会话 · 头像",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "zk",
+     "t": "api",
+     "label": "ZK ensemble",
+     "sub": "3 台",
+     "n": "×3",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "cap": "写入上限约 1 万次/s，加机器不涨。"
+     }
+    },
+    {
+     "id": "data",
+     "t": "fs",
+     "label": "znode 数据",
+     "sub": "会话 + 几百 KB 头像",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "trap": "znode 上限约 1 MB；数据全在每台内存里。"
+     }
+    },
+    {
+     "id": "disk",
+     "t": "fs",
+     "label": "磁盘",
+     "sub": "事务日志与应用日志共用",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "每次写都要先把事务日志刷盘才返回。"
+     }
+    },
+    {
+     "id": "mem",
+     "t": "fs",
+     "label": "内存",
+     "sub": "开了 swap",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "trap": "请求严格排序处理，一次 swap 拖住整条队列。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "app",
+     "b": "zk",
+     "lab": "读写会话和图片",
+     "hot": true
+    },
+    {
+     "a": "zk",
+     "b": "data",
+     "lab": "全量放内存",
+     "bad": true
+    },
+    {
+     "a": "zk",
+     "b": "disk",
+     "lab": "写前同步刷日志",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "zk",
+     "b": "mem",
+     "lab": "被 swap 出去",
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "只放协调数据，日志独立盘，关 swap",
+    "set": {
+     "data": {
+      "label": "协调数据",
+      "sub": "几百字节 · 锁 / 配置 / 成员"
+     },
+     "disk": {
+      "label": "事务日志独立盘",
+      "sub": "不和别的 IO 抢"
+     },
+     "mem": {
+      "sub": "关 swap · 配好 heap"
+     }
+    },
+    "add": [
+     {
+      "id": "db",
+      "t": "db",
+      "label": "Redis / 数据库",
+      "sub": "会话 · 头像进对象存储",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "用户数据放数据库 / Redis，图片放对象存储。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "app",
+      "b": "db",
+      "lab": "用户数据",
+      "hot": true
+     }
+    ],
+    "eset": {
+     "app>zk": {
+      "lab": "只做协调"
+     },
+     "zk>data": {
+      "bad": false
+     },
+     "zk>disk": {
+      "bad": false
+     },
+     "zk>mem": {
+      "bad": false
+     }
+    },
+    "note": "ZooKeeper 是协调服务不是数据库：用户数据进 Redis / 数据库，图片进对象存储；事务日志放独立的盘；关掉 swap 并按数据量配好 heap。用起来简单，运维起来复杂。"
+   },
+   "follow": {
+    "ask": "那 ZooKeeper 里的数据量一般在什么量级才算合理？",
+    "over": [
+     "zk"
+    ],
+    "overLab": "数据量",
+    "opts": [
+     {
+      "text": "总量几十 MB 到几百 MB（每台都要放进内存，快照要能快速加载），单个 znode 几百字节到几 KB，写入每秒几千次以内",
+      "tier": "great",
+      "why": "给出总量、单节点大小和写入量三个维度的量级。"
+     },
+     {
+      "text": "只要不超过机器内存就行",
+      "tier": "bad",
+      "why": "快照加载、同步新节点、GC 停顿都会随数据量变差，远在撑爆内存之前。"
+     },
+     {
+      "text": "单个 znode 不超过 1 MB 就行",
+      "tier": "good",
+      "why": "这是硬上限，不是合理值；总量和写入量也要看。"
+     }
+    ],
+    "after": {
+     "set": {
+      "zk": {
+       "sub": "总量几百 MB 以内"
+      }
+     }
+    },
+    "note": "总量几十到几百 MB，单节点几百字节到几 KB，写入每秒几千次以内。"
+   }
+  }
+ }
+}

@@ -403,5 +403,321 @@
    "pushback": "某个城市突然有个活动流量暴涨，那个 key 会不会成为热点？",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "ihkt-sb1",
+   "kind": "flow",
+   "title": "什么都塞进一个 Postgres",
+   "brief": "面试官：这是一个类 Instagram 应用的 MVP：图片字节、帖子、资料、搜索全在一个 Postgres 里，看图还要经过 API 服务器转发；搜索是 WHERE text LIKE '%词%'。今天高峰已经很吃力，产品还要再涨 ×10。不要泛泛地说「SQL 不行换 NoSQL」：给每个组件选对技术，说清为什么用它而不用隔壁那个，改到能扛 ×10、不超预算、没有单点。",
+   "facts": [
+    "今天高峰：看图 5,000/s（平均约 300 KB）、读帖子/资料 5,000/s、发帖点赞 300/s、关键词搜索 200/s；目标 ×10",
+    "图片已存约 100 TB，每天新增约 400 GB；S3 约 $0.023/GB·月；DynamoDB 单条上限 400 KB、存储约 $0.25/GB·月",
+    "Postgres 主键读单实例约 2 万次/s，读 300 KB 的 bytea 约 1,500 次/s；对 5 亿行做 LIKE '%词%' 全表扫描一台最多约 50 次/s",
+    "Elasticsearch 一个数据节点约 500 次搜索/s；Redis 单实例约 10 万 ops/s，帖子/资料缓存命中约 90%",
+    "API 服务器单台约 2,000 req/s，转发图片也约 2,000 张/s",
+    "月预算 $12K（AWS 价）/ $13K（GCP 价）"
+   ],
+   "target": 10,
+   "budget": 12000,
+   "classes": [
+    {
+     "id": "img",
+     "label": "看图",
+     "rate": 5000,
+     "path": [
+      "users",
+      "imgapi",
+      "imgstore"
+     ]
+    },
+    {
+     "id": "read",
+     "label": "读帖子/资料",
+     "rate": 5000,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "cache",
+      "db"
+     ]
+    },
+    {
+     "id": "write",
+     "label": "发帖/点赞",
+     "rate": 300,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "db"
+     ]
+    },
+    {
+     "id": "search",
+     "label": "关键词搜索",
+     "rate": 200,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "es",
+      "scan"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "imgapi",
+     "type": "service",
+     "label": "图片转发（API 读 bytea）",
+     "x": 1,
+     "y": 0,
+     "n": 4,
+     "cap": 2000,
+     "max": 40,
+     "cost": 128,
+     "note": "每张图都要从库里读出来再经 API 服务器转发",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "imgstore",
+     "type": "db",
+     "label": "Postgres 图片表（bytea）",
+     "x": 2,
+     "y": 0,
+     "n": 1,
+     "cap": 1500,
+     "max": 1,
+     "ha": true,
+     "cost": 0,
+     "capNote": "和主库是同一个实例：读 300 KB 的大字段约 1,500 次/s；100 TB 的表备份和恢复要好几天",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "LB",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 50000,
+     "max": 10,
+     "cost": 104,
+     "cost0": 250,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "API 服务",
+     "x": 2,
+     "y": 1,
+     "n": 4,
+     "cap": 2000,
+     "max": 60,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "cache",
+     "type": "cache",
+     "label": "Redis 帖子/资料缓存",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "hit": 0.9,
+     "n": 2,
+     "cap": 100000,
+     "max": 10,
+     "cost": 160,
+     "note": "cache-aside，写帖子时删 key",
+     "cost0": 500,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres 主库",
+     "x": 4,
+     "y": 1,
+     "n": 1,
+     "cap": 20000,
+     "max": 1,
+     "cost": 770,
+     "capNote": "帖子、资料、点赞是关系型数据，事务和索引都需要，主键读约 2 万次/s",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "es",
+     "type": "search",
+     "label": "Elasticsearch",
+     "x": 3,
+     "y": 2,
+     "off": true,
+     "n": 2,
+     "cap": 500,
+     "max": 20,
+     "cost": 146,
+     "note": "倒排索引；帖子通过 CDC 异步同步过来，有秒级延迟",
+     "cost0": 400,
+     "svc": "es",
+     "costG": 225
+    },
+    {
+     "id": "scan",
+     "type": "db",
+     "label": "Postgres LIKE '%词%' 全表扫",
+     "x": 4,
+     "y": 2,
+     "n": 1,
+     "cap": 50,
+     "max": 1,
+     "ha": true,
+     "cost": 0,
+     "capNote": "主库上同一张帖子表：前导 % 用不上 B-tree，每次扫 5 亿行，还拖慢主库",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "s3",
+     "label": "图片放 S3，客户端用 presigned URL 直读",
+     "desc": "库里只存图片的 key 和尺寸，字节不再经过 API",
+     "off": [
+      "imgapi"
+     ],
+     "excl": [
+      "ddb"
+     ],
+     "set": {
+      "imgstore": {
+       "type": "blob",
+       "label": "S3（图片）",
+       "cap": 100000000,
+       "max": 1,
+       "n": 1,
+       "ha": true,
+       "cost": 2300,
+       "capNote": "100 TB × $0.023/GB·月 ≈ $2.3K，吞吐几乎不用操心",
+       "cost0": 2300,
+       "svc": "blob",
+       "costG": 2300
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "es",
+     "label": "加 Elasticsearch 做关键词搜索",
+     "desc": "CDC 把帖子同步进倒排索引，搜索不再碰主库",
+     "on": [
+      "es"
+     ],
+     "off": [
+      "scan"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "cache",
+     "label": "加 Redis 帖子/资料缓存",
+     "desc": "先查内存，未命中再查库并回填",
+     "on": [
+      "cache"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到同步备库",
+     "set": {
+      "db": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "ddb",
+     "label": "图片改存 DynamoDB",
+     "desc": "省得维护两套存储，DynamoDB 能无限扩",
+     "excl": [
+      "s3"
+     ],
+     "cost": 25000,
+     "set": {
+      "imgstore": {
+       "type": "db",
+       "label": "DynamoDB 图片表",
+       "cap": 3000,
+       "max": 30,
+       "ha": true,
+       "cost": 759,
+       "capNote": "按预置容量算，每单位约 3,000 次大字段读/s",
+       "cost0": 760,
+       "svc": "ddb",
+       "costG": 560
+      }
+     },
+     "risk": "单条上限 400 KB，大图得切块；100 TB 存储每月约 $25K，是 S3 的 10 倍以上；图片还是要经过 API 转发",
+     "cost0": 25000,
+     "costG": 25000
+    },
+    {
+     "id": "btree",
+     "label": "给帖子 text 列加 B-tree 索引",
+     "desc": "不引入新系统，加个索引就好",
+     "risk": "LIKE '%词%' 前导通配符用不上 B-tree，查询照样全表扫",
+     "cost0": 0
+    },
+    {
+     "id": "wb",
+     "label": "发帖/点赞先写 Redis 就返回，每 30 秒批量刷进 Postgres",
+     "desc": "write-back，写接口更快",
+     "risk": "Redis 宕机或主从切换就丢最近 30 秒的写；数据正确性交给了缓存，Postgres 成了迟到的副本",
+     "cost0": 0
+    }
+   ],
+   "rubric": {
+    "answer": "×10 时看图 5 万/s、读帖子 5 万/s、写 3,000/s、搜索 2,000/s，逐个组件选型：①图片是不可变的大 blob，放 S3、客户端用 presigned URL 直读，100 TB 每月约 $2.3K，API 不再转发字节；DynamoDB 单条 400 KB 放不下大图、存储贵 10 倍以上。②关键词搜索要倒排索引：LIKE 前导 % 用不上 B-tree，一台 50/s；Elasticsearch 每节点 500/s，2,000/s 要 4 个节点，用 CDC 从 Postgres 同步。③帖子/资料是关系型数据，留在 Postgres；5 万/s 读超过单库 2 万，加 Redis 命中 90%，回源 5,000 + 写 3,000 = 8,000/s，单主够用，开主备防单点；Redis 1 台够、留 2 台。API 服务 5.5 万 ÷ 2,000 ≈ 28 台，LB 2 台。总成本约 $8.5K（GCP 约 $9.9K），其中 28 台 EC2 c6i.xlarge × $128 ≈ $3.6K 是大头，在 $12K（AWS 价）/ $13K（GCP 价）预算内。写入不要用 Redis write-back：订单类数据丢 30 秒就是事故。",
+    "must": [
+     "图片放对象存储并用 presigned URL 直读，用 400 KB 上限或存储价格说明不放 DynamoDB/Postgres",
+     "说明 LIKE '%词%' 用不上 B-tree，用 Elasticsearch（或倒排索引）并按每节点 500/s 算出约 4 个节点",
+     "帖子/资料留在 Postgres，加 Redis 缓存并算出回源约 8,000/s 在单库能力内",
+     "处理数据库单点，说明写入不用 Redis write-back 的原因"
+    ],
+    "traps": [
+     "笼统地说「SQL 扩展性差，全换 NoSQL」",
+     "图片存进 DynamoDB 或数据库，或靠 B-tree 索引解决模糊搜索"
+    ]
+   },
+   "budget0": 22000,
+   "budgetG": 13000
+  }
  ]
 }

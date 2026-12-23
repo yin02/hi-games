@@ -1,0 +1,1055 @@
+{
+ "chapter": "case__storage-and-warehouse",
+ "q": {
+  "rvsw-01": {
+   "title": "一次报表扫多少、花多少",
+   "hint": "图上的问号是要算的数：裁剪后扫多少、全表扫一次多少钱。",
+   "nodes": [
+    {
+     "id": "dash",
+     "t": "client",
+     "label": "销售报表",
+     "sub": "每天 200 次",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "每次只看最近 1 天、用 4 列。"
+     }
+    },
+    {
+     "id": "bq",
+     "t": "api",
+     "label": "BigQuery",
+     "sub": "按需 $6.25/TiB",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "按扫描的字节计费。",
+      "trap": "LIMIT 10 不会少扫数据。"
+     }
+    },
+    {
+     "id": "t",
+     "t": "db",
+     "label": "events 表",
+     "sub": "10 TB · 30 天 · 50 列",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "每天数据量差不多，50 列宽度差不多。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "dash",
+     "b": "bq",
+     "lab": "查最近 1 天 · 4 列",
+     "hot": true
+    },
+    {
+     "a": "bq",
+     "b": "t",
+     "lab": "裁剪后 ? GB · 全表 $?",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "算出来的数",
+    "set": {
+     "t": {
+      "sub": "按日期分区 · 强制分区过滤",
+      "info": {
+       "why": "列存只读 4/50 列，分区只读 1/30 天：10 TB × 4/50 ÷ 30 ≈ 27 GB。",
+       "trap": "设 require_partition_filter，防止有人误扫全表；常用过滤列（customer_id、region）再聚簇。"
+      }
+     },
+     "dash": {
+      "sub": "每天约 $32 vs $11,000"
+     }
+    },
+    "eset": {
+     "bq>t": {
+      "lab": "27 GB ≈ $0.16 · 全表 ≈ $57"
+     }
+    },
+    "note": "10 TB × 4/50 ÷ 30 ≈ 27 GB，一次约 $0.16；没分区又 SELECT * 扫 10 TB ≈ 9.1 TiB，约 $57。每天 200 次：约 $32 对 $11,000，差三百多倍。"
+   },
+   "follow": {
+    "ask": "报表还要看过去 30 天的趋势，每次都扫 30 天怎么办？",
+    "over": [
+     "t"
+    ],
+    "overLab": "30 天",
+    "opts": [
+     {
+      "text": "每天把当天的汇总写进一张小的日聚合表（或物化视图），趋势只扫聚合表，几百 MB 而不是 30 × 27 GB",
+      "tier": "great",
+      "why": "趋势要的是聚合结果，不是明细；预聚合把扫描量降几个数量级。"
+     },
+     {
+      "text": "每次照扫 30 天，反正有分区",
+      "tier": "bad",
+      "why": "30 天 × 27 GB ≈ 800 GB，一次约 $5，每天 200 次就上千美元。"
+     },
+     {
+      "text": "加 BI Engine 缓存",
+      "tier": "good",
+      "why": "能加速，但缓存容量有限，底表每天更新还会失效。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "agg",
+       "t": "db",
+       "label": "日聚合表",
+       "sub": "几百 MB",
+       "x": 4,
+       "y": 2,
+       "info": {
+        "why": "每天一行一个维度组合，趋势查询只扫它。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "bq",
+       "b": "agg",
+       "lab": "30 天趋势"
+      }
+     ]
+    },
+    "note": "日聚合表 / 物化视图承接趋势查询，明细表只给当天的报表。"
+   }
+  },
+  "rvsw-02": {
+   "title": "导进 BigQuery，还是直接查 GCS",
+   "hint": "数据都是 GCS 上的 Parquet。报表高频查，Spark 和训练任务批量读。",
+   "nodes": [
+    {
+     "id": "rep",
+     "t": "client",
+     "label": "报表 / 分析",
+     "sub": "高频交互查询",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "sp",
+     "t": "worker",
+     "label": "Spark / 训练",
+     "sub": "批量读",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "gcs",
+     "t": "blob",
+     "label": "GCS Parquet",
+     "sub": "全部数据",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "开放格式，多个引擎都能读。"
+     }
+    },
+    {
+     "id": "bq",
+     "t": "api",
+     "label": "BigQuery",
+     "sub": "导入还是直接查？",
+     "x": 4,
+     "y": 1,
+     "opt": true
+    }
+   ],
+   "edges": [
+    {
+     "a": "rep",
+     "b": "bq",
+     "lab": "高频查询",
+     "hot": true
+    },
+    {
+     "a": "bq",
+     "b": "gcs",
+     "lab": "?",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "sp",
+     "b": "gcs",
+     "lab": "直接读 Parquet"
+    }
+   ],
+   "after": {
+    "title": "按访问频率分层",
+    "set": {
+     "gcs": {
+      "label": "GCS 原始层",
+      "sub": "bronze · 开放格式",
+      "info": {
+       "why": "Spark 和训练直接读，回溯重放也靠它。"
+      }
+     },
+     "bq": {
+      "label": "BigLake 表",
+      "sub": "统一权限 · 元数据缓存",
+      "opt": false,
+      "info": {
+       "why": "原始层偶尔的排查查询走 BigLake：行列级权限、元数据缓存。",
+       "trap": "外部表性能差、不能聚簇、没有结果缓存，不适合扛报表。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "nt",
+      "t": "db",
+      "label": "BigQuery 原生表",
+      "sub": "silver/gold · 分区 + 聚簇",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "高频查询的层：按日期分区、按 customer_id 聚簇，有结果缓存和准确的扫描量预估。",
+       "trap": "代价：热数据存两份，要维护导入任务。"
+      }
+     }
+    ],
+    "drop": [
+     "rep>bq"
+    ],
+    "addE": [
+     {
+      "a": "gcs",
+      "b": "nt",
+      "lab": "批量 load（不收费）",
+      "hot": true
+     },
+     {
+      "a": "rep",
+      "b": "nt",
+      "lab": "高频查询",
+      "hot": true
+     }
+    ],
+    "eset": {
+     "bq>gcs": {
+      "lab": "偶尔排查",
+      "dash": false,
+      "hot": false
+     }
+    },
+    "note": "原始层留在 GCS，用 BigLake 表做治理和偶尔查询；清洗后常查的层导入原生表，按日期分区 + 聚簇。代价是热数据两份 + 导入任务。"
+   },
+   "follow": {
+    "ask": "导入原生表之后，GCS 上的 Parquet 被回填改了，BigQuery 那份怎么保持一致？",
+    "over": [
+     "nt"
+    ],
+    "overLab": "回填",
+    "opts": [
+     {
+      "text": "导入任务按分区幂等：回填重写了哪天，就重新 load 那一天，用 WRITE_TRUNCATE 覆盖该日期分区；记录每个分区的源版本，对不上就重导",
+      "tier": "great",
+      "why": "分区是同步的单位，覆盖写让重跑安全。"
+     },
+     {
+      "text": "回填后全表重新导入",
+      "tier": "bad",
+      "why": "为了改一天重写几年的数据，又慢又贵。"
+     },
+     {
+      "text": "回填直接改 BigQuery，不改 GCS",
+      "tier": "bad",
+      "why": "两份数据从此分叉，Spark 和训练读到的是旧的。"
+     }
+    ],
+    "after": {
+     "set": {
+      "nt": {
+       "sub": "按分区覆盖重导"
+      }
+     }
+    },
+    "note": "回填哪个分区就覆盖重导哪个分区，按分区记录源版本。"
+   }
+  },
+  "rvsw-03": {
+   "title": "每天 200 万个小文件",
+   "hint": "图上的问号是要算的数：合并成 512 MB 后每天剩多少个文件。",
+   "nodes": [
+    {
+     "id": "up",
+     "t": "worker",
+     "label": "上游写入",
+     "sub": "200 万文件/天 · 5 MB",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gcs",
+     "t": "blob",
+     "label": "GCS",
+     "sub": "一天 10 TB · ? 个文件",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "合并后要剩多少个？"
+     }
+    },
+    {
+     "id": "sp",
+     "t": "worker",
+     "label": "Spark 作业",
+     "sub": "每文件一个 task",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "trap": "每个文件打开、读 footer、调度约 50 ms 固定开销。"
+     }
+    },
+    {
+     "id": "bq",
+     "t": "api",
+     "label": "外部表查询",
+     "sub": "先列出全部对象",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "trap": "5 MB 文件的 row group 很小，压缩率和 min/max 统计都差。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "up",
+     "b": "gcs",
+     "lab": "200 万个小文件",
+     "hot": true
+    },
+    {
+     "a": "gcs",
+     "b": "sp",
+     "lab": "200 万个 task",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "gcs",
+     "b": "bq",
+     "lab": "列 200 万个对象",
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "写入后合并",
+    "add": [
+     {
+      "id": "cmp",
+      "t": "worker",
+      "label": "合并作业",
+      "sub": "按小时 · 512 MB",
+      "x": 1,
+      "y": 0,
+      "info": {
+       "why": "把小文件合成 256 MB–1 GB 的文件，row group 约 128 MB。",
+       "trap": "代价：多一个作业和一点延迟；更好的是从源头控制写出的分片数。"
+      }
+     }
+    ],
+    "drop": [
+     "up>gcs"
+    ],
+    "addE": [
+     {
+      "a": "up",
+      "b": "cmp",
+      "lab": "小文件",
+      "hot": true
+     },
+     {
+      "a": "cmp",
+      "b": "gcs",
+      "lab": "约 2 万个 × 512 MB",
+      "hot": true
+     }
+    ],
+    "set": {
+     "gcs": {
+      "sub": "一天约 2 万个文件"
+     }
+    },
+    "eset": {
+     "gcs>sp": {
+      "lab": "约 2 万个 task",
+      "bad": false
+     },
+     "gcs>bq": {
+      "lab": "列 2 万个对象",
+      "bad": false
+     }
+    },
+    "note": "10 TB ÷ 512 MB ≈ 2 万个文件，少 100 倍。200 万个 × 50 ms 固定开销 = 10 万秒纯开销；合并后文件几百 MB 到 1 GB、row group 约 128 MB。"
+   },
+   "follow": {
+    "ask": "合并作业和实时写入同时操作一个分区，读的人会不会看到重复或缺失的数据？",
+    "over": [
+     "cmp"
+    ],
+    "overLab": "并发",
+    "opts": [
+     {
+      "text": "用 Iceberg / Delta 这类表格式：合并写出新文件后一次原子提交替换旧文件，读者始终看到某个完整快照；或者只合并已经写完封闭的分区",
+      "tier": "great",
+      "why": "可见性交给原子提交，不靠「先删后写」的时机。"
+     },
+     {
+      "text": "合并完先删旧文件再写新文件",
+      "tier": "bad",
+      "why": "中间那段时间读者看到的是缺失的数据。"
+     },
+     {
+      "text": "合并时给分区加锁，暂停写入",
+      "tier": "good",
+      "why": "安全，但实时写入被卡住。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cmp": {
+       "sub": "只合并封闭分区 · 原子提交"
+      }
+     }
+    },
+    "note": "合并结果原子提交（表格式快照），或只合并已封闭的分区。"
+   }
+  },
+  "rvsw-04": {
+   "title": "JSON 转 Parquet 省多少",
+   "hint": "图上的问号是要算的数：转成 Parquet + zstd 后每月多大、存储费多少。",
+   "nodes": [
+    {
+     "id": "src",
+     "t": "worker",
+     "label": "上游日志",
+     "sub": "JSON 60 TB/月",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cv",
+     "t": "worker",
+     "label": "转换作业",
+     "sub": "Parquet + zstd",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "这类日志相对 JSON 通常能压到约 1/8。",
+      "trap": "代价：转换要算力；不适合逐条追加，适合批量写。"
+     }
+    },
+    {
+     "id": "gcs",
+     "t": "blob",
+     "label": "GCS 标准存储",
+     "sub": "? TB/月 · $? /月",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "约 $0.02 每 GB·月。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "src",
+     "b": "cv",
+     "lab": "60 TB",
+     "hot": true
+    },
+    {
+     "a": "cv",
+     "b": "gcs",
+     "lab": "? TB",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "算出来的数",
+    "set": {
+     "gcs": {
+      "sub": "约 $150/月（JSON $1,200）",
+      "info": {
+       "num": "60 TB ÷ 8 ≈ 7.5 TB；JSON 60,000 GB × $0.02 ≈ $1,200/月，Parquet 约 $150/月。",
+       "trap": "存储按保留期累积，一年下来差十几倍。"
+      }
+     }
+    },
+    "eset": {
+     "cv>gcs": {
+      "lab": "约 7.5 TB/月"
+     }
+    },
+    "add": [
+     {
+      "id": "qe",
+      "t": "api",
+      "label": "查询 / Spark",
+      "sub": "读侧收益更大",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "列存只读需要的列；row group 的 min/max 支持谓词下推；schema 写在文件里，不用解析字符串。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "qe",
+      "b": "gcs",
+      "lab": "只读需要的列 · 谓词下推"
+     }
+    ],
+    "note": "60 TB ÷ 8 ≈ 7.5 TB，存储从约 $1,200 降到约 $150 每月；更大的收益在读：列裁剪、谓词下推、自带 schema。"
+   },
+   "follow": {
+    "ask": "压缩选 snappy 还是 zstd？你怎么决定？",
+    "over": [
+     "cv"
+    ],
+    "overLab": "选压缩",
+    "opts": [
+     {
+      "text": "看数据冷热和瓶颈：存得久、按扫描量计费的冷数据用 zstd（更小，解压也不慢）；CPU 是瓶颈的热路径用 snappy；拿真实样本测压缩率和读写吞吐再定",
+      "tier": "great",
+      "why": "用数据决定，而不是凭印象。"
+     },
+     {
+      "text": "一律 snappy，Spark 默认就是它",
+      "tier": "good",
+      "why": "速度好，但存储和扫描量比 zstd 大不少。"
+     },
+     {
+      "text": "用 gzip，压得最小",
+      "tier": "bad",
+      "why": "压缩率和 zstd 差不多，解压慢很多，拖慢每次读。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cv": {
+       "sub": "冷数据 zstd · 热路径实测"
+      }
+     }
+    },
+    "note": "冷数据 zstd，CPU 敏感的热路径 snappy，用真实样本实测。"
+   }
+  },
+  "rvsw-06": {
+   "title": "按小时分区 + 按客户分区",
+   "hint": "事件表按小时分区保留 3 年；另建一张按 customer_id 整数范围分区的表。找出问题。",
+   "bad": [
+    "t1",
+    "t2"
+   ],
+   "badWhy": "对：BigQuery 单表最多 1 万个分区。3 年按小时 ≈ 365 × 24 × 3 ≈ 2.6 万个，超限；几百万个客户按整数范围分区同样撞上限，而且分区都很碎。",
+   "alt": {
+    "ing": "写入本身没问题，问题在表怎么切。",
+    "q": "按 customer_id 过滤很合理，问题是用什么手段加速它。"
+   },
+   "nodes": [
+    {
+     "id": "ing",
+     "t": "worker",
+     "label": "写入",
+     "sub": "事件流",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "t1",
+     "t": "db",
+     "label": "事件表",
+     "sub": "按小时分区 · 保留 3 年",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "按事件时间分区。",
+      "trap": "每个小时分区可能只有几百 MB，太碎。"
+     }
+    },
+    {
+     "id": "t2",
+     "t": "db",
+     "label": "客户事件表",
+     "sub": "customer_id 整数范围分区",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "因为常按 customer_id 过滤，单独建了一张。",
+      "trap": "客户有几百万个；两张表还要保持一致。"
+     }
+    },
+    {
+     "id": "q",
+     "t": "client",
+     "label": "查询",
+     "sub": "常按 customer_id 过滤",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "ing",
+     "b": "t1",
+     "lab": "写",
+     "hot": true
+    },
+    {
+     "a": "ing",
+     "b": "t2",
+     "lab": "再写一份"
+    },
+    {
+     "a": "q",
+     "b": "t1",
+     "lab": "按时间查"
+    },
+    {
+     "a": "q",
+     "b": "t2",
+     "lab": "按客户查",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "按天分区 + 按 customer_id 聚簇",
+    "drop": [
+     "t2"
+    ],
+    "set": {
+     "t1": {
+      "sub": "按天分区 · 聚簇 customer_id",
+      "info": {
+       "why": "3 年约 1,100 个分区；带 customer_id 过滤时聚簇跳过不相关的块。",
+       "trap": "聚簇最多 4 列，顺序按过滤频率排；需要小时粒度就在天分区里按时间聚簇。"
+      }
+     }
+    },
+    "eset": {
+     "q>t1": {
+      "lab": "按时间 / 按客户都走一张表",
+      "hot": true
+     }
+    },
+    "note": "3 年按小时约 2.6 万个分区，超过 1 万的上限；高基数列不该做分区键。改成按天分区（约 1,100 个）+ 按 customer_id 聚簇，一张表就够。"
+   },
+   "follow": {
+    "ask": "聚簇了之后，查询前估算的扫描量和实际扣费为什么不一样？",
+    "over": [
+     "q"
+    ],
+    "overLab": "估算",
+    "opts": [
+     {
+      "text": "聚簇的块裁剪发生在执行时，查询前只能按分区算出一个上限；实际按真正读到的块扣费，通常比估算少",
+      "tier": "great",
+      "why": "估算看分区，扣费看块。"
+     },
+     {
+      "text": "估算有 bug",
+      "tier": "bad",
+      "why": "这是设计如此，不是错误。"
+     },
+     {
+      "text": "因为结果缓存",
+      "tier": "bad",
+      "why": "缓存命中是不扣费，和估算偏大是两回事。"
+     }
+    ],
+    "after": {
+     "set": {
+      "q": {
+       "sub": "估算 = 上限 · 实扣更少"
+      }
+     }
+    },
+    "note": "估算只能按分区给上限，聚簇裁剪在执行时发生，实际扣费更少。"
+   }
+  },
+  "rvsw-07": {
+   "title": "查几百行，读了 330 GB",
+   "hint": "WHERE customer_id = 12345 只返回几百行，作业却把一天的 Parquet 几乎全读了一遍。",
+   "nodes": [
+    {
+     "id": "sp",
+     "t": "worker",
+     "label": "Spark 作业",
+     "sub": "customer_id = 12345",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gcs",
+     "t": "blob",
+     "label": "一天的 Parquet",
+     "sub": "330 GB",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "每个 row group 都存了每列的 min/max。"
+     }
+    },
+    {
+     "id": "rg",
+     "t": "fs",
+     "label": "row group 统计",
+     "sub": "min/max 几乎覆盖全部",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "谓词下推靠它跳过不可能包含目标值的块。",
+      "trap": "数据乱序时每块的 customer_id 范围都很宽，统计没有区分度。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "sp",
+     "b": "gcs",
+     "lab": "几乎全读 330 GB",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "gcs",
+     "b": "rg",
+     "lab": "查统计：跳不掉",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "写出前按 customer_id 排序",
+    "add": [
+     {
+      "id": "wr",
+      "t": "worker",
+      "label": "写出作业",
+      "sub": "按 customer_id 排序",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "排序或聚类后每个 row group 的范围很窄。",
+       "trap": "代价：写出多一次排序 / shuffle，只能优化一两个排序列。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "wr",
+      "b": "gcs",
+      "lab": "有序写出"
+     }
+    ],
+    "set": {
+     "rg": {
+      "sub": "每块范围窄 · 可跳过"
+     }
+    },
+    "eset": {
+     "sp>gcs": {
+      "lab": "跳过 99%+ 的块 · 只读几 GB",
+      "bad": false
+     },
+     "gcs>rg": {
+      "lab": "min/max 一比就跳"
+     }
+    },
+    "note": "谓词下推靠 row group 的 min/max；数据乱序时统计没用。写出前按 customer_id 排序或聚类，就能跳过绝大多数块。代价是写出多一次排序。"
+   },
+   "follow": {
+    "ask": "同一份数据还经常按 event_type 过滤，排序键怎么选？",
+    "over": [
+     "wr"
+    ],
+    "overLab": "两列",
+    "opts": [
+     {
+      "text": "主排序键选过滤最频繁、选择性最高的列；第二列用 Z-order 多列聚类，或给它加 bloom filter；event_type 基数低，字典编码 + 统计本身就能跳不少",
+      "tier": "great",
+      "why": "按查询频率和选择性排，多列需求用 Z-order / bloom filter 补。"
+     },
+     {
+      "text": "按 customer_id, event_type 字典序排",
+      "tier": "good",
+      "why": "第二列只在第一列相同的范围里有序，单按 event_type 查时帮助有限。"
+     },
+     {
+      "text": "存两份，各按一列排序",
+      "tier": "bad",
+      "why": "存储和写入翻倍，还要保持两份一致。"
+     }
+    ],
+    "after": {
+     "set": {
+      "wr": {
+       "sub": "主键排序 + Z-order / bloom"
+      }
+     }
+    },
+    "note": "主排序键按频率和选择性选，第二列用 Z-order 或 bloom filter。"
+   }
+  },
+  "rvsw-08": {
+   "title": "看板一天花多少",
+   "hint": "图上的问号是要算的数：现在每天多少钱，改查预聚合表之后多少。",
+   "nodes": [
+    {
+     "id": "dash",
+     "t": "client",
+     "label": "看板",
+     "sub": "每天打开约 500 次",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "bq",
+     "t": "api",
+     "label": "BigQuery",
+     "sub": "按需 $6.25/TiB",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "t",
+     "t": "db",
+     "label": "原生事件表",
+     "sub": "每次扫约 27 GB",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "算的是按天、地区、事件类型的汇总。",
+      "trap": "底表每天更新，结果缓存会失效，指望不上。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "dash",
+     "b": "bq",
+     "lab": "500 次/天",
+     "hot": true
+    },
+    {
+     "a": "bq",
+     "b": "t",
+     "lab": "? TB/天 · $? /天",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "查预聚合 / 物化视图",
+    "add": [
+     {
+      "id": "mv",
+      "t": "db",
+      "label": "物化视图",
+      "sub": "约 1 GB",
+      "x": 4,
+      "y": 2,
+      "info": {
+       "why": "按天 × 地区 × 事件类型预先聚合，增量刷新。",
+       "trap": "SQL 受限（聚合和 join 有约束）、刷新有延迟、底表回填会触发较重的刷新、多一份存储。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "bq",
+      "b": "mv",
+      "lab": "500 × 1 GB ≈ $3/天",
+      "hot": true
+     },
+     {
+      "a": "t",
+      "b": "mv",
+      "lab": "增量刷新",
+      "dash": true
+     }
+    ],
+    "eset": {
+     "bq>t": {
+      "lab": "原来 13 TiB ≈ $80/天",
+      "hot": false
+     }
+    },
+    "note": "500 × 27 GB ≈ 13 TiB/天，约 $80/天（一个月两千多）；改查约 1 GB 的物化视图约 $3/天，加增量刷新几毛钱。代价：SQL 受限、刷新延迟、回填时刷新贵。"
+   },
+   "follow": {
+    "ask": "看板想看到 5 分钟前的数据，物化视图还合适吗？",
+    "over": [
+     "mv"
+    ],
+    "overLab": "5 分钟",
+    "opts": [
+     {
+      "text": "合适：BigQuery 查物化视图时会把还没刷新的底表增量合进结果，数据是新的；只要增量不大成本就低，增量大时缩短刷新间隔",
+      "tier": "great",
+      "why": "知道物化视图的新鲜度机制，再看增量带来的成本。"
+     },
+     {
+      "text": "不合适，物化视图只能每天刷新",
+      "tier": "bad",
+      "why": "它是增量刷新的，而且查询时会补上未刷新的部分。"
+     },
+     {
+      "text": "看板直接查底表",
+      "tier": "bad",
+      "why": "回到每天 $80。"
+     }
+    ],
+    "after": {
+     "set": {
+      "mv": {
+       "sub": "查询时合并底表增量"
+      }
+     }
+    },
+    "note": "物化视图查询时会合并底表增量，5 分钟新鲜度没问题；增量大就缩短刷新间隔。"
+   }
+  },
+  "rvsw-11": {
+   "title": "全部导进 BigQuery，GCS 只做备份？",
+   "hint": "提议：原生表又快又能聚簇，所有数据都导进去。可我们还有音频、视频、网页文本，还有训练任务要读。",
+   "nodes": [
+    {
+     "id": "media",
+     "t": "blob",
+     "label": "音视频·网页",
+     "sub": "非结构化大对象",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "gcs",
+     "t": "blob",
+     "label": "GCS",
+     "sub": "对象 + Parquet",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "开放格式，任何引擎都能读。"
+     }
+    },
+    {
+     "id": "bq",
+     "t": "db",
+     "label": "BigQuery 原生表",
+     "sub": "全部导入？",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "快、能聚簇、有结果缓存。"
+     }
+    },
+    {
+     "id": "tr",
+     "t": "worker",
+     "label": "训练 / Spark",
+     "sub": "要读全部数据",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "media",
+     "b": "gcs",
+     "lab": "对象"
+    },
+    {
+     "a": "gcs",
+     "b": "bq",
+     "lab": "全部导入？",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "tr",
+     "b": "bq",
+     "lab": "走 Storage Read API",
+     "hot": true,
+     "bad": true,
+     "info": "从 BigQuery 往外读有额外费用和吞吐限制。"
+    }
+   ],
+   "after": {
+    "title": "只导高频结构化层",
+    "set": {
+     "bq": {
+      "sub": "silver/gold + 元数据 URI",
+      "info": {
+       "why": "高频查询、结构化、要聚簇的表才导入；音视频只存元数据和 URI。",
+       "trap": "别把视频字节塞进 BYTES 列。"
+      }
+     }
+    },
+    "eset": {
+     "gcs>bq": {
+      "lab": "只导高频结构化层",
+      "dash": false
+     }
+    },
+    "drop": [
+     "tr>bq"
+    ],
+    "addE": [
+     {
+      "a": "tr",
+      "b": "gcs",
+      "lab": "直接读 Parquet / 对象",
+      "hot": true,
+      "info": "最便宜，开放格式也不锁定引擎。"
+     }
+    ],
+    "note": "训练和 Spark 直接读 GCS 最便宜；非结构化大对象留在对象存储，表里只放元数据和 URI；全部存两份没必要。只有高频查询的结构化层值得导入。"
+   },
+   "follow": {
+    "ask": "表里只放 URI，那训练时怎么保证 URI 指向的文件没被改过？",
+    "over": [
+     "bq"
+    ],
+    "overLab": "被改",
+    "opts": [
+     {
+      "text": "表里存 URI + 内容哈希或对象 generation 号；训练清单固定 generation，读时校验；GCS 开对象版本控制或保留锁",
+      "tier": "great",
+      "why": "引用的是「这一版内容」，不是「这个路径」。"
+     },
+     {
+      "text": "约定好不许改文件",
+      "tier": "bad",
+      "why": "约定挡不住误操作，事后也查不出来。"
+     },
+     {
+      "text": "训练前把文件都复制一份",
+      "tier": "good",
+      "why": "能固定内容，但存储翻倍，复制本身也要校验。"
+     }
+    ],
+    "after": {
+     "set": {
+      "bq": {
+       "sub": "URI + generation / 哈希"
+      }
+     }
+    },
+    "note": "存 URI + generation 或哈希，训练按固定版本读并校验。"
+   }
+  }
+ }
+}

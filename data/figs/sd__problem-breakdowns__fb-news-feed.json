@@ -1,0 +1,1830 @@
+{
+ "chapter": "sd__problem-breakdowns__fb-news-feed",
+ "q": {
+  "fbnf-04": {
+   "title": "三个接口各走哪条路",
+   "hint": "三条请求进同一个网关，分给三个服务。答完题会把接口名和 cursor 补上。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户 App",
+     "x": 0,
+     "y": 1,
+     "sub": "已登录 · 带 JWT"
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "sub": "验 JWT · 路由",
+     "info": {
+      "why": "统一入口：验签拿到当前用户 id，下游接口就不用在 URL 里再传「我是谁」。",
+      "cap": "无状态，平时刷 feed 约 10 万/s，按流量加实例。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "x": 3,
+     "y": 0,
+     "sub": "发帖",
+     "info": {
+      "why": "发帖约 2,000 条/s，单独一组服务。"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Follow Service",
+     "x": 3,
+     "y": 1,
+     "sub": "关注 / 取关",
+     "info": {
+      "why": "改的是一条「A 关注了 B」的记录，只有有和没有两种状态。"
+     }
+    },
+    {
+     "id": "fd",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 3,
+     "y": 2,
+     "sub": "看 feed",
+     "info": {
+      "why": "读最多的一条路：约 10 万次刷新/s，时间倒序往下翻。",
+      "trap": "用 page=N 做 offset 分页：翻页时有新帖插进来，会重复或漏掉。"
+     }
+    },
+    {
+     "id": "pt",
+     "t": "nosql",
+     "label": "Posts 表",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "why": "按 postId 存帖子内容。"
+     }
+    },
+    {
+     "id": "ft",
+     "t": "nosql",
+     "label": "Follow 表",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "一行 = 一条关注关系。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "HTTPS + JWT",
+     "hot": true,
+     "info": "用户到机房一次往返约 30 ms。"
+    },
+    {
+     "a": "gw",
+     "b": "ps",
+     "lab": "发帖 ?"
+    },
+    {
+     "a": "gw",
+     "b": "fs",
+     "lab": "关注 ?"
+    },
+    {
+     "a": "gw",
+     "b": "fd",
+     "lab": "看 feed ?",
+     "hot": true,
+     "info": "一页 pageSize 条，还要告诉服务端「我看到哪了」。"
+    },
+    {
+     "a": "ps",
+     "b": "pt",
+     "lab": "写一条帖子"
+    },
+    {
+     "a": "fs",
+     "b": "ft",
+     "lab": "写 / 删一行"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户下拉刷新 feed"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到网关约 30 ms，验 JWT 拿到 userId"
+    },
+    {
+     "at": "fd",
+     "ms": 1,
+     "note": "转给 Feed Service"
+    },
+    {
+     "at": "u",
+     "ms": 40,
+     "note": "拼好一页返回（细节后面再展开）；总共约 70 ms"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "eset": {
+     "gw>ps": {
+      "lab": "POST /posts → postId",
+      "info": "body 只放 content（先当一个结构化对象），作者从 JWT 取。"
+     },
+     "gw>fs": {
+      "lab": "PUT /users/{id}/follow",
+      "info": "关注是二元状态，PUT 幂等：连点、重试都只有一行。取关用 DELETE。"
+     },
+     "gw>fd": {
+      "lab": "GET /feed?cursor → next",
+      "info": "返回 {items, nextCursor}；cursor = 已看到的最旧那条帖子的时间戳，下一页取比它更旧的 N 条。"
+     }
+    },
+    "set": {
+     "fd": {
+      "sub": "cursor = 最旧时间戳"
+     }
+    },
+    "note": "POST /posts；PUT /users/{id}/follow（DELETE 取关，当前用户来自 JWT）；GET /feed?pageSize=&cursor= → {items, nextCursor}。"
+   },
+   "follow": {
+    "ask": "两条帖子时间戳完全相同，cursor 会不会漏帖？",
+    "over": [
+     "fd"
+    ],
+    "overLab": "同时间",
+    "opts": [
+     {
+      "text": "会漏：cursor 改成 (createdAt, postId) 组合，下一页取「时间更早，或时间相同且 postId 更小」的",
+      "tier": "great",
+      "why": "postId 唯一，组合起来就是严格的全序，相同时间戳的帖子不会被跳过也不会重复。"
+     },
+     {
+      "text": "不会，毫秒级时间戳不可能撞",
+      "tier": "bad",
+      "why": "每秒约 2,000 条帖子，再加上合并多个人的帖子，同一毫秒撞上很常见。"
+     },
+     {
+      "text": "改成 offset 分页，按第几条翻",
+      "tier": "good",
+      "why": "不会因时间戳相同而漏，但翻页期间有新帖插到前面，整页会错位、出现重复。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fd": {
+       "sub": "cursor = (时间, postId)"
+      }
+     },
+     "eset": {
+      "gw>fd": {
+       "lab": "GET /feed?cursor=(ts,postId)"
+      }
+     }
+    },
+    "note": "cursor 用 (createdAt, postId)：同一时间戳靠 postId 再排一次，翻页不漏不重。"
+   }
+  },
+  "fbnf-05": {
+   "title": "发帖这条路",
+   "hint": "Posts 表在 DynamoDB 里被切成很多分区。点每个分区看它收到多少流量。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1,
+     "sub": "发帖 2,000 条/s"
+    },
+    {
+     "id": "gw",
+     "t": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "统一入口，无状态。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "x": 2,
+     "y": 1,
+     "sub": "无状态",
+     "n": "×2",
+     "info": {
+      "why": "只做校验、生成 postId、写库，不存状态。",
+      "cap": "单台约 2,000 写/s，流量涨了直接加机器（沙盘上限 50 台）。"
+     }
+    },
+    {
+     "id": "p1",
+     "t": "nosql",
+     "label": "分区 1",
+     "x": 4,
+     "y": 0,
+     "sub": "hash(postId)",
+     "info": {
+      "why": "DynamoDB 按 partition key 的哈希决定一行落在哪个分区。",
+      "cap": "每个分区的吞吐是有上限的（沙盘按约 2 万次/s 算）。"
+     }
+    },
+    {
+     "id": "p2",
+     "t": "nosql",
+     "label": "分区 2",
+     "x": 4,
+     "y": 1,
+     "sub": "hash(postId)",
+     "info": {
+      "cap": "单分区约 2 万次/s。"
+     }
+    },
+    {
+     "id": "p3",
+     "t": "nosql",
+     "label": "分区 3…N",
+     "x": 4,
+     "y": 2,
+     "sub": "hash(postId)",
+     "info": {
+      "cap": "单分区约 2 万次/s；表的总吞吐 = 分区数 × 单分区上限。",
+      "trap": "总吞吐「无限」只在负载均匀时成立。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "2,000 条/s",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "ps",
+     "lab": "POST /posts",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "p1",
+     "lab": "约 1/N"
+    },
+    {
+     "a": "ps",
+     "b": "p2",
+     "lab": "约 1/N",
+     "hot": true,
+     "info": "postId 是随机/递增后哈希过的，写入均匀散开。"
+    },
+    {
+     "a": "ps",
+     "b": "p3",
+     "lab": "约 1/N"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户点发布"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到网关约 30 ms"
+    },
+    {
+     "at": "ps",
+     "ms": 1,
+     "note": "Post Service 生成 postId"
+    },
+    {
+     "at": "p2",
+     "ms": 5,
+     "note": "按 hash(postId) 写进某个分区，单次写约 5 ms"
+    },
+    {
+     "at": "u",
+     "ms": 30,
+     "note": "返回 postId；总共约 70 ms"
+    }
+   ],
+   "after": {
+    "title": "选型和它的前提",
+    "set": {
+     "ps": {
+      "sub": "无状态 · 可水平扩"
+     },
+     "p2": {
+      "sub": "PK = postId"
+     }
+    },
+    "note": "无状态 Post Service + DynamoDB（postId 作 partition key）。前提：负载要均匀落在各分区上——按 postId 散列的写是均匀的；读会出问题，留到 deep dive。"
+   },
+   "follow": {
+    "ask": "什么情况下 Posts 表的负载会变得不均匀？",
+    "over": [
+     "p2"
+    ],
+    "overLab": "热分区",
+    "opts": [
+     {
+      "text": "爆款帖子：几百万人同时读同一个 postId，全落在它所在的那一个分区",
+      "tier": "great",
+      "why": "写是均匀的，读不是：一个 key 只属于一个分区，分区再多也分不走它。"
+     },
+     {
+      "text": "数据量越来越大的时候",
+      "tier": "bad",
+      "why": "数据多了 DynamoDB 会自动加分区；体积大不等于不均匀。"
+     },
+     {
+      "text": "如果改用 creatorId 当 partition key，大 V 的分区会很热",
+      "tier": "good",
+      "why": "说得对，但那是换了设计才有的问题；现在按 postId 分区，真正的热点是热帖的读。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "fd",
+       "t": "api",
+       "label": "Feed Service",
+       "x": 2,
+       "y": 2.5,
+       "sub": "补帖子内容",
+       "info": {
+        "why": "几百万人的 feed 里都有这条帖子，都来查同一个 postId。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "fd",
+       "b": "p2",
+       "lab": "爆款读 200 万/s",
+       "hot": true,
+       "info": "单分区约 2 万/s，差 100 倍。",
+       "bad": true
+      }
+     ],
+     "set": {
+      "p2": {
+       "sub": "热帖读全压这里"
+      }
+     }
+    },
+    "note": "写按 postId 散得很均匀，但热帖的读集中在一个 key、一个分区上——这就是后面要加缓存的原因。"
+   }
+  },
+  "fbnf-06": {
+   "title": "关注关系要回答的三个问题",
+   "hint": "三个调用方各问一种问题。点 Follow 表看键怎么设计才能都答上。",
+   "nodes": [
+    {
+     "id": "btn",
+     "t": "client",
+     "label": "关注按钮",
+     "x": 0,
+     "y": 0,
+     "sub": "A 关注 B 了吗？",
+     "info": {
+      "why": "页面上显示「已关注」还是「关注」。"
+     }
+    },
+    {
+     "id": "fd",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 0,
+     "y": 1.5,
+     "sub": "A 关注了谁？",
+     "info": {
+      "why": "读时合并时要拿到 A 关注的人列表。"
+     }
+    },
+    {
+     "id": "fw",
+     "t": "worker",
+     "label": "Fanout Worker",
+     "x": 0,
+     "y": 3,
+     "sub": "谁关注了 A？",
+     "info": {
+      "why": "A 发帖后要找到所有粉丝去写 feed。"
+     }
+    },
+    {
+     "id": "ft",
+     "t": "nosql",
+     "label": "Follow 表",
+     "x": 3,
+     "y": 1.5,
+     "sub": "PK = ? · SK = ?",
+     "info": {
+      "why": "20 亿用户，每人平均几百个关注，约千亿行级别。",
+      "cap": "KV 表按 PK 水平拆分，扩到 20 亿用户是常规操作。"
+     }
+    },
+    {
+     "id": "neo",
+     "t": "db",
+     "label": "图数据库",
+     "x": 3,
+     "y": 0,
+     "sub": "Neo4j？",
+     "opt": true,
+     "info": {
+      "why": "擅长多跳遍历：朋友的朋友、推荐。",
+      "trap": "20 亿节点、千亿条边要分布式部署，扩展是难题。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "btn",
+     "b": "ft",
+     "lab": "点查",
+     "hot": true
+    },
+    {
+     "a": "fd",
+     "b": "ft",
+     "lab": "范围查",
+     "hot": true
+    },
+    {
+     "a": "fw",
+     "b": "ft",
+     "lab": "反向查？",
+     "hot": true,
+     "info": "如果只有正向键，这个问题只能全表扫。"
+    },
+    {
+     "a": "ft",
+     "b": "neo",
+     "lab": "换成它？",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "一张 KV 表 + 反向 GSI",
+    "set": {
+     "ft": {
+      "sub": "PK 关注者 · SK 被关注者",
+      "info": {
+       "why": "A 关注 B 吗 = PK+SK 点查；A 关注了谁 = 按 PK 范围查。",
+       "cap": "单跳查询都是一次 KV 读，约 5 ms。"
+      }
+     },
+     "neo": {
+      "sub": "多跳推荐时再说"
+     }
+    },
+    "add": [
+     {
+      "id": "gsi",
+      "t": "nosql",
+      "label": "反向 GSI",
+      "x": 3,
+      "y": 3,
+      "sub": "PK 被关注者",
+      "info": {
+       "why": "同一份数据按被关注者再建一份索引：谁关注了 A = 按 GSI 的 PK 范围查。",
+       "trap": "大 V 的 GSI 分区会很大。"
+      }
+     }
+    ],
+    "drop": [
+     "fw>ft"
+    ],
+    "addE": [
+     {
+      "a": "fw",
+      "b": "gsi",
+      "lab": "谁关注了 A",
+      "hot": true
+     },
+     {
+      "a": "ft",
+      "b": "gsi",
+      "lab": "自动同步",
+      "dash": true
+     }
+    ],
+    "eset": {
+     "btn>ft": {
+      "lab": "PK+SK 点查"
+     },
+     "fd>ft": {
+      "lab": "按 PK 范围查"
+     },
+     "ft>neo": {
+      "lab": "现在用不上"
+     }
+    },
+    "note": "三种查询都是单跳：PK=关注者、SK=被关注者，加一个反向 GSI 就全覆盖。要做朋友的朋友、推荐这类多跳遍历时，图数据库才值得。"
+   },
+   "follow": {
+    "ask": "反向 GSI 上，一个 9000 万粉丝的人的分区有多大？要不要拆？",
+    "over": [
+     "gsi"
+    ],
+    "overLab": "大分区",
+    "opts": [
+     {
+      "text": "先算：9000 万 × 约 30 字节 ≈ 2.7 GB。大 V 走「不预推」，平时不用整段读他的粉丝；真要读就按 SK 分页、分段并行读",
+      "tier": "great",
+      "why": "数先算出来；容量不是问题（DynamoDB 会按 SK 范围自动拆），问题是整段读，而混合方案本来就避开了它。"
+     },
+     {
+      "text": "不用管，DynamoDB 是托管的，什么都会自动处理",
+      "tier": "bad",
+      "why": "托管不等于没有热分区；一次读 9000 万行要读好几分钟。"
+     },
+     {
+      "text": "给大 V 的 PK 加 0–9 的后缀拆成 10 个桶",
+      "tier": "good",
+      "why": "能把读写摊开，但查「谁关注了 A」要并行查 10 个桶再合并，平常人也得跟着改逻辑。"
+     }
+    ],
+    "after": {
+     "set": {
+      "gsi": {
+       "sub": "大 V 约 2.7 GB · 分段读"
+      }
+     }
+    },
+    "note": "9000 万 × 约 30 字节 ≈ 2.7 GB；大 V 不预推就不用整段读，需要时按 SK 分页并行。"
+   }
+  },
+  "fbnf-07": {
+   "title": "刷一次 feed 做了什么",
+   "bad": [
+    "pt"
+   ],
+   "badWhy": "对：Posts 表只有 postId 主键，「按作者 + 时间」查只能 Scan 全表——每次刷新都扫几十亿行，几秒到几分钟，根本不可用。",
+   "alt": {
+    "fd": "内存排序只是小开销；真正慢的是它对哪张表做了什么？",
+    "ft": "按 PK 查「我关注了谁」是一次范围查询，没问题。",
+    "u": "用户只是刷新了一下。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1,
+     "sub": "关注 N 个人"
+    },
+    {
+     "id": "fd",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 2,
+     "y": 1,
+     "sub": "内存排序取前 N",
+     "info": {
+      "why": "把查出来的帖子按时间倒序排，取 pageSize 条。"
+     }
+    },
+    {
+     "id": "ft",
+     "t": "nosql",
+     "label": "Follow 表",
+     "x": 4,
+     "y": 0,
+     "sub": "PK = 我",
+     "info": {
+      "why": "按 PK 范围查，拿到我关注的人，约 5 ms。"
+     }
+    },
+    {
+     "id": "pt",
+     "t": "nosql",
+     "label": "Posts 表",
+     "x": 4,
+     "y": 2,
+     "sub": "只有 postId 主键",
+     "info": {
+      "why": "存几十亿条帖子。",
+      "trap": "没有按 creatorId 的索引，按作者过滤只能 Scan。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "fd",
+     "lab": "GET /feed?cursor=",
+     "hot": true
+    },
+    {
+     "a": "fd",
+     "b": "ft",
+     "lab": "① 我关注了谁",
+     "info": "一次范围查询约 5 ms。"
+    },
+    {
+     "a": "fd",
+     "b": "pt",
+     "lab": "② Scan + 过滤作者",
+     "hot": true,
+     "info": "逐行读完几十亿行再过滤 creatorId ∈ N 个人且 createdAt < cursor。",
+     "bad": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户刷新 feed"
+    },
+    {
+     "at": "fd",
+     "ms": 30,
+     "note": "到 Feed Service 约 30 ms"
+    },
+    {
+     "at": "ft",
+     "ms": 5,
+     "note": "查到关注的 N 个人，约 5 ms"
+    },
+    {
+     "at": "pt",
+     "ms": 60000,
+     "note": "Scan 几十亿行：按分钟算，刷 feed 10 万/s 时整个表被读爆"
+    },
+    {
+     "at": "u",
+     "ms": 30,
+     "note": "用户早就超时了"
+    }
+   ],
+   "after": {
+    "title": "加 GSI：按作者 + 时间范围查",
+    "set": {
+     "pt": {
+      "sub": "+GSI creatorId, createdAt",
+      "info": {
+       "why": "GSI：PK=creatorId、SK=createdAt，按作者取最新几条是一次范围查询。",
+       "trap": "关注的人越多，一次刷新要发的查询越多。"
+      }
+     },
+     "fd": {
+      "sub": "合并 N 路结果"
+     }
+    },
+    "eset": {
+     "fd>pt": {
+      "lab": "每人一次 createdAt<cursor",
+      "bad": false,
+      "info": "对每个关注对象查 GSI：createdAt < cursor，limit 几条；再在内存里归并。"
+     }
+    },
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "用户刷新 feed"
+     },
+     {
+      "at": "fd",
+      "ms": 30,
+      "note": "到 Feed Service 约 30 ms"
+     },
+     {
+      "at": "ft",
+      "ms": 5,
+      "note": "拿到关注的 N 个人"
+     },
+     {
+      "at": "pt",
+      "ms": 10,
+      "note": "并行发 N 次 GSI 范围查询，每次约 5 ms，并发下约 10 ms"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "归并排序取一页返回；关注少时约 75 ms"
+     }
+    ],
+    "note": "给 Posts 加 GSI（creatorId, createdAt），cursor 变成范围条件。隐患：关注的人一多，一次刷新放大成上千次查询——先过完功能，deep dive 再回来。"
+   },
+   "follow": {
+    "ask": "一个关注 5000 人的用户，这个版本一次刷新要发多少次查询？",
+    "over": [
+     "pt"
+    ],
+    "overLab": "读放大",
+    "opts": [
+     {
+      "text": "约 5000 次（每个关注的人一次 GSI 查询），刷 feed 10 万/s 时就是亿级查询/s——所以要给每个人预计算 feed",
+      "tier": "great",
+      "why": "把读放大算出来，就自然引出 deep dive 的预计算。"
+     },
+     {
+      "text": "1 次，GSI 一次就能查出来",
+      "tier": "bad",
+      "why": "GSI 的 PK 是单个 creatorId，5000 个作者就是 5000 次查询。"
+     },
+     {
+      "text": "5000 次，但并行发就没事",
+      "tier": "good",
+      "why": "并行能压延迟，但总查询量不变，数据库照样被打爆。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fd": {
+       "sub": "一刷 5000 次查询"
+      }
+     },
+     "eset": {
+      "fd>pt": {
+       "lab": "× 5000 次 / 刷新"
+      }
+     }
+    },
+    "note": "关注 5000 人 = 一次刷新 5000 次查询；这就是要预计算 feed 的理由。"
+   }
+  },
+  "fbnf-08": {
+   "title": "给每个人预计算一份 feed",
+   "hint": "图上的问号是你要算的：表多大、每人多少、翻过 200 条怎么办。答完自动填上。",
+   "nodes": [
+    {
+     "id": "fw",
+     "t": "worker",
+     "label": "Fanout Worker",
+     "x": 0,
+     "y": 0,
+     "sub": "发帖时写进粉丝 feed",
+     "info": {
+      "why": "把新 postId 插到每个粉丝 feed 的最前面，只留最近 200 条。"
+     }
+    },
+    {
+     "id": "u",
+     "t": "client",
+     "label": "20 亿用户",
+     "x": 0,
+     "y": 2,
+     "sub": "刷 feed 10 万/s"
+    },
+    {
+     "id": "fd",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "why": "按 userId 取一份现成的 postId 列表，再去补帖子内容。"
+     }
+    },
+    {
+     "id": "ftab",
+     "t": "nosql",
+     "label": "预计算 Feed 表",
+     "x": 4,
+     "y": 0,
+     "sub": "每人 ? KB · 共 ? TB",
+     "info": {
+      "why": "每人一行：最近 200 个 postId，每个约 10 字节。",
+      "trap": "别把整条帖子内容复制进去，那会是几百 TB。"
+     }
+    },
+    {
+     "id": "pt",
+     "t": "nosql",
+     "label": "Posts 表",
+     "x": 4,
+     "y": 3,
+     "sub": "GSI creatorId",
+     "info": {
+      "why": "原来读时合并用的表和索引。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "fw",
+     "b": "ftab",
+     "lab": "插入 postId",
+     "info": "只写 10 字节的 postId，不写内容。"
+    },
+    {
+     "a": "u",
+     "b": "fd",
+     "lab": "GET /feed",
+     "hot": true
+    },
+    {
+     "a": "fd",
+     "b": "ftab",
+     "lab": "按 userId 查",
+     "hot": true
+    },
+    {
+     "a": "fd",
+     "b": "pt",
+     "lab": "翻过 200 条 → ?",
+     "dash": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户刷新 feed"
+    },
+    {
+     "at": "fd",
+     "ms": 30,
+     "note": "到 Feed Service 约 30 ms"
+    },
+    {
+     "at": "ftab",
+     "ms": 5,
+     "note": "按 userId 一次点查拿到 200 个 postId，约 5 ms"
+    },
+    {
+     "at": "u",
+     "ms": 40,
+     "note": "补完帖子内容返回"
+    }
+   ],
+   "after": {
+    "title": "算出来：4 TB，一次点查",
+    "set": {
+     "ftab": {
+      "sub": "2 KB/人 · 共约 4 TB",
+      "info": {
+       "why": "200 × 10 B = 2 KB/人；× 20 亿 = 4 TB，现代 KV 存储完全放得下。",
+       "cap": "只按 userId 访问，不需要二级索引。",
+       "num": "2 KB 每月存储成本不到一分钱；一个美国用户一年约带来 100 美元收入。"
+      }
+     }
+    },
+    "eset": {
+     "fd>pt": {
+      "lab": "翻过 200 条 → 读时合并兜底"
+     },
+     "fd>ftab": {
+      "lab": "一次点查 · 约 5 ms"
+     }
+    },
+    "note": "200 × 10 B = 2 KB/人，20 亿人约 4 TB；每人每月不到一分钱。读 feed 变成一次按 userId 的点查，翻过 200 条退回读时合并。"
+   },
+   "follow": {
+    "ask": "预计算解决了关注多的人。那被 9000 万人关注的人发一条帖子呢？",
+    "over": [
+     "fw"
+    ],
+    "overLab": "写放大",
+    "opts": [
+     {
+      "text": "大 V 不预推：Follow 表上打标记，worker 跳过他；读 feed 时把预计算部分和关注的大 V 最新帖子合并",
+      "tier": "great",
+      "why": "按账号决定推还是拉：9000 万次写变成每个粉丝读时多查几个大 V。"
+     },
+     {
+      "text": "一样预推，多加 worker 就行",
+      "tier": "bad",
+      "why": "一条帖子 9000 万次写，几个大 V 同时发就要几百台 worker，平时全闲着。"
+     },
+     {
+      "text": "大 V 的帖子延迟几个小时慢慢推",
+      "tier": "good",
+      "why": "省机器，但违反「1 分钟内出现在 feed」的要求。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fw": {
+       "sub": "跳过大 V"
+      },
+      "fd": {
+       "sub": "预计算 + 大 V 合并"
+      }
+     },
+     "eset": {
+      "fd>pt": {
+       "lab": "合并关注的大 V 最新帖",
+       "dash": false
+      }
+     }
+    },
+    "note": "混合：普通人预推，大 V 读时拉；Feed Service 把两部分合并。"
+   }
+  },
+  "fbnf-09": {
+   "title": "9000 万粉丝的歌手发了一条",
+   "hint": "要求 1 分钟内出现在粉丝 feed 里。点 Post Service 看它现在要干多少活。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "歌手",
+     "x": 0,
+     "y": 0,
+     "sub": "9000 万粉丝"
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Post Service",
+     "x": 1.5,
+     "y": 0,
+     "sub": "收到帖子后…？",
+     "info": {
+      "why": "现在是发帖那台机器当场给所有粉丝写 feed。",
+      "trap": "9000 万次写压在一台机器上，加机器也分不走这一条。"
+     }
+    },
+    {
+     "id": "fol",
+     "t": "nosql",
+     "label": "Follow 表",
+     "x": 1.5,
+     "y": 2,
+     "sub": "反向 GSI",
+     "info": {
+      "why": "查出 9000 万个粉丝 id。"
+     }
+    },
+    {
+     "id": "ftab",
+     "t": "nosql",
+     "label": "预计算 Feed 表",
+     "x": 4,
+     "y": 0,
+     "sub": "每人 200 条",
+     "info": {
+      "why": "每个粉丝一行。",
+      "cap": "按沙盘约 10 万次写/s 一个单位。"
+     }
+    },
+    {
+     "id": "rd",
+     "t": "client",
+     "label": "粉丝",
+     "x": 4,
+     "y": 2,
+     "sub": "刷 feed",
+     "info": {
+      "why": "期待 1 分钟内看到新帖。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "ps",
+     "lab": "发帖",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "fol",
+     "lab": "查 9000 万粉丝"
+    },
+    {
+     "a": "ps",
+     "b": "ftab",
+     "lab": "9000 万次写 · 限 1 分钟",
+     "hot": true,
+     "info": "9000 万 ÷ 60 s = 150 万次写/s，全由一台机器发出。",
+     "bad": true
+    },
+    {
+     "a": "rd",
+     "b": "ftab",
+     "lab": "读自己那行"
+    }
+   ],
+   "after": {
+    "title": "队列 + worker，大 V 改成读时合并",
+    "drop": [
+     "ps>ftab",
+     "ps>fol",
+     "rd>ftab"
+    ],
+    "set": {
+     "ps": {
+      "sub": "只入队，立刻返回"
+     },
+     "fol": {
+      "sub": "大 V 标记：不预推",
+      "info": {
+       "why": "Follow 表上给大 V 的关注打标记，worker 读到就跳过。",
+       "trap": "阈值要调：太低读时合并变重，太高群发又压不住。"
+      }
+     },
+     "rd": {
+      "x": 0,
+      "y": 3
+     }
+    },
+    "add": [
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "SQS 群发队列",
+      "x": 3,
+      "y": 0,
+      "sub": "{postId, creatorId}",
+      "info": {
+       "why": "至少一次投递，可水平扩。"
+      }
+     },
+     {
+      "id": "fw",
+      "t": "worker",
+      "label": "Fanout Worker",
+      "x": 4,
+      "y": 1,
+      "sub": "跳过大 V",
+      "n": "×10",
+      "info": {
+       "why": "普通发帖 2,000 条/s × 约 100 粉丝 = 20 万次写/s，10 台够。",
+       "trap": "至少一次投递 → 写 feed 要幂等。"
+      }
+     },
+     {
+      "id": "fd",
+      "t": "api",
+      "label": "Feed Service",
+      "x": 3,
+      "y": 3,
+      "sub": "预计算 + 大 V 合并",
+      "info": {
+       "why": "读时把预计算 feed 和关注的大 V 最新帖子合并。",
+       "cap": "代价：每次读多查几个大 V 的最新帖。"
+      }
+     }
+    ],
+    "eset": {},
+    "addE": [
+     {
+      "a": "ps",
+      "b": "q",
+      "lab": "入队",
+      "hot": true
+     },
+     {
+      "a": "q",
+      "b": "fw",
+      "lab": "消费"
+     },
+     {
+      "a": "fw",
+      "b": "fol",
+      "lab": "查粉丝 · 跳过大 V"
+     },
+     {
+      "a": "fw",
+      "b": "ftab",
+      "lab": "普通人预推"
+     },
+     {
+      "a": "rd",
+      "b": "fd",
+      "lab": "GET /feed",
+      "hot": true
+     },
+     {
+      "a": "fd",
+      "b": "ftab",
+      "lab": "预计算部分",
+      "hot": true
+     },
+     {
+      "a": "fd",
+      "b": "fol",
+      "lab": "我关注的大 V"
+     }
+    ],
+    "note": "发帖只入队；worker 异步群发普通人的帖子，大 V 打标记不预推，读 feed 时合并他们的最新帖。代价是读时多一点计算。"
+   },
+   "follow": {
+    "ask": "worker 消费是至少一次投递，同一条帖子被插进 feed 两次怎么办？",
+    "over": [
+     "fw"
+    ],
+    "overLab": "重复",
+    "opts": [
+     {
+      "text": "写 feed 做成幂等：feed 按 postId 去重（集合语义 / 条件写），同一 postId 插两次只留一条",
+      "tier": "great",
+      "why": "至少一次投递下，幂等写是唯一靠谱的办法，重试多少次结果都一样。"
+     },
+     {
+      "text": "换成恰好一次投递的队列",
+      "tier": "bad",
+      "why": "跨系统的恰好一次基本做不到，worker 写完没来得及 ack 就挂，消息还是会再来。"
+     },
+     {
+      "text": "读 feed 时在 Feed Service 里去重",
+      "tier": "good",
+      "why": "用户看不到重复，但 200 条的位置被重复项占掉，feed 实际变短。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ftab": {
+       "sub": "按 postId 幂等写"
+      }
+     }
+    },
+    "note": "feed 按 postId 去重写：消息重放几次都只有一条。"
+   }
+  },
+  "fbnf-10": {
+   "title": "全员预推要多少 worker",
+   "hint": "问号是你要算的：两类发帖各要多少写入/s、多少台 worker。答完自动填上。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "大 V 发帖",
+     "x": 0,
+     "y": 0,
+     "sub": "9000 万粉丝 · 1 分钟"
+    },
+    {
+     "id": "nm",
+     "t": "client",
+     "label": "普通发帖",
+     "x": 0,
+     "y": 2,
+     "sub": "2,000 条/s × 100 粉丝"
+    },
+    {
+     "id": "q",
+     "t": "queue",
+     "label": "群发队列",
+     "x": 1.5,
+     "y": 1,
+     "info": {
+      "why": "两类发帖都进同一个队列。"
+     }
+    },
+    {
+     "id": "fw",
+     "t": "worker",
+     "label": "Fanout Worker",
+     "x": 3,
+     "y": 1,
+     "sub": "每台 2 万写/s",
+     "n": "× ?",
+     "info": {
+      "why": "批量写，每台约 2 万次 feed 写入/s（沙盘上限 160 台）。"
+     }
+    },
+    {
+     "id": "ftab",
+     "t": "nosql",
+     "label": "预计算 Feed 表",
+     "x": 4,
+     "y": 3,
+     "info": {
+      "why": "每次写 = 往某个粉丝的 feed 插一个 postId。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "q",
+     "lab": "? 写/s",
+     "hot": true
+    },
+    {
+     "a": "nm",
+     "b": "q",
+     "lab": "? 写/s",
+     "hot": true
+    },
+    {
+     "a": "q",
+     "b": "fw",
+     "lab": "消费"
+    },
+    {
+     "a": "fw",
+     "b": "ftab",
+     "lab": "批量写",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "算出来：一条大 V 帖 = 全站 7 倍",
+    "set": {
+     "fw": {
+      "n": "×75 + ×10",
+      "sub": "大 V 75 台 · 平时 10 台",
+      "info": {
+       "why": "大 V：150 万 ÷ 2 万 = 75 台，只为这一条；平时：20 万 ÷ 2 万 = 10 台。",
+       "trap": "按大 V 峰值配，平时 85 台里 75 台闲着；不配又超过 1 分钟。"
+      }
+     }
+    },
+    "eset": {
+     "c>q": {
+      "lab": "9000 万 ÷ 60 s = 150 万/s"
+     },
+     "nm>q": {
+      "lab": "2,000 × 100 = 20 万/s"
+     }
+    },
+    "note": "大 V 一条：150 万次写/s → 约 75 台；平时：20 万次写/s → 10 台。峰值是平时的 7 倍以上，所以大 V 改成读时合并。"
+   },
+   "follow": {
+    "ask": "阈值设在多少粉丝？你用什么数据去调它？",
+    "over": [
+     "c"
+    ],
+    "overLab": "阈值",
+    "opts": [
+     {
+      "text": "先拍一个起点（比如 10 万粉丝），盯两个指标调：群发 P99 延迟要 < 1 分钟，读时合并的大 V 个数 / 读延迟不能涨太多",
+      "tier": "great",
+      "why": "阈值是推和拉之间的成本平衡，要拿群发延迟和读路径延迟两头的数据来调。"
+     },
+     {
+      "text": "定死 100 万粉丝，以后不改",
+      "tier": "bad",
+      "why": "粉丝分布、流量都会变；不看数据定死，要么群发超时要么读路径变重。"
+     },
+     {
+      "text": "取粉丝数最多的前 0.01% 账号",
+      "tier": "good",
+      "why": "是个合理的起点，但还要用延迟和成本数据验证、持续调。"
+     }
+    ],
+    "after": {
+     "set": {
+      "c": {
+       "sub": "≥ 阈值 → 不预推"
+      },
+      "fw": {
+       "n": "×10–15",
+       "sub": "只推普通账号"
+      }
+     },
+     "eset": {
+      "c>q": {
+       "lab": "不入队 · 读时合并",
+       "dash": true
+      }
+     }
+    },
+    "note": "阈值从约 10 万粉丝起步，用群发 P99 延迟和读时合并成本来调；大 V 不入队后 worker 只要 10–15 台。"
+   }
+  },
+  "fbnf-11": {
+   "title": "大 V 新帖把一个分区读爆",
+   "hint": "Feed Service 每次都去 Posts 表补帖子内容。点分区 2 看它扛得住吗。",
+   "nodes": [
+    {
+     "id": "rd",
+     "t": "client",
+     "label": "粉丝刷 feed",
+     "x": 0,
+     "y": 1,
+     "sub": "爆款 200 万读/s"
+    },
+    {
+     "id": "fd",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 1.5,
+     "y": 1,
+     "sub": "补帖子内容",
+     "n": "×N",
+     "info": {
+      "why": "拿到 postId 列表后要补帖子内容。"
+     }
+    },
+    {
+     "id": "p1",
+     "t": "nosql",
+     "label": "分区 1",
+     "x": 4,
+     "y": 0,
+     "sub": "冷帖",
+     "info": {
+      "why": "大多数帖子读几天就没人看了。",
+      "cap": "单分区约 2 万次/s。"
+     }
+    },
+    {
+     "id": "p2",
+     "t": "nosql",
+     "label": "分区 2",
+     "x": 4,
+     "y": 1,
+     "sub": "大 V 新帖在这",
+     "info": {
+      "why": "一个 postId 只属于一个分区。",
+      "cap": "单分区约 2 万次/s。",
+      "num": "200 万 ÷ 2 万 = 100 倍。"
+     }
+    },
+    {
+     "id": "p3",
+     "t": "nosql",
+     "label": "分区 3…N",
+     "x": 4,
+     "y": 2,
+     "sub": "冷帖"
+    }
+   ],
+   "edges": [
+    {
+     "a": "rd",
+     "b": "fd",
+     "lab": "200 万/s",
+     "hot": true
+    },
+    {
+     "a": "fd",
+     "b": "p1",
+     "lab": "很少"
+    },
+    {
+     "a": "fd",
+     "b": "p2",
+     "lab": "爆款 200 万/s",
+     "hot": true,
+     "info": "头几个小时全压在这个分区上。",
+     "bad": true
+    },
+    {
+     "a": "fd",
+     "b": "p3",
+     "lab": "很少"
+    }
+   ],
+   "walk": [
+    {
+     "at": "rd",
+     "ms": 0,
+     "note": "粉丝刷到大 V 新帖"
+    },
+    {
+     "at": "fd",
+     "ms": 30,
+     "note": "到 Feed Service 约 30 ms"
+    },
+    {
+     "at": "p2",
+     "ms": 500,
+     "note": "热分区被限流，重试排队约 500 ms，开始报 throttling"
+    },
+    {
+     "at": "rd",
+     "ms": 30,
+     "note": "feed 半天出不来"
+    }
+   ],
+   "after": {
+    "title": "多副本缓存：热帖吞吐 ×N",
+    "add": [
+     {
+      "id": "c1",
+      "t": "cache",
+      "label": "缓存副本 #1",
+      "x": 2.75,
+      "y": 0,
+      "sub": "任意帖子",
+      "info": {
+       "why": "每个实例都能缓存任何帖子，彼此不协调。",
+       "cap": "单实例约 10 万读/s。"
+      }
+     },
+     {
+      "id": "c2",
+      "t": "cache",
+      "label": "缓存副本 #2",
+      "x": 2.75,
+      "y": 1,
+      "sub": "任意帖子",
+      "info": {
+       "cap": "LB 均匀分发，热帖的读被 N 个实例平摊。"
+      }
+     },
+     {
+      "id": "c3",
+      "t": "cache",
+      "label": "缓存副本 #N",
+      "x": 2.75,
+      "y": 2,
+      "sub": "任意帖子",
+      "info": {
+       "trap": "代价：同样内存放下的不同帖子变少；冷启动最多 N 次回源。"
+      }
+     }
+    ],
+    "drop": [
+     "fd>p1",
+     "fd>p2",
+     "fd>p3"
+    ],
+    "addE": [
+     {
+      "a": "fd",
+      "b": "c1",
+      "lab": "随机 1/N"
+     },
+     {
+      "a": "fd",
+      "b": "c2",
+      "lab": "随机 1/N",
+      "hot": true
+     },
+     {
+      "a": "fd",
+      "b": "c3",
+      "lab": "随机 1/N"
+     },
+     {
+      "a": "c2",
+      "b": "p2",
+      "lab": "未命中回源 · 最多 N 次",
+      "hot": true
+     }
+    ],
+    "set": {
+     "fd": {
+      "sub": "随机挑一个副本"
+     },
+     "p2": {
+      "sub": "只剩回源"
+     }
+    },
+    "walk": [
+     {
+      "at": "rd",
+      "ms": 0,
+      "note": "粉丝刷到大 V 新帖"
+     },
+     {
+      "at": "fd",
+      "ms": 30,
+      "note": "到 Feed Service 约 30 ms"
+     },
+     {
+      "at": "c2",
+      "ms": 0.5,
+      "note": "随机挑一个副本，命中，约 0.5 ms"
+     },
+     {
+      "at": "rd",
+      "ms": 30,
+      "note": "返回；总共约 60 ms"
+     }
+    ],
+    "note": "帖子几乎不改，适合长 TTL。按 postId 分片的缓存会把热点搬到一个分片上；多副本让每个实例都能服务任意帖子，热帖吞吐 ×N，代价是有效容量变小、冷启动最多 N 次回源。"
+   },
+   "follow": {
+    "ask": "帖子被编辑了，N 个副本怎么都失效？",
+    "over": [
+     "c2"
+    ],
+    "overLab": "失效",
+    "opts": [
+     {
+      "text": "Post Service 编辑时向 N 个副本广播 DEL（或发一条失效消息大家订阅），再配一个兜底 TTL",
+      "tier": "great",
+      "why": "编辑很少，N 次 DEL 很便宜；广播漏了也有 TTL 兜底，最终都会刷新。"
+     },
+     {
+      "text": "只删其中一个副本",
+      "tier": "bad",
+      "why": "其它 N-1 个副本还在返回旧内容，用户看到的版本随机跳。"
+     },
+     {
+      "text": "不主动失效，只靠 TTL 过期",
+      "tier": "good",
+      "why": "简单，但长 TTL 下编辑要等很久才生效；TTL 调短又牺牲命中率。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "ps",
+       "t": "api",
+       "label": "Post Service",
+       "x": 0,
+       "y": 3,
+       "sub": "编辑帖子",
+       "info": {
+        "why": "编辑时负责通知所有副本。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "ps",
+       "b": "c3",
+       "lab": "编辑 → 广播 DEL ×N",
+       "dash": true
+      }
+     ],
+     "set": {
+      "c1": {
+       "sub": "收广播失效"
+      },
+      "c2": {
+       "sub": "收广播失效"
+      },
+      "c3": {
+       "sub": "收广播失效"
+      }
+     }
+    },
+    "note": "编辑时广播 DEL 到全部副本，再加兜底 TTL。"
+   }
+  },
+  "fbnf-12": {
+   "title": "爆款帖子要几个缓存副本",
+   "hint": "现在是按 postId 分片的缓存。问号是你要算的：过载几倍、要几个副本、回源几次。",
+   "nodes": [
+    {
+     "id": "rd",
+     "t": "client",
+     "label": "粉丝",
+     "x": 0,
+     "y": 1,
+     "sub": "爆款 200 万读/s"
+    },
+    {
+     "id": "fd",
+     "t": "api",
+     "label": "Feed Service",
+     "x": 1.5,
+     "y": 1,
+     "sub": "按 postId 选分片"
+    },
+    {
+     "id": "s1",
+     "t": "cache",
+     "label": "缓存分片 A",
+     "x": 3,
+     "y": 0,
+     "sub": "空闲",
+     "info": {
+      "cap": "单实例约 10 万读/s。"
+     }
+    },
+    {
+     "id": "s2",
+     "t": "cache",
+     "label": "缓存分片 B",
+     "x": 3,
+     "y": 1,
+     "sub": "负载 = 容量 × ?",
+     "info": {
+      "why": "爆款的 postId 哈希到这一片。",
+      "cap": "单实例约 10 万读/s。",
+      "trap": "加分片分不走同一个 key。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "cache",
+     "label": "缓存分片 C",
+     "x": 3,
+     "y": 2,
+     "sub": "空闲"
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "Posts 表",
+     "x": 4,
+     "y": 3,
+     "sub": "冷启动回源 ? 次",
+     "info": {
+      "why": "缓存没命中时回源。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "rd",
+     "b": "fd",
+     "lab": "200 万/s",
+     "hot": true
+    },
+    {
+     "a": "fd",
+     "b": "s1",
+     "lab": "≈0"
+    },
+    {
+     "a": "fd",
+     "b": "s2",
+     "lab": "200 万/s 全在这",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "fd",
+     "b": "s3",
+     "lab": "≈0"
+    },
+    {
+     "a": "s2",
+     "b": "db",
+     "lab": "未命中回源"
+    }
+   ],
+   "after": {
+    "title": "多副本：每个副本平摊",
+    "set": {
+     "s1": {
+      "label": "缓存副本 #1",
+      "sub": "约 6.7 万/s"
+     },
+     "s2": {
+      "label": "缓存副本 #2",
+      "sub": "约 6.7 万/s",
+      "n": "共 ×30",
+      "info": {
+       "why": "每个副本都能服务这条帖子，LB 随机分。",
+       "num": "200 万 ÷ 10 万 = 20 个起步，留余量配 30 个，每个约 6.7 万/s。"
+      }
+     },
+     "s3": {
+      "label": "缓存副本 #30",
+      "sub": "约 6.7 万/s"
+     },
+     "fd": {
+      "sub": "随机挑副本"
+     },
+     "db": {
+      "sub": "回源 ≤ 30 次"
+     }
+    },
+    "eset": {
+     "fd>s1": {
+      "lab": "1/30"
+     },
+     "fd>s2": {
+      "lab": "1/30 ≈ 6.7 万/s",
+      "bad": false
+     },
+     "fd>s3": {
+      "lab": "1/30"
+     },
+     "s2>db": {
+      "lab": "每个副本最多回源 1 次",
+      "hot": true
+     }
+    },
+    "note": "分片时那一片负载 200 万 ÷ 10 万 = 20 倍；多副本至少 20 个，留余量 30 个；冷启动最多约 30 次回源，相比 200 万/s 可以忽略。"
+   },
+   "follow": {
+    "ask": "如果爆款同时在 10 条，多副本缓存的总内存要怎么估？",
+    "over": [
+     "s2"
+    ],
+    "overLab": "×10",
+    "opts": [
+     {
+      "text": "内存不是问题：10 条 × 约 1 KB，每个副本一份也才 10 KB；吞吐才是——10 × 200 万 = 2,000 万/s ÷ 10 万 ≈ 200 个副本",
+      "tier": "great",
+      "why": "先分清瓶颈：热帖占内存极少，真正随爆款数线性涨的是读吞吐。"
+     },
+     {
+      "text": "10 条 × 30 副本 = 300 份，内存要翻 10 倍",
+      "tier": "bad",
+      "why": "每份才 1 KB 左右，300 份也就几百 KB。"
+     },
+     {
+      "text": "每个副本照旧 30 个，热帖多了也够",
+      "tier": "good",
+      "why": "内存确实够，但 10 条爆款的总读量是 2,000 万/s，30 个实例扛不住。"
+     }
+    ],
+    "after": {
+     "set": {
+      "s2": {
+       "n": "共 ×200+"
+      }
+     },
+     "eset": {
+      "rd>fd": {
+       "lab": "10 条 × 200 万 = 2,000 万/s"
+      }
+     }
+    },
+    "note": "热帖内存只要几 KB；10 条爆款的读量 2,000 万/s 才是要算的，约 200 个副本。"
+   }
+  },
+  "fbnf-14": {
+   "title": "用户连点两下「关注」",
+   "hint": "同一个关注请求到了两次（连点或客户端重试）。点连线看 Follow 表最后有几行。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1,
+     "sub": "连点两下"
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1.3,
+     "y": 1,
+     "sub": "JWT 取当前用户"
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "Follow Service",
+     "x": 2.7,
+     "y": 1,
+     "info": {
+      "why": "写一条「A 关注 B」。"
+     }
+    },
+    {
+     "id": "ft",
+     "t": "nosql",
+     "label": "Follow 表",
+     "x": 4,
+     "y": 1,
+     "sub": "PK 关注者 · SK 被关注者",
+     "info": {
+      "why": "同一对 (A, B) 只对应一个主键。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "同一个关注请求 ×2",
+     "hot": true,
+     "info": "网络抖动时客户端也会自动重试。"
+    },
+    {
+     "a": "gw",
+     "b": "fs",
+     "lab": "×2",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "ft",
+     "lab": "写 2 次 → 几行？",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "PUT：执行几次结果都一样",
+    "eset": {
+     "u>gw": {
+      "lab": "PUT /users/{id}/follow ×2"
+     },
+     "fs>ft": {
+      "lab": "同一主键覆盖 → 仍 1 行"
+     }
+    },
+    "set": {
+     "fs": {
+      "sub": "幂等 · 取关用 DELETE"
+     }
+    },
+    "note": "关注只有「关注了 / 没关注」两种状态，PUT 幂等：连点、重试都不报错、不多一行；取消关注用 DELETE。"
+   }
+  }
+ }
+}

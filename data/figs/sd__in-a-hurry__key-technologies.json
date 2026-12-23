@@ -1,0 +1,153 @@
+{
+ "chapter": "sd__in-a-hurry__key-technologies",
+ "q": {
+  "iahk-03": {
+   "title": "视频整个 POST 给 API 服务器",
+   "hint": "先在图上点出最先撑不住的组件，再写答案。点开各组件看数字。",
+   "bad": ["api"],
+   "badWhy": "对：几 GB 的字节全部穿过 API 服务器，它的带宽和内存都花在搬数据上；一个请求传 10 GB 要十几分钟，超时、断网都只能从头再传。另外先写 S3 再写库，中间崩溃会留下孤儿文件。",
+   "alt": {
+    "s3": "S3 吞几 GB 毫无压力，问题是字节先绕到了哪里。",
+    "db": "先写 S3 再写库确实会留孤儿文件，这是个问题；但最先撑不住的是谁？",
+    "c": "用户传大视频是正常需求。"
+   },
+   "nodes": [
+    {"id": "c", "t": "client", "label": "客户端", "sub": "平均 1 GB · 最大 10 GB", "x": 0, "y": 1,
+     "info": {"why": "上传视频。", "num": "家用上行约 100 Mbps：10 GB 要约 13 分钟。"}},
+    {"id": "api", "t": "api", "label": "API 服务器", "sub": "收完整个文件", "x": 1.5, "y": 1,
+     "info": {"why": "收文件、写 S3、写库、返回。", "cap": "一台 10 Gbps 网卡同时只能收几十个这样的上传。", "trap": "LB 和服务器的请求超时通常是 60 秒级；断了只能从头传。"}},
+    {"id": "s3", "t": "blob", "label": "S3", "x": 3, "y": 0,
+     "info": {"why": "存视频文件。"}},
+    {"id": "db", "t": "db", "label": "元数据库", "sub": "最后才插记录", "x": 3, "y": 2,
+     "info": {"why": "视频标题、状态、路径。", "trap": "S3 写完、插库前崩溃 → S3 里有一个没人认领的文件。"}}
+   ],
+   "edges": [
+    {"a": "c", "b": "api", "lab": "一个 POST 传 10 GB", "hot": true, "bad": true, "info": "十几分钟的长连接，中途断了从头再来。"},
+    {"a": "api", "b": "s3", "lab": "② 再写一遍", "hot": true},
+    {"a": "api", "b": "db", "lab": "③ 插元数据", "hot": true}
+   ],
+   "walk": [
+    {"at": "c", "ms": 0, "note": "开始上传 10 GB"},
+    {"at": "api", "ms": 800000, "note": "按 100 Mbps 上行要约 13 分钟，期间一直占着 API 服务器的连接和内存"},
+    {"at": "s3", "ms": 60000, "note": "API 服务器再把 10 GB 写进 S3，约 1 分钟"},
+    {"at": "db", "ms": 5, "note": "最后插一条元数据"},
+    {"at": "c", "ms": 30, "note": "总共十几分钟；任何一步失败都要从头再来"}
+   ],
+   "after": {
+    "title": "presigned URL 直传 + multipart + 事件回写",
+    "set": {
+     "api": {"sub": "只签 URL · 记 pending"},
+     "db": {"sub": "pending → done"}
+    },
+    "eset": {
+     "c>api": {"lab": "① 要上传 URL（几 KB）", "bad": false},
+     "api>db": {"lab": "② 插 pending 记录"},
+     "api>s3": {"lab": "签 presigned URL", "hot": false}
+    },
+    "addE": [
+     {"a": "c", "b": "s3", "lab": "③ multipart 直传 · 并行", "hot": true, "info": "每片 100 MB 左右，并行传、失败只重传那一片，可以断点续传。"},
+     {"a": "s3", "b": "db", "lab": "④ 完成事件 → done", "dash": true}
+    ],
+    "add": [
+     {"id": "cdn", "t": "cdn", "label": "CDN", "sub": "下载走 presigned", "x": 4, "y": 1,
+      "info": {"why": "下载也发 presigned URL，经 CDN 取，不经过 API 服务器。"}}
+    ],
+    "walk": [
+     {"at": "c", "ms": 0, "note": "客户端请求上传"},
+     {"at": "api", "ms": 30, "note": "API 签一个 presigned URL，库里记 pending，约 30 ms"},
+     {"at": "s3", "ms": 400000, "note": "客户端分片并行直传 S3，失败只重传那一片"},
+     {"at": "db", "ms": 1000, "note": "S3 事件通知回写状态为 done"}
+    ],
+    "note": "API 只签 presigned URL、记 pending；客户端 multipart 直传 S3（并行、可续传）；S3 完成事件把状态改成 done；下载经 CDN。"
+   },
+   "follow": {
+    "ask": "客户端拿到 presigned URL 后一直不传，数据库里那条 pending 记录怎么办？",
+    "over": ["db"],
+    "overLab": "僵尸",
+    "opts": [
+     {"text": "pending 记录带过期时间（和 URL 有效期一致，比如 1 小时），定时任务清理超时的；S3 配 lifecycle 自动终止未完成的 multipart（比如 1 天）", "tier": "great", "why": "库里的僵尸记录和 S3 里的半截分片都有人收尾，分片残留也不会一直计费。"},
+     {"text": "一直留着，反正不占多少空间", "tier": "bad", "why": "记录会无限增长；未完成的 multipart 分片在 S3 里一直计费。"},
+     {"text": "客户端关闭页面时调一个取消接口", "tier": "good", "why": "正常关闭能清掉，但崩溃、断网时根本调不到。"}
+    ],
+    "after": {
+     "add": [{"id": "gc", "t": "worker", "label": "清理任务", "sub": "超时 pending 删掉", "x": 1.5, "y": 2.6,
+              "info": {"why": "每小时扫一次超过有效期还是 pending 的记录。", "trap": "S3 侧用 lifecycle 规则 AbortIncompleteMultipartUpload。"}}],
+     "addE": [{"a": "gc", "b": "db", "lab": "删超时 pending"}]
+    },
+    "note": "pending 带过期时间，定时清理；S3 lifecycle 终止未完成的 multipart 上传。"
+   }
+  },
+  "iahk-10": {
+   "title": "订单先写 Redis 就返回成功",
+   "hint": "先在图上点出最危险的组件，再写答案。想想它挂掉的那一刻，有哪些订单只存在于它那里。",
+   "bad": ["rc"],
+   "badWhy": "对：write-back 把订单和支付状态只写进 Redis 就告诉用户「成功」，30 秒后才批量刷进 Postgres。Redis 一宕机，这 30 秒内所有已确认的订单直接丢失——钱相关的数据不能这样。",
+   "alt": {
+    "fl": "刷盘任务按设计在跑。问题是在它刷之前，数据只存在哪里？",
+    "pg": "Postgres 没做错，它根本还没收到这些订单。",
+    "api": "下单服务只是按设计写 Redis 后返回。"
+   },
+   "nodes": [
+    {"id": "u", "t": "client", "label": "下单用户", "sub": "约 3,000 笔/s", "x": 0, "y": 1},
+    {"id": "api", "t": "api", "label": "下单服务", "x": 1.2, "y": 1,
+     "info": {"why": "写完 Redis 就返回成功。"}},
+    {"id": "rc", "t": "cache", "label": "Redis", "sub": "write-back · 先写这", "x": 2.6, "y": 0,
+     "info": {"why": "写内存约 0.5 ms，接口很快。", "trap": "还没刷盘的订单只存在内存里；开了 AOF 每秒刷盘，主从切换时也可能丢最近的写。"}},
+    {"id": "fl", "t": "worker", "label": "刷盘任务", "sub": "每 30 s 批量", "x": 2.6, "y": 2,
+     "info": {"why": "把 Redis 里的变化批量写进 Postgres。"}},
+    {"id": "pg", "t": "db", "label": "Postgres", "sub": "30 s 后才有", "x": 4, "y": 1,
+     "info": {"why": "订单和支付的最终记录。", "cap": "单机 Postgres 就能扛几千 TPS。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "api", "lab": "下单", "hot": true},
+    {"a": "api", "b": "rc", "lab": "写完就回「成功」", "hot": true, "bad": true},
+    {"a": "rc", "b": "fl", "lab": "每 30 s 取一批"},
+    {"a": "fl", "b": "pg", "lab": "批量写入"}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "用户下单并付款"},
+    {"at": "api", "ms": 30, "note": "到下单服务约 30 ms"},
+    {"at": "rc", "ms": 0.5, "note": "写进 Redis，约 0.5 ms"},
+    {"at": "u", "ms": 30, "note": "告诉用户「下单成功」——但此刻 Postgres 里还没有这笔订单"},
+    {"at": "fl", "ms": 30000, "note": "最多 30 秒后刷盘任务才把它取走"},
+    {"at": "pg", "ms": 50, "note": "批量写进 Postgres；这 30 秒里 Redis 挂了就全没了"}
+   ],
+   "after": {
+    "title": "订单以数据库为准，缓存只做读加速",
+    "drop": ["fl"],
+    "set": {
+     "rc": {"sub": "cache-aside · 只读加速", "info": {"why": "读订单详情时先查 Redis，未命中查库再回填。", "trap": "write-back 只适合丢一点也无所谓的数据，比如浏览数、点赞数的聚合。"}},
+     "pg": {"sub": "先写这里 · 事务", "info": {"why": "订单和支付以数据库为准。", "cap": "3,000 TPS 单机 Postgres 就能扛，本来就不需要这个优化。"}}
+    },
+    "eset": {"api>rc": {"lab": "读：先查缓存", "bad": false, "hot": false}},
+    "addE": [{"a": "api", "b": "pg", "lab": "先写库 · 约 5 ms", "hot": true}],
+    "walk": [
+     {"at": "u", "ms": 0, "note": "用户下单并付款"},
+     {"at": "api", "ms": 30, "note": "到下单服务约 30 ms"},
+     {"at": "pg", "ms": 5, "note": "事务写进 Postgres 并提交，约 5 ms"},
+     {"at": "u", "ms": 30, "note": "返回成功：只比原来慢几毫秒，但成功就是真的落盘了"}
+    ],
+    "note": "最坏丢失 3,000 笔/s × 30 s ≈ 9 万笔已确认的订单。订单先写数据库（单机就扛得住 3,000 TPS），Redis 只做 cache-aside 读加速。"
+   },
+   "follow": {
+    "ask": "那点赞计数用 write-back，丢了 30 秒的点赞你怎么跟产品交代？",
+    "over": ["rc"],
+    "overLab": "丢计数",
+    "opts": [
+     {"text": "点赞明细（谁点了哪条）先进 Kafka 持久化，Redis 只是聚合出来的计数；Redis 丢了就从明细重算，用户看到的只是计数短暂偏小，最终一致", "tier": "great", "why": "真相源是明细，计数是可重建的派生数据；跟产品说清楚是「暂时少显示」而不是「点赞丢了」。"},
+     {"text": "点赞也改成每次同步写数据库", "tier": "bad", "why": "热门帖每秒几万次点赞全打一行，数据库扛不住，而且计数本来就允许近似。"},
+     {"text": "告诉产品偶尔会丢一点，可以接受", "tier": "good", "why": "对大多数场景是真的，但最好有办法把丢的补回来，而不是直接认。"}
+    ],
+    "after": {
+     "add": [{"id": "kq", "t": "queue", "label": "点赞事件", "sub": "Kafka · 明细", "x": 2.6, "y": 2,
+              "info": {"why": "每次点赞都持久化一条事件；Redis 计数可以从这里重算。"}}],
+     "addE": [
+      {"a": "api", "b": "kq", "lab": "点赞明细"},
+      {"a": "kq", "b": "rc", "lab": "聚合计数", "dash": true}
+     ]
+    },
+    "note": "点赞明细进 Kafka 做真相源，Redis 计数是派生数据，丢了就重算。"
+   }
+  }
+ }
+}

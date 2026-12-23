@@ -995,5 +995,5 @@ function render(el,lvl,hooks){
   function finish(pass,R){hooks.done&&hooks.done({pass,letter:R.letter,score:R.score,why:$('bd-why').value})}
   L=eff(lvl,S,cg);draw();pane(true);raf=requestAnimationFrame(anim);
 }
-window.Builder={injectCss,render,recommend:(lvl,S,m)=>recommendAny(lvl,S,m),recNotes:(lvl,r)=>recNotes(lvl,r),evaluate:(lvl,S)=>evaluate(lvl,S),evalAt:(lvl,S,m,ch)=>evalRaw(eff(lvl,S,null),S,m,ch),autoSize:(lvl,S,m)=>autoSize(eff(lvl,S,null),S,m),diagnose:(lvl,S)=>diagnose(lvl,S,evaluate(lvl,S)),CAT,freeClasses};
+window.Builder={injectCss,render,recommend:(lvl,S,m)=>recommendAny(lvl,S,m),recNotes:(lvl,r)=>recNotes(lvl,r),evaluate:(lvl,S)=>evaluate(lvl,S),evalAt:(lvl,S,m,ch)=>evalRaw(eff(lvl,S,null),S,m,ch),autoSize:(lvl,S,m)=>autoSize(eff(lvl,S,null),S,m),diagnose:(lvl,S)=>diagnose(lvl,S,evaluate(lvl,S)),CAT,CLOUD,SHORT,freeClasses};
 })();

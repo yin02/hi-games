@@ -1,0 +1,1567 @@
+{
+ "chapter": "sd__problem-breakdowns__dropbox",
+ "q": {
+  "dbx-04": {
+   "title": "四条需求，四个接口",
+   "hint": "上传、下载、共享、同步各走一个接口。点网关看「当前用户」从哪来；答完题会补上接口名。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "桌面 / 手机客户端",
+     "sub": "带 session token",
+     "x": 0,
+     "y": 2,
+     "info": {
+      "why": "任何设备都能上传、下载、收到同步。",
+      "trap": "请求体里的 userId 谁都能改，不能信。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API 网关",
+     "sub": "验 JWT · 体积 ≤ 10 MB",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "验签 JWT，把里面的 userId 传给后端。",
+      "cap": "单个请求体上限 10 MB。"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "元数据 · 权限",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "管文件元数据和权限检查；文件字节先按最简单的方式过一手，HLD 再演进。",
+      "cap": "元数据请求平时约 1.2 万次/s。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "元数据库",
+     "sub": "Files 表",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "fileId、名字、大小、owner、更新时间。",
+      "cap": "单主库约 1.5 万次请求/s。"
+     }
+    },
+    {
+     "id": "sh",
+     "t": "db",
+     "label": "共享表",
+     "sub": "谁能看哪个文件",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "why": "下载前的权限检查也查它。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "文件字节",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "对象存储，多 AZ 冗余；不自己设计 Blob Storage。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "gw",
+     "lab": "HTTPS",
+     "hot": true,
+     "info": "客户端到机房约 30 ms。"
+    },
+    {
+     "a": "gw",
+     "b": "fs",
+     "lab": "上传 / 下载",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "读写元数据",
+     "hot": true,
+     "info": "主键查询约 1 ms。"
+    },
+    {
+     "a": "fs",
+     "b": "sh",
+     "lab": "共享 / 查权限"
+    },
+    {
+     "a": "fs",
+     "b": "s3",
+     "lab": "文件字节"
+    }
+   ],
+   "walk": [
+    {
+     "at": "c",
+     "ms": 0,
+     "note": "客户端发起请求，头上带 session token"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到网关约 30 ms，验 JWT，取出 userId"
+    },
+    {
+     "at": "fs",
+     "ms": 1,
+     "note": "File Service 拿到可信的 userId"
+    },
+    {
+     "at": "sh",
+     "ms": 1,
+     "note": "先查这个用户对文件有没有权限，约 1 ms"
+    },
+    {
+     "at": "db",
+     "ms": 1,
+     "note": "再读写元数据约 1 ms"
+    },
+    {
+     "at": "c",
+     "ms": 30,
+     "note": "返回；我们这边约 60 ms"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "eset": {
+     "c>gw": {
+      "lab": "userId 只从 JWT 取",
+      "info": "请求体或 header 里的 userId 可以伪造；每次都用 token 里的身份做权限检查。"
+     },
+     "gw>fs": {
+      "lab": "POST /files · GET /files/{id}",
+      "info": "POST /files：文件 + 元数据（后面会演进成先申请预签名 URL）；GET /files/{fileId} → 文件和元数据。"
+     },
+     "fs>sh": {
+      "lab": "POST /files/{id}/share",
+      "info": "body 是要共享的用户列表。"
+     },
+     "fs>db": {
+      "lab": "GET /files/changes?since=",
+      "info": "返回 ChangeEvent[]：fileId、类型（新建 / 修改 / 删除）、新元数据；客户端只拉上次同步之后的变化。"
+     }
+    },
+    "note": "POST /files、GET /files/{fileId}、POST /files/{fileId}/share、GET /files/changes?since= 对应四条需求；当前用户从 JWT 取，每次做权限检查。"
+   },
+   "follow": {
+    "ask": "一个 50 GB 的文件能不能真的通过一次 POST /files 传上来？",
+    "over": [
+     "gw"
+    ],
+    "overLab": "10 MB",
+    "opts": [
+     {
+      "text": "不能：网关请求体上限 10 MB，100 Mbps 上行要传一个多小时也早超时了；改成先向后端要预签名 URL，客户端分块直传 S3",
+      "tier": "great",
+      "why": "字节不过我们的服务器，网关只走控制面；分块还能断点续传。"
+     },
+     {
+      "text": "把网关的请求体上限调到 50 GB",
+      "tier": "bad",
+      "why": "一个请求挂一小时，任何一跳超时或断网都要从头再来，服务器也被字节占满。"
+     },
+     {
+      "text": "客户端先压缩再传",
+      "tier": "good",
+      "why": "能小一点，但视频图片几乎压不动，问题还在。"
+     }
+    ],
+    "after": {
+     "addE": [
+      {
+       "a": "c",
+       "b": "s3",
+       "lab": "预签名 URL 分块直传",
+       "hot": true,
+       "dash": true
+      }
+     ],
+     "eset": {
+      "fs>s3": {
+       "lab": "只签 URL，不过字节"
+      }
+     }
+    },
+    "note": "大文件不走 POST /files 的请求体：后端签预签名 URL，客户端分块直传 S3。"
+   }
+  },
+  "dbx-05": {
+   "title": "文件字节放哪、怎么上去",
+   "hint": "要支持最大 50 GB。点 File Service 看它的网卡；答完题换成选定的方案。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "客户端",
+     "sub": "要传一个文件",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "收文件？",
+     "n": "×N",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "现在所有请求都打到它。",
+      "cap": "每台 10 Gbps 网卡，转发约 800 MB/s。",
+      "trap": "字节要进一次、出一次，带宽是双份。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "元数据库",
+     "sub": "Files 表",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "文件名、大小、owner、状态。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "对象存储",
+     "x": 4,
+     "y": 2,
+     "opt": true,
+     "info": {
+      "why": "多 AZ 冗余，吞吐基本不设上限。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "fs",
+     "lab": "文件字节？",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "写元数据",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "s3",
+     "lab": "?",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "预签名 URL：字节直传 S3",
+    "set": {
+     "fs": {
+      "sub": "只做控制面",
+      "info": {
+       "why": "鉴权、写元数据、签 URL。签名是本地计算，不调 S3。",
+       "trap": "要处理「元数据写了但文件没传完」：status=uploading + 定期清理。"
+      }
+     },
+     "db": {
+      "sub": "status: uploading → uploaded"
+     },
+     "s3": {
+      "opt": false
+     }
+    },
+    "eset": {
+     "c>fs": {
+      "lab": "① 申请上传 → 预签名 URL"
+     },
+     "fs>db": {
+      "lab": "写 status=uploading"
+     }
+    },
+    "drop": [
+     "fs>s3"
+    ],
+    "addE": [
+     {
+      "a": "c",
+      "b": "s3",
+      "lab": "② PUT 字节直传",
+      "hot": true,
+      "info": "字节不经过我们的服务器。"
+     },
+     {
+      "a": "s3",
+      "b": "fs",
+      "lab": "③ S3 事件 → 改 uploaded",
+      "hot": true
+     }
+    ],
+    "walk": [
+     {
+      "at": "c",
+      "ms": 0,
+      "note": "客户端要传一个 100 MB 的文件"
+     },
+     {
+      "at": "fs",
+      "ms": 30,
+      "note": "申请上传：写一条 uploading 元数据，本地签 URL，约 1 ms"
+     },
+     {
+      "at": "c",
+      "ms": 30,
+      "note": "拿到预签名 URL"
+     },
+     {
+      "at": "s3",
+      "ms": 8000,
+      "note": "直接 PUT 到 S3：100 MB ÷ 100 Mbps ≈ 8 秒"
+     },
+     {
+      "at": "fs",
+      "ms": 50,
+      "note": "S3 事件通知 File Service"
+     },
+     {
+      "at": "db",
+      "ms": 1,
+      "note": "状态改成 uploaded，其它设备才能看到"
+     }
+    ],
+    "note": "后端只记元数据（uploading）并签预签名 URL；客户端直传 S3，S3 事件通知后端改成 uploaded。字节少搬一次。"
+   },
+   "follow": {
+    "ask": "预签名 URL 被别人拿到了会怎样？你给它多长有效期？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "泄露",
+    "opts": [
+     {
+      "text": "有效期内谁拿到都能往这个 key 写；所以签名绑定具体 key、PUT 方法和大小，有效期短（约 15 分钟，分块各签各的），过期再申请",
+      "tier": "great",
+      "why": "泄露的影响被限制在一个 key、几分钟、一种操作上。"
+     },
+     {
+      "text": "没关系，签之前已经查过权限了",
+      "tier": "bad",
+      "why": "签名 URL 是 bearer token，签完以后谁拿到都能用。"
+     },
+     {
+      "text": "有效期设 7 天，免得大文件传一半过期",
+      "tier": "good",
+      "why": "省事，但泄露窗口长达 7 天；分块各签各的就不怕过期。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fs": {
+       "sub": "签名绑 key · 15 分钟"
+      }
+     }
+    },
+    "note": "签名绑定 key、方法和大小，15 分钟过期；大文件按分块各签各的。"
+   }
+  },
+  "dbx-06": {
+   "title": "东京的用户下载美东的文件",
+   "hint": "S3 桶在 us-east-1，用户在全世界。字节怎么到用户手里？",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "东京用户",
+     "sub": "下载 2 GB 录像",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "查权限",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "why": "下载前先查共享表确认有权限。"
+     }
+    },
+    {
+     "id": "sh",
+     "t": "db",
+     "label": "共享表",
+     "sub": "userId → fileId",
+     "x": 3,
+     "y": 0
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "us-east-1",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "桶只在一个区域。",
+      "cap": "同一个 key 的 GET 约 5,500/s 封顶。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "fs",
+     "lab": "要下载",
+     "hot": true,
+     "info": "控制请求很小。"
+    },
+    {
+     "a": "fs",
+     "b": "sh",
+     "lab": "有权限吗",
+     "hot": true
+    },
+    {
+     "a": "c",
+     "b": "s3",
+     "lab": "字节怎么来？跨洋 RTT 约 150 ms",
+     "dash": true,
+     "info": "东京到美东一次往返约 150 ms；单连接吞吐受 RTT 限制。"
+    }
+   ],
+   "after": {
+    "title": "CDN 签名 URL：就近下载",
+    "add": [
+     {
+      "id": "cdn",
+      "t": "cdn",
+      "label": "CDN 边缘",
+      "sub": "东京节点",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "热门文件留在离用户最近的边缘。",
+       "cap": "边缘往返约 10 ms。",
+       "trap": "CDN 贵：cache-control 只让热文件留在边缘，更新或删除时做失效。"
+      }
+     }
+    ],
+    "set": {
+     "fs": {
+      "sub": "查权限 → 签 CDN URL"
+     }
+    },
+    "drop": [
+     "c>s3"
+    ],
+    "addE": [
+     {
+      "a": "c",
+      "b": "cdn",
+      "lab": "签名 URL · Range 并行",
+      "hot": true,
+      "info": "大文件用 HTTP Range 并行下、断点续下。"
+     },
+     {
+      "a": "cdn",
+      "b": "s3",
+      "lab": "未命中回源",
+      "dash": true
+     }
+    ],
+    "walk": [
+     {
+      "at": "c",
+      "ms": 0,
+      "note": "东京用户点下载"
+     },
+     {
+      "at": "fs",
+      "ms": 30,
+      "note": "查共享表确认权限，签一个短时有效的 CDN URL"
+     },
+     {
+      "at": "c",
+      "ms": 30,
+      "note": "拿到 URL"
+     },
+     {
+      "at": "cdn",
+      "ms": 10,
+      "note": "到东京边缘约 10 ms；热门文件直接命中"
+     },
+     {
+      "at": "s3",
+      "ms": 150,
+      "note": "第一次未命中才回源美东，约 150 ms 往返"
+     },
+     {
+      "at": "c",
+      "ms": 10,
+      "note": "字节从边缘流给用户"
+     }
+    ],
+    "note": "File Service 查权限后签短时 CDN URL，用户从最近边缘下载，未命中回源 S3；cache-control 只缓存热文件。"
+   },
+   "follow": {
+    "ask": "用户把这个下载链接贴到了公开论坛上，会发生什么？",
+    "over": [
+     "cdn"
+    ],
+    "overLab": "外泄",
+    "opts": [
+     {
+      "text": "签名 URL 只有几分钟有效，过期后论坛上的人拿到的是 403；要更严就把 IP 绑进签名或要求认证 cookie",
+      "tier": "great",
+      "why": "短有效期把暴露窗口压到几分钟，再要链接必须重新过权限检查。"
+     },
+     {
+      "text": "没事，签之前查过权限",
+      "tier": "bad",
+      "why": "签名 URL 谁拿到都能用，签名时的权限检查管不到之后的转发。"
+     },
+     {
+      "text": "发现后把文件从 CDN 失效掉",
+      "tier": "good",
+      "why": "能止损，但要先发现；有效期内已经下走的收不回。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cdn": {
+       "sub": "签名 5 分钟过期"
+      }
+     }
+    },
+    "note": "短有效期签名：论坛上的链接几分钟后就 403，必要时再绑 IP 或认证 cookie。"
+   }
+  },
+  "dbx-07": {
+   "title": "「共享给我的」怎么查",
+   "hint": "现在共享关系存在每个文件的 sharelist 数组里。点 Files 表看反过来查要做什么。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "用户首页",
+     "sub": "我的 + 共享给我的",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "拼首页列表",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "meta",
+     "t": "db",
+     "label": "Files 表",
+     "sub": "sharelist[] 数组",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "每个文件一行，sharelist 里放被共享的人。",
+      "cap": "按 owner 查很快。",
+      "trap": "反过来查「谁共享给我」要扫全表。"
+     }
+    },
+    {
+     "id": "rc",
+     "t": "cache",
+     "label": "Redis",
+     "sub": "可选",
+     "x": 4,
+     "y": 0,
+     "opt": true,
+     "info": {
+      "why": "可以在缓存里存一份反向映射。",
+      "trap": "同一个关系存两份，要保证同步。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "fs",
+     "lab": "打开首页",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "meta",
+     "lab": "我的文件：按 owner 查",
+     "info": "走 owner 索引，几毫秒。"
+    },
+    {
+     "a": "fs",
+     "b": "meta",
+     "lab": "共享给我的 = ?",
+     "hot": true,
+     "bad": true,
+     "info": "sharelist 是数组，没法按元素建索引。"
+    }
+   ],
+   "after": {
+    "title": "规范化：SharedFiles 表",
+    "add": [
+     {
+      "id": "sh",
+      "t": "nosql",
+      "label": "SharedFiles",
+      "sub": "PK userId · SK fileId",
+      "x": 4,
+      "y": 2,
+      "info": {
+       "why": "共享 = 插一行，取消 = 删一行；反查 = 按 userId 查一个分区。",
+       "cap": "按分区键查一次约几 ms。",
+       "trap": "DynamoDB 的 GSI 键只能是标量，给 sharelist 数组建索引行不通。"
+      }
+     }
+    ],
+    "set": {
+     "meta": {
+      "sub": "不再存 sharelist"
+     }
+    },
+    "drop": [
+     "rc"
+    ],
+    "addE": [
+     {
+      "a": "fs",
+      "b": "sh",
+      "lab": "Query userId=me → fileId[]",
+      "hot": true,
+      "info": "同时也是下载签 URL 前的权限检查依据。"
+     }
+    ],
+    "note": "SharedFiles(userId, fileId) 复合主键：共享插一行，「共享给我的」按 userId 查一个分区；只有一份数据，不用同步。"
+   },
+   "follow": {
+    "ask": "一个文件夹共享给了 5 万人，这张表怎么写？",
+    "over": [
+     "sh"
+    ],
+    "overLab": "5 万人",
+    "opts": [
+     {
+      "text": "按文件夹共享、文件靠祖先继承判权限；5 万人先建成一个群组，表里只写一行 groupId，查询时先查用户所在的群组",
+      "tier": "great",
+      "why": "写入从「人 × 文件」降到一行；加人减人只改群组成员。"
+     },
+     {
+      "text": "把文件夹里每个文件对每个人都展开成一行",
+      "tier": "bad",
+      "why": "文件夹里 1 万个文件就是 5 亿行，以后每加一个文件还要再写 5 万行。"
+     },
+     {
+      "text": "按文件夹写 5 万行，异步批量写入",
+      "tier": "good",
+      "why": "可行（BatchWrite 每次 25 行，约 2,000 次请求），但成员变动时要大量增删。"
+     }
+    ],
+    "after": {
+     "set": {
+      "sh": {
+       "sub": "PK 用户或群组 · SK 文件夹"
+      }
+     }
+    },
+    "note": "共享到文件夹、按祖先继承；大范围共享用群组，表里只写一行。"
+   }
+  },
+  "dbx-08": {
+   "title": "5000 万台设备一直在问「变了吗」",
+   "hint": "图上的问号是要算的数。绝大多数轮询的回答都是「没变化」。",
+   "nodes": [
+    {
+     "id": "dev",
+     "t": "client",
+     "label": "在线设备",
+     "sub": "5000 万台",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "每台每 30 秒问一次 GET /files/changes?since=。"
+     }
+    },
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "变化查询服务",
+     "sub": "? 次/s",
+     "n": "×N",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "按 since 游标查变化。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "元数据库",
+     "sub": "按 since 查",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "单主库约 1.5 万次请求/s。",
+      "trap": "空轮询也要查一次库。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "dev",
+     "b": "lb",
+     "lab": "每 30 秒一次 · ? 次/s",
+     "hot": true
+    },
+    {
+     "a": "lb",
+     "b": "fs",
+     "lab": "? 次/s",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "大部分返回「没变化」",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "长连接推送 + 低频兜底轮询",
+    "set": {
+     "fs": {
+      "sub": "兜底约 17 万/s"
+     }
+    },
+    "eset": {
+     "dev>lb": {
+      "lab": "167 万/s → 兜底 17 万/s"
+     },
+     "lb>fs": {
+      "lab": "约 17 万/s"
+     },
+     "fs>db": {
+      "lab": "按 since 补漏",
+      "bad": false
+     }
+    },
+    "add": [
+     {
+      "id": "ws",
+      "t": "api",
+      "label": "WebSocket 连接",
+      "sub": "每设备 1 条",
+      "n": "×500",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "有变化服务端主动推，近乎实时。",
+       "cap": "单机保守 10 万条长连接，5000 万 ÷ 10 万 ≈ 500 台。",
+       "trap": "是每设备一条，不是每文件一条。"
+      }
+     },
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "变化事件",
+      "sub": "Kafka",
+      "x": 4,
+      "y": 0,
+      "info": {
+       "why": "元数据变更写成事件，连接服务订阅后推给相关设备。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "db",
+      "b": "q",
+      "lab": "变更流"
+     },
+     {
+      "a": "q",
+      "b": "ws",
+      "lab": "推给相关设备",
+      "hot": true
+     },
+     {
+      "a": "ws",
+      "b": "dev",
+      "lab": "有变化就推"
+     }
+    ],
+    "note": "5000 万 ÷ 30 ≈ 167 万次/s，几乎全是空轮询；改成每设备一条 WebSocket 推送 + 5 分钟兜底轮询，轮询降到约 17 万/s。轮询保留是为了连接断、消息丢时补回变化。"
+   },
+   "follow": {
+    "ask": "本地改了文件要传上去，冲突时「最后写入者胜」会丢什么？",
+    "over": [
+     "fs"
+    ],
+    "overLab": "冲突",
+    "opts": [
+     {
+      "text": "会静默丢掉先保存那一方的修改；上传时带上基于的版本号，版本对不上就不覆盖，另存一份「冲突副本」让用户自己合并",
+      "tier": "great",
+      "why": "可用性优先不等于丢数据：不阻塞任何人，但两份修改都保住。"
+     },
+     {
+      "text": "最后写入者胜就行，文件同步本来就是最终一致",
+      "tier": "bad",
+      "why": "最终一致说的是「晚点看到」，不是「把别人的修改吞掉」。"
+     },
+     {
+      "text": "编辑前先加全局锁",
+      "tier": "good",
+      "why": "能防冲突，但离线设备拿不到锁就不能改，违背可用性优先。"
+     }
+    ],
+    "after": {
+     "set": {
+      "fs": {
+       "sub": "带 base 版本 · 冲突留副本"
+      }
+     }
+    },
+    "note": "上传带 base 版本号，不匹配就保存冲突副本，不覆盖。"
+   }
+  },
+  "dbx-09": {
+   "title": "50 GB，一个请求传上去？",
+   "hint": "图上的问号是要算的数：一次传完多久、8 MB 分块要几块。",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "家里的笔记本",
+     "sub": "50 GB · 上行 100 Mbps",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "家庭宽带上行 100 Mbps。",
+      "trap": "Mbps 是位，GB 是字节：差 8 倍。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API 网关",
+     "sub": "请求体 ≤ 10 MB",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "单个请求体上限 10 MB。"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "收文件",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "multipart",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "multipart 每片 ≥ 5 MB，最多 10,000 片。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "gw",
+     "lab": "一个请求传完：? 秒",
+     "hot": true,
+     "bad": true,
+     "info": "超过 10 MB 的请求体直接被拒。"
+    },
+    {
+     "a": "gw",
+     "b": "fs",
+     "lab": "转发"
+    },
+    {
+     "a": "fs",
+     "b": "s3",
+     "lab": "转存"
+    }
+   ],
+   "after": {
+    "title": "客户端分块 + 直传 + 记录块状态",
+    "set": {
+     "c": {
+      "sub": "切 6,400 块 · 并行 4",
+      "info": {
+       "why": "分块必须在客户端做：在服务端切等于整个文件已经传上来了。",
+       "num": "50 GB ÷ 8 MB ≈ 6,400 块；进度条 = 已完成块数 / 总块数。"
+      }
+     },
+     "s3": {
+      "y": 2
+     },
+     "fs": {
+      "sub": "签 URL · 记块状态"
+     }
+    },
+    "add": [
+     {
+      "id": "chk",
+      "t": "db",
+      "label": "分块状态表",
+      "sub": "6,400 行 · 指纹",
+      "x": 4,
+      "y": 0,
+      "info": {
+       "why": "每块的状态和指纹：续传时只补没传完的块。"
+      }
+     }
+    ],
+    "drop": [
+     "fs>s3"
+    ],
+    "eset": {
+     "c>gw": {
+      "lab": "只走控制面：签 URL / 报进度",
+      "bad": false,
+      "info": "整文件一次传：400 Gb ÷ 100 Mbps = 4,000 秒 ≈ 1.1 小时，必然超时。"
+     }
+    },
+    "addE": [
+     {
+      "a": "fs",
+      "b": "chk",
+      "lab": "记每块状态"
+     },
+     {
+      "a": "c",
+      "b": "s3",
+      "lab": "8 MB × 6,400 块直传",
+      "hot": true,
+      "info": "断网只丢正在传的几块（并行 4 块 = 32 MB，几秒钟）。"
+     }
+    ],
+    "note": "50 GB × 8 ÷ 100 Mbps ≈ 4,000 秒（约 1.1 小时），超时又超请求体上限；8 MB 分块 ≈ 6,400 块。断网时不分块从头重传 1 小时，分块只丢几块。"
+   },
+   "follow": {
+    "ask": "分块可以并行传，那是不是并行度越高越快？",
+    "over": [
+     "c"
+    ],
+    "overLab": "并行度",
+    "opts": [
+     {
+      "text": "不是：总吞吐被上行 100 Mbps 封顶；并行 4–6 块就能盖住单连接的 RTT 和慢启动、吃满带宽，再多只会互相抢、重传变多、占内存；按实测吞吐自适应",
+      "tier": "great",
+      "why": "并行是为了填满管道，管道满了再加只有副作用。"
+     },
+     {
+      "text": "是，开 100 个并行最快",
+      "tier": "bad",
+      "why": "100 Mbps 被 100 个连接分，每个 1 Mbps，丢包重传反而更慢。"
+     },
+     {
+      "text": "固定并行 4 块",
+      "tier": "good",
+      "why": "多数情况够用，但网络好坏差很多，自适应更稳。"
+     }
+    ],
+    "after": {
+     "set": {
+      "c": {
+       "sub": "并行 4–6 · 自适应"
+      }
+     }
+    },
+    "note": "并行度只要能吃满上行带宽就够，按实测吞吐自适应。"
+   }
+  },
+  "dbx-10": {
+   "title": "第二天续传：块状态对得上吗",
+   "hint": "客户端并行直传 8 MB 分块。数据库里记的块状态，和 S3 里真实的分片，靠什么保持一致？",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "客户端",
+     "sub": "第二天打开续传",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "更新块状态",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "收客户端的进度报告。",
+      "trap": "客户端有 bug 或恶意，说「传完了」不一定真传完。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "db",
+     "label": "元数据库",
+     "sub": "files + chunks",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "文件记录和每块的状态。",
+      "trap": "续传时靠什么认出「这是同一个文件」？"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3 multipart",
+     "sub": "真实的分片",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "cap": "S3 事件只在整个 multipart 完成时触发，单个分片没有通知。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "s3",
+     "lab": "PUT 分片",
+     "hot": true
+    },
+    {
+     "a": "c",
+     "b": "fs",
+     "lab": "PATCH 块 #n 已传？",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "db",
+     "lab": "改块状态",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "信任但核实 + 按内容指纹续传",
+    "set": {
+     "c": {
+      "sub": "整文件 + 每块 SHA-256"
+     },
+     "fs": {
+      "sub": "ListParts 核对后才改"
+     },
+     "db": {
+      "sub": "按指纹找记录 · fileId 仍是 UUID",
+      "info": {
+       "why": "续传先按整文件指纹查有没有传过，再按每块指纹判断哪些已经在了。",
+       "trap": "不能按文件名：同名不同内容会续错。两个用户传同一文件指纹相同，所以 fileId 仍用 UUID。"
+      }
+     }
+    },
+    "eset": {
+     "c>fs": {
+      "lab": "PATCH 带 ETag"
+     }
+    },
+    "addE": [
+     {
+      "a": "fs",
+      "b": "s3",
+      "lab": "ListParts 核对 → Complete",
+      "hot": true,
+      "info": "后端 CreateMultipartUpload、给每块签 URL；全部到齐由后端 CompleteMultipartUpload，组装成功才标 uploaded。"
+     }
+    ],
+    "note": "客户端 PATCH 带 ETag，后端用 ListParts 核对再改状态，最后由后端 CompleteMultipartUpload；续传按整文件指纹找记录、按块指纹补缺。"
+   },
+   "follow": {
+    "ask": "如果用户永远不回来续传，那些传了一半的分片怎么办？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "孤儿分片",
+    "opts": [
+     {
+      "text": "S3 生命周期规则 AbortIncompleteMultipartUpload（如 7 天）自动清掉未完成的分片；后台任务把超期的 uploading 记录标失败或删掉",
+      "tier": "great",
+      "why": "未完成的分片一直在计费，两边都要清，靠规则而不是靠人记得。"
+     },
+     {
+      "text": "不用管，没完成的上传不占空间",
+      "tier": "bad",
+      "why": "未完成 multipart 的分片照样存储计费，而且看不见。"
+     },
+     {
+      "text": "每天跑脚本 ListMultipartUploads 手动 Abort",
+      "tier": "good",
+      "why": "能做到，但 S3 自带的生命周期规则更省心。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "gc",
+       "t": "worker",
+       "label": "清理任务",
+       "sub": "7 天未完成",
+       "x": 3,
+       "y": 2,
+       "info": {
+        "why": "S3 生命周期规则清分片，后台任务清元数据。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "gc",
+       "b": "s3",
+       "lab": "Abort 未完成 multipart"
+      },
+      {
+       "a": "gc",
+       "b": "db",
+       "lab": "删过期 uploading"
+      }
+     ]
+    },
+    "note": "生命周期规则 7 天自动 Abort 未完成上传，后台任务同步清理 uploading 记录。"
+   }
+  },
+  "dbx-11": {
+   "title": "开头插入几个字节",
+   "hint": "2 GB 文件、固定 8 MB 分块，同步时只传指纹变了的块。问号是要算的数。",
+   "nodes": [
+    {
+     "id": "ed",
+     "t": "client",
+     "label": "编辑器",
+     "sub": "开头插入几个字节",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "ch",
+     "t": "worker",
+     "label": "分块器",
+     "sub": "固定每 8 MB",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "按偏移量每 8 MB 切一刀。",
+      "trap": "开头多几个字节，后面的切点会怎样？"
+     }
+    },
+    {
+     "id": "fp",
+     "t": "worker",
+     "label": "指纹比对",
+     "sub": "每块算指纹",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "和上次的块指纹比，只传变了的。"
+     }
+    },
+    {
+     "id": "old",
+     "t": "db",
+     "label": "上次的块指纹",
+     "sub": "2048 MB ÷ 8 MB",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "只收变了的块",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "上行 100 Mbps。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "ed",
+     "b": "ch",
+     "lab": "保存",
+     "hot": true
+    },
+    {
+     "a": "ch",
+     "b": "fp",
+     "lab": "切好的块",
+     "hot": true
+    },
+    {
+     "a": "fp",
+     "b": "old",
+     "lab": "逐块比对"
+    },
+    {
+     "a": "fp",
+     "b": "s3",
+     "lab": "? 块 · ? MB · ? 秒",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "内容定义分块（CDC）",
+    "set": {
+     "ch": {
+      "sub": "CDC · 滚动哈希",
+      "info": {
+       "why": "用 Rabin 滚动哈希按内容找边界，插入只影响附近的一两块。",
+       "trap": "固定分块：开头插入让所有切点后移，2048 ÷ 8 = 256 块指纹全变。"
+      }
+     }
+    },
+    "eset": {
+     "fp>s3": {
+      "lab": "CDC：1–2 块 · 约 16 MB",
+      "info": "固定分块要重传 256 块 = 2 GB，2 GB × 8 ÷ 100 Mbps ≈ 160 秒。"
+     }
+    },
+    "note": "固定分块：切点整体后移，256 块全变，重传 2 GB 约 160 秒；CDC 按内容找边界，只传一两块（约 8–16 MB）。增量同步的块边界必须由内容决定。"
+   },
+   "follow": {
+    "ask": "CDC 的块大小是不固定的，这对 S3 multipart 的分片有什么影响？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "块不等长",
+    "opts": [
+     {
+      "text": "multipart 要求每片 ≥ 5 MB、最多 10,000 片，CDC 块可能更小；所以不把块直接映射成分片，而是每块按指纹存成独立对象，文件 = 块指纹列表（manifest），顺带去重",
+      "tier": "great",
+      "why": "内容寻址让增量同步和去重都自然成立，不受 multipart 规则限制。"
+     },
+     {
+      "text": "没影响，multipart 接受任意大小的分片",
+      "tier": "bad",
+      "why": "除最后一片外每片至少 5 MB，小块会被拒。"
+     },
+     {
+      "text": "把相邻的小块拼到 5 MB 以上再当一个分片传",
+      "tier": "good",
+      "why": "能满足限制，但一个小块变了就要重传拼起来的整片。"
+     }
+    ],
+    "after": {
+     "set": {
+      "s3": {
+       "sub": "按块指纹存 · manifest"
+      }
+     }
+    },
+    "note": "块按指纹存成独立对象，文件是块指纹清单：增量、去重都不受 multipart 限制。"
+   }
+  },
+  "dbx-12": {
+   "title": "为什么不给永久下载链接",
+   "hint": "产品经理的提议：签之前查过权限了，链接干脆永久有效。跟着链接走一圈。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "有权限的用户",
+     "sub": "拿到下载链接",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "forum",
+     "t": "client",
+     "label": "公开论坛",
+     "sub": "链接被贴出去",
+     "x": 0,
+     "y": 2,
+     "info": {
+      "why": "任何人都能看到这个链接。"
+     }
+    },
+    {
+     "id": "fs",
+     "t": "api",
+     "label": "File Service",
+     "sub": "签之前查权限",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "签名那一刻查共享表。",
+      "trap": "查一次，管不到之后链接被转给谁。"
+     }
+    },
+    {
+     "id": "sh",
+     "t": "db",
+     "label": "共享表",
+     "sub": "userId → fileId",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "cdn",
+     "t": "cdn",
+     "label": "CDN",
+     "sub": "签名 URL · 永久？",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "只认签名，不认人。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "静态加密",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "fs",
+     "lab": "要链接",
+     "hot": true
+    },
+    {
+     "a": "fs",
+     "b": "sh",
+     "lab": "查权限 ✓"
+    },
+    {
+     "a": "u",
+     "b": "forum",
+     "lab": "转发"
+    },
+    {
+     "a": "forum",
+     "b": "cdn",
+     "lab": "任何人 · 永远能下",
+     "hot": true,
+     "dash": true,
+     "bad": true,
+     "info": "签名 URL 是 bearer token：谁拿到谁能用。取消共享也收不回。"
+    },
+    {
+     "a": "cdn",
+     "b": "s3",
+     "lab": "回源"
+    }
+   ],
+   "after": {
+    "title": "短有效期：暴露窗口只有几分钟",
+    "set": {
+     "cdn": {
+      "sub": "签名 5 分钟过期",
+      "info": {
+       "why": "过期后必须重新经过权限检查才能拿到新链接。",
+       "trap": "有效期内的转发仍防不住：更严就把 IP 绑进签名，或要求同时带认证 cookie。"
+      }
+     }
+    },
+    "eset": {
+     "forum>cdn": {
+      "lab": "5 分钟后 403",
+      "bad": false
+     },
+     "cdn>s3": {
+      "lab": "HTTPS · S3 静态加密"
+     }
+    },
+    "note": "签名 URL 是 bearer token，签名时的权限检查管不到之后的转发；短有效期把暴露窗口压到几分钟。再加 IP 绑定 / 认证 cookie、HTTPS 和静态加密。"
+   },
+   "follow": {
+    "ask": "取消共享以后，对方手里还没过期的链接怎么办？",
+    "over": [
+     "cdn"
+    ],
+    "overLab": "已撤销",
+    "opts": [
+     {
+      "text": "最多还能用到过期（几分钟），这正是短有效期的意义；要立刻生效就在 CDN 边缘校验撤销名单或令牌版本，并失效缓存",
+      "tier": "great",
+      "why": "先说清现有设计的上界，再给出需要即时撤销时的加固。"
+     },
+     {
+      "text": "取消共享就立刻失效",
+      "tier": "bad",
+      "why": "签名 URL 不查共享表，删一行管不到已签出去的链接。"
+     },
+     {
+      "text": "把有效期缩到 10 秒",
+      "tier": "good",
+      "why": "窗口更小，但大文件下载、断点续下会频繁失效，体验很差。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cdn": {
+       "sub": "边缘校验撤销名单"
+      }
+     }
+    },
+    "note": "默认最多再用几分钟；要即时撤销就在边缘校验撤销名单 / 令牌版本。"
+   }
+  },
+  "dbx-14": {
+   "title": "压缩和加密谁先",
+   "hint": "一个 100 MB 的文本文件，客户端既要压缩又要加密。看这个顺序下压缩还剩多少效果。",
+   "nodes": [
+    {
+     "id": "f",
+     "t": "client",
+     "label": "本地文件",
+     "sub": "文本 100 MB",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "文本重复模式多，正常能压到约 1/4。"
+     }
+    },
+    {
+     "id": "enc",
+     "t": "worker",
+     "label": "加密",
+     "sub": "AES",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "cmp",
+     "t": "worker",
+     "label": "压缩",
+     "sub": "gzip / zstd",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "靠找重复的模式来压。"
+     }
+    },
+    {
+     "id": "s3",
+     "t": "blob",
+     "label": "S3",
+     "sub": "? MB",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "f",
+     "b": "enc",
+     "lab": "100 MB",
+     "hot": true
+    },
+    {
+     "a": "enc",
+     "b": "cmp",
+     "lab": "密文 100 MB",
+     "hot": true
+    },
+    {
+     "a": "cmp",
+     "b": "s3",
+     "lab": "? MB",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "先压缩、再加密",
+    "set": {
+     "enc": {
+      "x": 2,
+      "sub": "AES · 加密压缩后的"
+     },
+     "cmp": {
+      "x": 1,
+      "info": {
+       "why": "明文里有大量重复，能压到约 25 MB。"
+      }
+     },
+     "s3": {
+      "sub": "约 25 MB"
+     }
+    },
+    "drop": [
+     "f>enc",
+     "enc>cmp",
+     "cmp>s3"
+    ],
+    "addE": [
+     {
+      "a": "f",
+      "b": "cmp",
+      "lab": "100 MB",
+      "hot": true
+     },
+     {
+      "a": "cmp",
+      "b": "enc",
+      "lab": "约 25 MB",
+      "hot": true
+     },
+     {
+      "a": "enc",
+      "b": "s3",
+      "lab": "约 25 MB",
+      "hot": true,
+      "info": "反过来的顺序：密文接近随机，压完还是约 100 MB。"
+     }
+    ],
+    "note": "加密让输出看起来随机、没有重复模式，压缩就没东西可压；先压缩再加密才有正常压缩率。图片视频本来就压不动，别压。"
+   }
+  }
+ }
+}

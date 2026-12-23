@@ -1,0 +1,341 @@
+{
+ "chapter": "sd__patterns__multi-step-processes",
+ "q": {
+  "pmsp-01": {
+   "title": "API server 里依次 await 四步",
+   "bad": [
+    "a1",
+    "a2"
+   ],
+   "badWhy": "对：①进度只在 a1 的内存里：扣款成功后、预留库存前崩溃或被发布重启，什么都不记得，钱扣了货没留，也不知道该继续还是退款；②几分钟后的 webhook 可能落到 a2，它没有这个订单的上下文；③没有补偿：库存失败没人退款。",
+   "alt": {
+    "pg": "支付网关异步回调是它的正常行为，系统要适应它。",
+    "lb": "负载均衡按设计把请求分到任意一台。",
+    "inv": "库存服务本身没问题，问题是失败后没人补偿。"
+   },
+   "nodes": [
+    {
+     "id": "c",
+     "t": "client",
+     "label": "下单用户",
+     "sub": "平时约 100 单/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "t": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "a1",
+     "t": "api",
+     "label": "API server #1",
+     "sub": "await 链 · 进度在内存",
+     "n": "×8",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "cap": "约 2,000 线程 ÷ 180 秒 ≈ 11 单/s；8 台约 88 单/s。",
+      "trap": "一天发布好几次，在途订单跟着丢。"
+     }
+    },
+    {
+     "id": "a2",
+     "t": "api",
+     "label": "API server #5",
+     "sub": "收到 webhook",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "trap": "不知道这个回调属于哪个订单。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "api",
+     "label": "支付网关",
+     "sub": "约 3 分钟后 webhook",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "inv",
+     "t": "db",
+     "label": "后续三步",
+     "sub": "库存 · 运单 · 邮件",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "c",
+     "b": "lb",
+     "lab": "下单",
+     "hot": true
+    },
+    {
+     "a": "lb",
+     "b": "a1",
+     "hot": true
+    },
+    {
+     "a": "a1",
+     "b": "pg",
+     "lab": "扣款 · 线程挂着等",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "pg",
+     "b": "a2",
+     "lab": "webhook 落到别处",
+     "bad": true
+    },
+    {
+     "a": "a1",
+     "b": "inv",
+     "lab": "然后依次 await"
+    }
+   ],
+   "after": {
+    "title": "saga 交给持久化执行引擎",
+    "add": [
+     {
+      "id": "wf",
+      "t": "worker",
+      "label": "Temporal",
+      "sub": "workflow · 持久化 + 补偿",
+      "x": 3,
+      "y": 1,
+      "info": {
+       "why": "崩溃后在别的 worker 续跑；webhook 按 workflow ID signal 进来；每步有补偿（库存失败 → 退款）且幂等。",
+       "cap": "history 单台约 150 单/s，worker 约 50 单/s，按 300 单/s 峰值配。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "a1",
+      "b": "wf",
+      "lab": "启动 → 202 + orderId",
+      "hot": true
+     },
+     {
+      "a": "a2",
+      "b": "wf",
+      "lab": "signal(orderId)",
+      "hot": true
+     },
+     {
+      "a": "wf",
+      "b": "pg",
+      "lab": "扣款 activity"
+     },
+     {
+      "a": "wf",
+      "b": "inv",
+      "lab": "预留 / 运单 / 邮件 · 失败补偿"
+     }
+    ],
+    "drop": [
+     "a1>pg",
+     "a1>inv",
+     "pg>a2"
+    ],
+    "set": {
+     "a1": {
+      "sub": "只启动 workflow"
+     },
+     "a2": {
+      "sub": "webhook → signal"
+     }
+    },
+    "note": "API 只启动 workflow 并返回 202；每步结果持久化，崩溃或发布后在别的机器续跑；webhook 按 workflow ID 投递；每步配补偿并做成幂等。"
+   },
+   "follow": {
+    "ask": "如果崩溃发生在调用支付网关之后、收到响应之前，你重启后怎么知道这笔到底扣没扣？",
+    "over": [
+     "pg"
+    ],
+    "overLab": "扣没扣",
+    "opts": [
+     {
+      "text": "扣款请求带幂等键（orderId）：activity 重试时用同一个键，网关要么返回第一次的结果、要么才真正扣款；不支持就先按 orderId 查网关这笔的状态再决定",
+      "tier": "great",
+      "why": "把「不知道」变成可重试的幂等调用或可查询的事实。"
+     },
+     {
+      "text": "重启后默认没扣，再扣一次",
+      "tier": "bad",
+      "why": "灰色地带里默认重做，就是重复扣款。"
+     },
+     {
+      "text": "重启后默认扣了，直接往下走",
+      "tier": "good",
+      "why": "可能没扣就发了货，平台白送商品。"
+     }
+    ],
+    "after": {
+     "set": {
+      "wf": {
+       "sub": "扣款带幂等键 orderId"
+      }
+     }
+    },
+    "note": "灰色地带靠幂等键或按 orderId 查询网关状态解决。"
+   }
+  },
+  "pmsp-06": {
+   "title": "崩溃后，同一单既发货又退款",
+   "bad": [
+    "stock"
+   ],
+   "badWhy": "对：workflow 代码里直接查了库存，这不是 activity，不记进 history。崩溃后新 worker 重放时会重新查一次：第一次 qty>0 走了 shipOrder，重放时 qty=0 走进 refundPayment，决策和历史不一致，于是既发货又退款（或引擎报非确定性错误卡住）。",
+   "alt": {
+    "wf": "编排的结构没错，错在它在 workflow 里直接碰了数据库。",
+    "hist": "history 忠实记录了第一次的结果。",
+    "ship": "shipOrder 是 activity，结果在 history 里。"
+   },
+   "nodes": [
+    {
+     "id": "hist",
+     "t": "db",
+     "label": "history",
+     "sub": "记着：已 shipOrder",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "wf",
+     "t": "worker",
+     "label": "orderWorkflow",
+     "sub": "崩溃后重放",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "stock",
+     "t": "db",
+     "label": "stock 表",
+     "sub": "workflow 里直接 SELECT",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "重放时 qty 已经变了。"
+     }
+    },
+    {
+     "id": "ship",
+     "t": "api",
+     "label": "shipOrder",
+     "sub": "activity",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "ref",
+     "t": "api",
+     "label": "refundPayment",
+     "sub": "activity",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "hist",
+     "b": "wf",
+     "lab": "重放",
+     "hot": true
+    },
+    {
+     "a": "wf",
+     "b": "stock",
+     "lab": "重放时又查一次",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "wf",
+     "b": "ship",
+     "lab": "第一次：qty>0"
+    },
+    {
+     "a": "wf",
+     "b": "ref",
+     "lab": "重放：qty=0",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "查库存包成 activity",
+    "set": {
+     "stock": {
+      "sub": "经 checkStock activity",
+      "info": {
+       "why": "结果记进 history，重放时永远拿到第一次的值。"
+      }
+     },
+     "wf": {
+      "sub": "只有确定性编排"
+     },
+     "ship": {
+      "sub": "幂等"
+     },
+     "ref": {
+      "sub": "幂等"
+     }
+    },
+    "eset": {
+     "wf>stock": {
+      "lab": "checkStock activity",
+      "bad": false
+     },
+     "wf>ref": {
+      "lab": "只有缺货才退",
+      "bad": false,
+      "hot": false
+     }
+    },
+    "note": "workflow 代码必须确定：查库存放进 activity，结果入 history；shipOrder、refundPayment 本身也要幂等，因为崩溃的灰色地带会重试。"
+   },
+   "follow": {
+    "ask": "workflow 里能不能用 Date.now() 判断是否超时？为什么？",
+    "over": [
+     "wf"
+    ],
+    "overLab": "时间",
+    "opts": [
+     {
+      "text": "读机器时钟的原生 Date.now() 是非确定性的，重放会得到不同值；要用 SDK 的确定性时间（Temporal TS SDK 在 workflow 沙箱里把 Date 换成重放安全的 workflow 时间），超时用 workflow timer / sleep / condition(timeout)",
+      "tier": "great",
+      "why": "理解规则（重放必须得到同样的值），也知道 SDK 提供的安全替代。"
+     },
+     {
+      "text": "可以，时间只是读一下，不影响",
+      "tier": "bad",
+      "why": "重放时间不同，超时分支就可能走得不一样。"
+     },
+     {
+      "text": "超时放进 activity 里判断",
+      "tier": "good",
+      "why": "能确定，但超时等待用 workflow timer 更自然，不必为它占一个 activity。"
+     }
+    ],
+    "after": {
+     "set": {
+      "wf": {
+       "sub": "超时用 workflow timer"
+      }
+     }
+    },
+    "note": "时间要用 SDK 的确定性时间，超时用 workflow timer。"
+   }
+  }
+ }
+}

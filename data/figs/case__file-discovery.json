@@ -1,0 +1,583 @@
+{
+ "chapter": "case__file-discovery",
+ "q": {
+  "rvfd-01": {
+   "title": "桶里每天多 200 万个文件",
+   "hint": "管道要知道哪些是新文件、哪些处理过。点桶看它有多大；答完题会补上发现新文件的那几个组件。",
+   "nodes": [
+    {"id": "src", "t": "client", "label": "各数据源", "sub": "每天 200 万个文件", "x": 0, "y": 1,
+     "info": {"why": "几十个上游系统往同一个桶里丢文件。", "num": "200 万 ÷ 86,400 ≈ 23 个/秒，高峰约 10 倍。"}},
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "保留 90 天", "x": 1, "y": 1,
+     "info": {"why": "所有原始文件的落地点。", "num": "90 天 × 200 万 ≈ 1.8 亿个对象，每个约 5 MB。", "cap": "list 每次最多 1,000 个、约 100 ms；整桶列一遍要约 18 万次调用。"}},
+    {"id": "job", "t": "worker", "label": "处理管道", "sub": "新文件 = ?", "x": 3, "y": 1,
+     "info": {"why": "读文件、校验、写到目标表。", "trap": "它怎么知道哪些文件是新的、哪些已经处理过？"}},
+    {"id": "tgt", "t": "db", "label": "目标表", "sub": "BigQuery", "x": 4, "y": 2,
+     "info": {"why": "下游查询和训练读这里。", "trap": "同一个文件写两遍，数据就重复。"}}
+   ],
+   "edges": [
+    {"a": "src", "b": "gcs", "lab": "上传 · 平均 23/s", "hot": true, "info": "高峰约 230 个/秒。"},
+    {"a": "gcs", "b": "job", "lab": "怎么发现新文件？", "hot": true, "dash": true, "info": "这一跳就是这道题要选的方案。"},
+    {"a": "job", "b": "tgt", "lab": "写出", "hot": true}
+   ],
+   "after": {
+    "title": "事件通知 + 账本 + 每日对账",
+    "add": [
+     {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "OBJECT_FINALIZE", "x": 2, "y": 0,
+      "info": {"why": "文件写完就发一条消息，带 bucket、对象名、generation，不用扫目录。", "trap": "至少一次投递：会重复，也可能因为保留期过了、配置被改而丢。"}},
+     {"id": "led", "t": "db", "label": "账本", "sub": "(对象名, generation)", "x": 4, "y": 0,
+      "info": {"why": "记录每个文件版本的处理状态，重复通知查一下就跳过。", "num": "每天 200 万行，每行约 200 B。"}},
+     {"id": "rec", "t": "worker", "label": "每日对账", "sub": "按日期前缀 list", "x": 2, "y": 2,
+      "info": {"why": "兜住漏掉的通知：列今天的前缀，和账本做差集，补处理。", "cap": "今天 200 万个对象 ≈ 2,000 次 list，几分钟、几分钱。"}}
+    ],
+    "drop": ["gcs>job"],
+    "addE": [
+     {"a": "gcs", "b": "ps", "lab": "FINALIZE · 约 1 s", "hot": true},
+     {"a": "ps", "b": "job", "lab": "至少一次投递", "hot": true},
+     {"a": "job", "b": "led", "lab": "查账 / 记账", "hot": true, "info": "处理前查 (对象名, generation)，处理完标记完成。"},
+     {"a": "rec", "b": "gcs", "lab": "每天列今天前缀"},
+     {"a": "rec", "b": "led", "lab": "差集补漏"}
+    ],
+    "set": {"job": {"sub": "幂等消费"}},
+    "eset": {"job>tgt": {"lab": "幂等写入"}},
+    "walk": [
+     {"at": "src", "ms": 0, "note": "上游写完一个 5 MB 的文件"},
+     {"at": "gcs", "ms": 200, "note": "上传完成，对象可见"},
+     {"at": "ps", "ms": 1000, "note": "GCS 发 OBJECT_FINALIZE 通知，约 1 秒内到 Pub/Sub"},
+     {"at": "job", "ms": 50, "note": "消费者拉到消息"},
+     {"at": "led", "ms": 5, "note": "查账本：这个 (对象名, generation) 没处理过"},
+     {"at": "tgt", "ms": 2000, "note": "读文件、校验、幂等写入，约 2 秒；回头在账本标完成再 ack"}
+    ],
+    "note": "通知做主路径（近实时、只碰新文件），账本 + 幂等兜住重复通知，每日按前缀对账兜住漏通知。"
+   },
+   "follow": {
+    "ask": "生产方一次上传 100 个 part 文件组成一个数据集，你在第 37 个文件到达时就开始处理，有什么问题？",
+    "over": ["job"],
+    "overLab": "半批",
+    "opts": [
+     {"text": "下游会读到只有 37% 的数据集；跟生产方约定最后写一个 manifest（文件清单 + 行数 + 校验和），只对 manifest 触发，核对齐了才处理", "tier": "great", "why": "逐文件通知不知道一共有几个文件，只有生产方能说「这批齐了」；manifest 的行数还能用来做处理后的对账。"},
+     {"text": "等 5 分钟没有新文件到达，就认为这批传完了", "tier": "bad", "why": "上游卡一下、重试一下就超过 5 分钟，半批数据照样被当成整批。"},
+     {"text": "约定每批固定 100 个文件，数到 100 个再处理", "tier": "good", "why": "能用，但文件数一变就出错，也校验不了每个文件是否完整。"}
+    ],
+    "after": {
+     "add": [{"id": "man", "t": "blob", "label": "manifest", "sub": "清单 · 行数 · 校验和", "x": 0, "y": 2,
+              "info": {"why": "生产方最后写，表示这批齐了。"}}],
+     "addE": [{"a": "src", "b": "man", "lab": "最后写"}],
+     "set": {"job": {"sub": "只认 manifest 触发"}}
+    },
+    "note": "多文件数据集靠 manifest 宣告完成：只有 manifest 的通知触发处理，文件数、大小、校验和对上才开始。"
+   }
+  },
+  "rvfd-02": {
+   "title": "每 5 分钟列一遍整个桶",
+   "hint": "图上的问号是你要算的数：列一遍要多少次调用、多久、一天多少钱。答完题会填上。",
+   "nodes": [
+    {"id": "cron", "t": "worker", "label": "定时 list 任务", "sub": "每 5 分钟一次", "x": 0, "y": 1,
+     "info": {"why": "列出桶里所有对象，和「已处理」表做差集。", "trap": "串行翻页，下一页要等上一页的 token。"}},
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "约 1.8 亿对象", "x": 2, "y": 1,
+     "info": {"why": "保留 90 天，每天新增 200 万个。", "cap": "每次 list 最多返回 1,000 个，约 100 ms。", "num": "list 属于 Class A 操作，约 $0.005 / 1,000 次。"}},
+    {"id": "done", "t": "db", "label": "已处理表", "sub": "做差集", "x": 4, "y": 1,
+     "info": {"why": "记录哪些对象处理过。"}},
+    {"id": "bill", "t": "counter", "label": "GCS 账单", "sub": "每天 $ ?", "x": 2, "y": 2.4,
+     "info": {"why": "每次 list 都要钱。"}}
+   ],
+   "edges": [
+    {"a": "cron", "b": "gcs", "lab": "list ? 次 · 串行 ? 小时", "hot": true, "info": "每次 100 ms，一页 1,000 个。"},
+    {"a": "cron", "b": "done", "lab": "比对新文件", "info": "差集出来的才是新文件。"},
+    {"a": "gcs", "b": "bill", "lab": "每天 288 轮", "dash": true}
+   ],
+   "after": {
+    "title": "全桶扫不完：改成事件 + 按前缀对账",
+    "set": {
+     "cron": {"label": "每日对账", "sub": "只列今天的前缀"},
+     "gcs": {"sub": "按 dt= 日期前缀组织"},
+     "bill": {"sub": "全扫约 $260/天"}
+    },
+    "eset": {
+     "cron>gcs": {"lab": "全桶 18 万次 ≈ 5 小时", "bad": true, "info": "1.8 亿 ÷ 1,000 = 18 万次 × 0.1 s = 1.8 万秒 ≈ 5 小时；每 5 分钟一轮根本列不完。只列今天：2,000 次 ≈ 200 秒，按前缀并行还能再快一个量级。"},
+     "gcs>bill": {"lab": "18 万次 ≈ $0.9/轮", "info": "× 288 轮/天 ≈ $260/天，而且全是重复劳动。"}
+    },
+    "add": [
+     {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "主路径 · 新文件通知", "x": 4, "y": 0,
+      "info": {"why": "新文件写完就通知，不用扫目录。"}}
+    ],
+    "addE": [{"a": "gcs", "b": "ps", "lab": "OBJECT_FINALIZE", "hot": true}],
+    "note": "18 万次 × 100 ms ≈ 5 小时、每天约 $260：全桶轮询不可行。主路径用事件通知，列目录只做每天一次、只列今天前缀的对账（约 2,000 次）。"
+   },
+   "follow": {
+    "ask": "如果目录结构不是按日期分的，而是按 source/随机ID，你怎么办？",
+    "over": ["gcs"],
+    "overLab": "没日期",
+    "opts": [
+     {"text": "主路径照样靠事件通知，不依赖目录结构；对账改用 GCS 每天生成的对象清单报告（Storage Insights inventory）和账本做差集", "tier": "great", "why": "清单报告由 GCS 后台生成一份全量列表，不用自己翻 18 万页；能和上游商量改成 dt= 前缀更好。"},
+     {"text": "按 source 前缀并行把全桶列一遍", "tier": "good", "why": "能把 5 小时压下来，但每次还是全量 1.8 亿个，钱和时间都花在旧文件上。"},
+     {"text": "继续每 5 分钟全桶列，机器加多点", "tier": "bad", "why": "翻页是串行的，加机器也快不了；一天还是几百美元白花。"}
+    ],
+    "after": {
+     "set": {"cron": {"sub": "读每日清单报告"}},
+     "eset": {"cron>gcs": {"lab": "读 inventory 报告", "bad": false}}
+    },
+    "note": "目录不按日期分：主路径靠通知不受影响，对账改读 GCS 每天产出的对象清单，和账本做差集。"
+   }
+  },
+  "rvfd-03": {
+   "title": "通知进 Pub/Sub，消费者读文件",
+   "hint": "图上的问号是你要算的：高峰多少条通知、要几台消费者。再点开 Pub/Sub 看那个默认配置。",
+   "nodes": [
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "每天 200 万 × 5 MB", "x": 0, "y": 1,
+     "info": {"why": "每个文件写完发一条 OBJECT_FINALIZE。", "num": "高峰到达速率是平均的 10 倍。"}},
+    {"id": "ps", "t": "queue", "label": "Pub/Sub 订阅", "sub": "ack deadline 10 s", "x": 2, "y": 1,
+     "info": {"why": "缓冲通知，消费者拉取。", "cap": "每秒几十万条也扛得住，这里的量对它很小。", "trap": "默认 ack deadline 只有 10 秒，超时没 ack 就重新投递。"}},
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "50 MB/s/台", "n": "× ?", "x": 3, "y": 0,
+     "info": {"why": "读文件、校验、写出。", "cap": "单实例约 50 MB/s。", "trap": "大文件偶尔要处理 2–3 分钟。"}},
+    {"id": "tgt", "t": "db", "label": "目标表", "x": 4, "y": 1,
+     "info": {"why": "写出结果。"}}
+   ],
+   "edges": [
+    {"a": "gcs", "b": "ps", "lab": "高峰 ? 条/s", "hot": true},
+    {"a": "ps", "b": "con", "lab": "高峰 ? GB/s", "hot": true, "info": "瓶颈在字节还是在消息数？"},
+    {"a": "con", "b": "tgt", "lab": "处理完写出", "hot": true}
+   ],
+   "walk": [
+    {"at": "gcs", "ms": 0, "note": "一个大文件写完"},
+    {"at": "ps", "ms": 1000, "note": "通知到 Pub/Sub"},
+    {"at": "con", "ms": 50, "note": "消费者拉到消息，开始处理"},
+    {"at": "tgt", "ms": 150000, "note": "大文件处理了约 150 秒才写完——这期间 10 秒的 deadline 早就过了"}
+   ],
+   "after": {
+    "title": "算出来：瓶颈在字节；deadline 要续租",
+    "set": {
+     "con": {"n": "×30–40", "sub": "高峰约 23 台 + 余量", "info": {"why": "1.15 GB/s ÷ 50 MB/s ≈ 23 台，留余量 30–40 台，平时自动缩到几台。", "cap": "单实例约 50 MB/s。", "trap": "处理完再 ack；收到就 ack 的话崩溃就丢文件。"}},
+     "ps": {"sub": "自动续租 · ≤600 s", "info": {"why": "客户端库自动延长租约（lease extension），或把 deadline 调大到最多 600 秒。", "trap": "10 秒 deadline 下，处理 2–3 分钟的消息会被重投好几次，多个消费者重复处理同一个文件。"}}
+    },
+    "eset": {
+     "gcs>ps": {"lab": "平均 23/s · 高峰 230/s", "info": "200 万 ÷ 86,400 ≈ 23 条/秒，× 10 ≈ 230 条/秒，对 Pub/Sub 来说很小。"},
+     "ps>con": {"lab": "高峰约 1.15 GB/s", "info": "230 × 5 MB ≈ 1.15 GB/s：瓶颈是字节吞吐，不是消息数。"},
+     "con>tgt": {"lab": "幂等写出后再 ack"}
+    },
+    "walk": [
+     {"at": "gcs", "ms": 0, "note": "一个大文件写完"},
+     {"at": "ps", "ms": 1000, "note": "通知到 Pub/Sub"},
+     {"at": "con", "ms": 50, "note": "消费者拉到消息，客户端库在处理期间不断续租"},
+     {"at": "tgt", "ms": 150000, "note": "约 150 秒处理完、幂等写出"},
+     {"at": "ps", "ms": 20, "note": "写完才 ack，消息只被处理一次（偶尔重投也靠幂等兜住）"}
+    ],
+    "note": "平均 23 条/秒、高峰约 230 条/秒；高峰 1.15 GB/s ÷ 50 MB/s ≈ 23 台（留余量 30–40）；deadline 改成自动续租，处理完才 ack，处理幂等。"
+   },
+   "follow": {
+    "ask": "消费者处理失败的消息无限重投，把队列堵住了，你怎么设计？",
+    "over": ["ps"],
+    "overLab": "毒消息",
+    "opts": [
+     {"text": "订阅配死信主题：最多重试 5 次（指数退避），之后转进 DLQ 并告警，修好后再从 DLQ 重放", "tier": "great", "why": "坏消息不再占着消费者反复失败，正常文件照常流动；DLQ 里的东西有人看、能补。"},
+     {"text": "失败就直接 ack 丢掉，记一条日志", "tier": "bad", "why": "文件永远不会被处理，日志也没人看，相当于悄悄丢数据。"},
+     {"text": "加更多消费者实例", "tier": "good", "why": "能让正常消息多流过一点，但坏消息还是无限重投，浪费照旧。"}
+    ],
+    "after": {
+     "add": [{"id": "dlq", "t": "queue", "label": "死信主题", "sub": "重试 5 次后进来", "x": 2, "y": 2.4,
+              "info": {"why": "收留反复失败的消息，告警后人工修复再重放。"}}],
+     "addE": [{"a": "ps", "b": "dlq", "lab": "第 5 次失败", "dash": true}]
+    },
+    "note": "死信主题 + 有上限的退避重试：坏消息隔离出去并告警，不再堵住正常文件。"
+   }
+  },
+  "rvfd-04": {
+   "title": "收到通知就 append",
+   "hint": "先在图上点出导致重复的组件，再写答案。",
+   "bad": ["con"],
+   "badWhy": "对：消费者收到通知就直接 append，没有账本也不幂等。Pub/Sub 至少一次投递会让同一条通知来两次；上游覆盖同名文件又会产生新 generation 的通知——旧版本的行留在表里，新版本再追加一遍。",
+   "alt": {
+    "ps": "Pub/Sub 至少一次投递是它的设计，不是 bug。问题是谁没准备好接住重复？",
+    "up": "上游重试覆盖是常见行为，不能指望它不发生。",
+    "gcs": "覆盖同名对象产生新 generation 是正常的，正好可以拿来区分版本。谁没用它？",
+    "tgt": "目标表只是照着收到的写。决定「直接 append」的是谁？"
+   },
+   "nodes": [
+    {"id": "up", "t": "client", "label": "上游", "sub": "重试会覆盖同名", "x": 0, "y": 1,
+     "info": {"why": "上传失败或超时会重传同一个文件名。"}},
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "gen 1 → gen 2", "x": 1, "y": 0,
+     "info": {"why": "同名覆盖会生成一个新的 generation。", "trap": "每个 generation 都会发一条 OBJECT_FINALIZE。"}},
+    {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "通知", "x": 2, "y": 1,
+     "info": {"why": "把通知交给消费者。", "cap": "投递语义：至少一次。"}},
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "收到就 append", "x": 3, "y": 0,
+     "info": {"why": "读文件，把每一行追加进目标表，处理完 ack。", "trap": "不记录处理过什么，也不看 generation。"}},
+    {"id": "tgt", "t": "db", "label": "目标表", "sub": "只追加", "x": 4, "y": 1,
+     "info": {"why": "下游直接读这里。"}}
+   ],
+   "edges": [
+    {"a": "up", "b": "gcs", "lab": "同名再传一次", "hot": true},
+    {"a": "gcs", "b": "ps", "lab": "FINALIZE ×2", "hot": true, "info": "gen 1 一条，gen 2 一条。"},
+    {"a": "ps", "b": "con", "lab": "还可能重投", "hot": true, "info": "处理完、ack 前崩溃，同一条再来一次。"},
+    {"a": "con", "b": "tgt", "lab": "append 了几遍？", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "按 (对象名, generation) 记账 + 按源文件替换",
+    "add": [
+     {"id": "led", "t": "db", "label": "账本", "sub": "(bucket, 对象, gen)", "x": 3, "y": 2,
+      "info": {"why": "处理前查、处理后记：同一个 generation 只处理一次。", "trap": "账本和目标表不在一个事务里，所以写入本身也要幂等。"}}
+    ],
+    "addE": [{"a": "con", "b": "led", "lab": "查账 / 记账", "hot": true}],
+    "set": {
+     "con": {"sub": "查账 + MERGE"},
+     "tgt": {"sub": "每行带 source_file, gen"}
+    },
+    "eset": {"con>tgt": {"lab": "按源文件替换旧 gen", "bad": false, "info": "先删这个对象旧 generation 的行，再写新的（或 MERGE），重复执行结果不变。"}},
+    "note": "账本按 (bucket, 对象名, generation) 去重；每行带 source_file 和 generation，同名新版本到达就替换旧版的行。"
+   },
+   "follow": {
+    "ask": "如果上游先删除再重新上传，你会收到哪些事件、按什么顺序？你的逻辑还对吗？",
+    "over": ["ps"],
+    "overLab": "乱序",
+    "opts": [
+     {"text": "会收到旧 gen 的 OBJECT_DELETE 和新 gen 的 OBJECT_FINALIZE，到达顺序不保证；按 generation 比大小，只让更大的 gen 生效，DELETE 只删同 gen 的行", "tier": "great", "why": "generation 单调递增，拿它判新旧不依赖到达顺序；晚到的旧 DELETE 删不掉新数据。"},
+     {"text": "按收到的顺序处理：先删后插，结果就对", "tier": "bad", "why": "顺序不保证：FINALIZE 先到、DELETE 后到，就会把刚写的新数据删掉。"},
+     {"text": "忽略所有 DELETE 事件", "tier": "good", "why": "不会误删，但上游真想撤回的数据就一直留在表里。"}
+    ],
+    "after": {"set": {"led": {"sub": "只认更大的 generation"}}},
+    "note": "删除 + 重传：DELETE 和 FINALIZE 可能乱序，按 generation 比大小判新旧，DELETE 只作用于同一个 generation。"
+   }
+  },
+  "rvfd-05": {
+   "title": "100 个 part 文件，第 37 个到了",
+   "hint": "每个文件都有一条通知，但没人告诉你一共有几个。答完题会补上判断「齐了」的那个东西。",
+   "nodes": [
+    {"id": "src", "t": "client", "label": "生产方", "sub": "1 批 = 100 个 part", "x": 0, "y": 1,
+     "info": {"why": "每天交一个数据集，传完要好几分钟。"}},
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "part-00000…", "x": 1, "y": 0,
+     "info": {"why": "每个 part 单独上传、单独可见。"}},
+    {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "每个文件一条", "x": 2, "y": 1,
+     "info": {"why": "逐文件通知。", "trap": "通知只说「这个文件到了」，不说「一共几个」。"}},
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "现在开始处理？", "x": 3, "y": 0,
+     "info": {"why": "要整批齐了才能处理。"}},
+    {"id": "tgt", "t": "db", "label": "下游数据集", "sub": "要整批", "x": 4, "y": 1,
+     "info": {"why": "下游需要完整的一天。", "trap": "半批数据被当成整批，报表和训练都错。"}}
+   ],
+   "edges": [
+    {"a": "src", "b": "gcs", "lab": "陆续上传 37/100", "hot": true},
+    {"a": "gcs", "b": "ps", "lab": "第 37 条通知", "hot": true},
+    {"a": "ps", "b": "con", "lab": "齐了吗？", "hot": true, "dash": true},
+    {"a": "con", "b": "tgt", "lab": "发布"}
+   ],
+   "after": {
+    "title": "manifest 到了、核对通过才处理",
+    "add": [
+     {"id": "man", "t": "blob", "label": "manifest", "sub": "清单 · 行数 · 校验和", "x": 1, "y": 2,
+      "info": {"why": "生产方最后写：这批所有文件名、每个文件的行数和校验和、数据集版本。", "trap": "manifest 必须最后写；写进数据约定（data contract）。"}}
+    ],
+    "addE": [
+     {"a": "src", "b": "man", "lab": "最后写", "hot": true},
+     {"a": "man", "b": "ps", "lab": "只有它触发", "hot": true}
+    ],
+    "set": {
+     "con": {"sub": "核对清单后处理"},
+     "ps": {"sub": "过滤：只认 manifest"}
+    },
+    "eset": {
+     "ps>con": {"lab": "manifest 通知", "dash": false},
+     "con>tgt": {"lab": "行数和 manifest 对账", "hot": true}
+    },
+    "note": "逐文件通知不知道总数；生产方最后写 manifest，管道只对它触发，文件数、大小、校验和核对通过才处理，处理后行数再对一次。"
+   },
+   "follow": {
+    "ask": "生产方说写 manifest 太麻烦，不愿意配合，你怎么办？",
+    "over": ["src"],
+    "overLab": "不配合",
+    "opts": [
+     {"text": "给他们一个上传 SDK / CLI，上传完自动生成 manifest；在那之前用他们调度系统的「作业完成」事件当完成信号，等不来就告警", "tier": "great", "why": "把麻烦从生产方身上拿走，完成信号仍然来自真正知道「齐了」的一方。"},
+     {"text": "那就等 5 分钟没有新文件就算齐", "tier": "bad", "why": "上游一卡顿就出半批数据，而且没人知道。"},
+     {"text": "约定固定的文件数，数够了就处理", "tier": "good", "why": "比猜时间好，但文件数一变就错，也校验不了单个文件完整性。"}
+    ],
+    "after": {"set": {"src": {"sub": "SDK 自动写 manifest"}}},
+    "note": "降低配合成本：上传 SDK 自动写 manifest；过渡期用上游调度的完成事件做信号，超时告警。"
+   }
+  },
+  "rvfd-06": {
+   "title": "迟到的文件",
+   "hint": "图上的问号是你要算的迟到量。点日分区看它多大，想想每来一个迟到文件就重建它要多少代价。",
+   "nodes": [
+    {"id": "late", "t": "client", "label": "迟到文件", "sub": "0.5% · 迟 1–48 h", "x": 0, "y": 1,
+     "info": {"why": "上游重试、补传、时钟问题导致晚到。", "num": "每天 200 万个文件，每个约 5 MB。"}},
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "按事件日期归分区", "x": 1.5, "y": 1,
+     "info": {"why": "迟到文件属于已经发布的那一天。"}},
+    {"id": "part", "t": "db", "label": "日分区", "sub": "约 10 TB · 已发布", "x": 3, "y": 1,
+     "info": {"why": "按事件日期分区，每天约 10 TB。", "trap": "已经有人在读这个分区了。"}},
+    {"id": "down", "t": "worker", "label": "下游聚合", "sub": "依赖这个分区", "x": 4, "y": 2.4,
+     "info": {"why": "报表、特征、训练集都从日分区算。"}}
+   ],
+   "edges": [
+    {"a": "late", "b": "con", "lab": "? 个/天 · ? GB", "hot": true},
+    {"a": "con", "b": "part", "lab": "每来一个就重建？", "hot": true, "dash": true, "info": "一次重建要重写 10 TB。"},
+    {"a": "part", "b": "down", "lab": "跟着重算？"}
+   ],
+   "after": {
+    "title": "增量补进分区 + 下游固定窗口重算",
+    "set": {
+     "con": {"sub": "照常记账 · 幂等"},
+     "part": {"sub": "版本号 +1 · 发事件"},
+     "down": {"sub": "迟到 6 h / 48 h 各重算"}
+    },
+    "eset": {
+     "late>con": {"lab": "约 1 万个 · 50 GB/天", "info": "200 万 × 0.5% = 1 万个 × 5 MB ≈ 50 GB/天。"},
+     "con>part": {"lab": "只处理那 50 GB", "dash": false, "info": "按文件幂等追加/替换到所属分区，不碰其余 10 TB；每来一个就重建是 1 万 × 10 TB，不可能。"},
+     "part>down": {"lab": "固定窗口批量重算"}
+    },
+    "add": [
+     {"id": "man", "t": "worker", "label": "人工流程", "sub": "迟到 > 48 h", "opt": true, "x": 1.5, "y": 2.4,
+      "info": {"why": "超过上限的文件不自动改历史，进人工审核。", "trap": "迟到率突然升高通常是上游出事，要告警。"}}
+    ],
+    "addE": [{"a": "con", "b": "man", "lab": "超过 48 h", "dash": true}],
+    "note": "每天约 1 万个、50 GB 迟到：只增量补进所属分区并升版本，下游在 6 h、48 h 两个固定点重算受影响分区，超过 48 h 走人工。"
+   },
+   "follow": {
+    "ask": "下游训练任务已经用旧版本训练了一个模型，迟到数据补进来后怎么办？",
+    "over": ["down"],
+    "overLab": "旧版本",
+    "opts": [
+     {"text": "训练任务记录它用的每个分区版本（数据血缘）；补进来的量超过阈值（比如该分区 1%）才触发重训或评估差异，否则下一次定期训练自然带上", "tier": "great", "why": "能说清楚模型用了哪版数据，也不会为 0.5% 的变化每天重训。"},
+     {"text": "每次分区版本变了就立刻重训", "tier": "bad", "why": "每天都有迟到文件，等于天天重训，算力浪费还让模型版本乱跳。"},
+     {"text": "不管它，模型反正会过期", "tier": "good", "why": "多数时候影响很小，但说不清模型用了哪版数据，出问题没法追溯。"}
+    ],
+    "after": {"set": {"down": {"sub": "记录训练用的分区版本"}}},
+    "note": "记录数据血缘（训练用了哪个分区版本），变化超过阈值才重训，平时让下一次定期训练带上。"
+   }
+  },
+  "rvfd-07": {
+   "title": "有了通知，还要每天对账？",
+   "hint": "主路径已经是事件通知了。点每个组件想想：文件在桶里，却永远没被处理，可能出在哪？",
+   "nodes": [
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "每天 200 万个", "x": 0, "y": 1,
+     "info": {"why": "文件的真相来源。"}},
+    {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "通知订阅", "x": 1.5, "y": 0,
+     "info": {"why": "新文件通知。"}},
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "处理完 ack", "x": 3, "y": 0,
+     "info": {"why": "读文件、写出、记账。"}},
+    {"id": "led", "t": "db", "label": "账本", "sub": "处理状态", "x": 4, "y": 1,
+     "info": {"why": "记录哪些文件处理完了。"}},
+    {"id": "rec", "t": "worker", "label": "每日对账", "sub": "为什么还要？", "x": 2, "y": 2.4,
+     "info": {"why": "每天列一次目录，和账本比。"}}
+   ],
+   "edges": [
+    {"a": "gcs", "b": "ps", "lab": "FINALIZE", "hot": true},
+    {"a": "ps", "b": "con", "lab": "至少一次", "hot": true},
+    {"a": "con", "b": "led", "lab": "标记完成", "hot": true},
+    {"a": "rec", "b": "gcs", "lab": "list ?", "dash": true},
+    {"a": "rec", "b": "led", "lab": "差集 ?", "dash": true}
+   ],
+   "after": {
+    "title": "通知会漏的三个地方",
+    "set": {
+     "ps": {"sub": "保留 7 天，过期就丢", "info": {"why": "新文件通知。", "trap": "消费者停太久超过保留期（默认 7 天），消息直接没了。"}},
+     "gcs": {"sub": "通知配置可能被改/删", "info": {"why": "文件的真相来源。", "trap": "有人改了桶的通知配置、订阅被误删：文件照样进来，但没有任何通知。"}},
+     "con": {"sub": "ack 了但没写成功", "info": {"why": "读文件、写出、记账。", "trap": "bug 导致先 ack 后失败，消息没了，文件也没处理。"}},
+     "rec": {"sub": "只列今天的前缀", "info": {"why": "和账本做差集，补处理漏网文件。", "cap": "200 万个对象 ≈ 2,000 次 list，几分钟、几分钱。", "num": "漏网数量本身是告警指标。"}}
+    },
+    "eset": {
+     "gcs>ps": {"bad": true, "lab": "配置被改 → 没通知"},
+     "ps>con": {"bad": true, "lab": "超保留期 → 丢"},
+     "rec>gcs": {"lab": "2,000 次 · 几分钱", "dash": false},
+     "rec>led": {"lab": "差集 → 补处理", "dash": false, "hot": true}
+    },
+    "note": "通知会因为超过保留期、配置被改、消费者误 ack 而漏；每天按前缀列一次（约 2,000 次调用、几分钱）和账本比，保证桶里有的一定处理过。"
+   },
+   "follow": {
+    "ask": "对账发现每天都有几十个文件漏掉，你怎么查原因？",
+    "over": ["rec"],
+    "overLab": "天天漏",
+    "opts": [
+     {"text": "把漏网文件按数据源、上传时间、大小分组，再查消费者日志里有没有收到过它的通知：没收到查通知配置和订阅积压，收到了就查 ack 前的写入路径", "tier": "great", "why": "先分清「通知没来」还是「来了没处理成」，两边的原因完全不同，分组能看出是否集中在某个源或某个时段。"},
+     {"text": "反正对账会补，不用查", "tier": "bad", "why": "每天稳定漏几十个说明有系统性 bug，而且补处理的延迟是一整天。"},
+     {"text": "把对账频率提到每小时一次", "tier": "good", "why": "能缩短延迟，但没解决根因。"}
+    ],
+    "after": {"set": {"rec": {"sub": "漏网数按源告警"}}},
+    "note": "按源/时间分组漏网文件，对照消费者日志判断是「通知没来」还是「来了没写成」，再分别查配置和写入路径。"
+   }
+  },
+  "rvfd-08": {
+   "title": "同一个文件覆盖了一次",
+   "hint": "上游先传 gen 1，再覆盖成 gen 2。两条通知会怎么到消费者手里？答完题会标在图上。",
+   "nodes": [
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "a.parquet gen1→gen2", "x": 0, "y": 1,
+     "info": {"why": "覆盖同名对象会产生新的 generation。"}},
+    {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "投递语义 = ?", "x": 2, "y": 1,
+     "info": {"why": "把对象通知交给订阅者。"}},
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "怎么判新旧？", "x": 3, "y": 0,
+     "info": {"why": "处理文件、写出。"}},
+    {"id": "led", "t": "db", "label": "账本", "x": 4, "y": 1.5,
+     "info": {"why": "记录处理状态。"}}
+   ],
+   "edges": [
+    {"a": "gcs", "b": "ps", "lab": "通知 gen1、gen2", "hot": true},
+    {"a": "ps", "b": "con", "lab": "到几次？什么顺序？", "hot": true},
+    {"a": "con", "b": "led", "lab": "记账"}
+   ],
+   "after": {
+    "title": "至少一次、可能重复、不保证顺序",
+    "set": {
+     "ps": {"sub": "至少一次 · 无序"},
+     "con": {"sub": "按 generation 比大小"},
+     "led": {"sub": "(对象名, gen) 幂等"}
+    },
+    "eset": {
+     "ps>con": {"lab": "gen2 先到 · gen1 来两次", "info": "完全可能：新版本先到，旧版本晚到还重复一次。"},
+     "con>led": {"lab": "旧 gen 晚到就跳过"}
+    },
+    "note": "通知至少一次、可能重复、无顺序保证：消费者必须幂等，按 (对象名, generation) 记账，用 generation 大小判新旧而不是到达顺序。"
+   }
+  },
+  "rvfd-09": {
+   "title": "账本放哪",
+   "hint": "图上的问号是你要估的：一年多大、每秒多少次写、放进哪种库。",
+   "nodes": [
+    {"id": "con", "t": "worker", "label": "消费者", "sub": "每文件写 2 次", "n": "×N", "x": 0, "y": 1,
+     "info": {"why": "开始处理写一次，完成再写一次。", "num": "每天 200 万个文件，高峰是平均的 10 倍。"}},
+    {"id": "led", "t": "db", "label": "账本", "sub": "? GB · 放哪？", "x": 2, "y": 1,
+     "info": {"why": "按 (对象名, generation) 单行查、单行更新。", "num": "每条约 200 B（对象名、generation、大小、校验和、状态、时间戳），保留一年。"}},
+    {"id": "tgt", "t": "db", "label": "目标表", "sub": "BigQuery", "x": 4, "y": 0,
+     "info": {"why": "处理结果写到这里。"}}
+   ],
+   "edges": [
+    {"a": "con", "b": "led", "lab": "平均 ?/s · 高峰 ?/s", "hot": true, "info": "每次都是按主键的点写。"},
+    {"a": "con", "b": "tgt", "lab": "写结果"}
+   ],
+   "after": {
+    "title": "OLTP 账本 + 定期导出分析",
+    "set": {
+     "led": {"label": "Cloud SQL 账本", "sub": "约 146 GB · 按月分区", "info": {"why": "每秒几百次点读点写，典型 OLTP；按主键 (bucket, 对象名, generation)。", "num": "200 万 × 365 ≈ 7.3 亿行 × 200 B ≈ 146 GB。", "cap": "Postgres 单实例每秒几千次点写，460/s 很轻松；要更高可用或更大规模再换 Spanner / Bigtable。", "trap": "别放 BigQuery：DML 是作业级、每次几秒，同表并发 DML 有限，几百次/秒的单行 UPDATE 跑不动。"}}
+    },
+    "eset": {"con>led": {"lab": "平均 46/s · 高峰 460/s", "info": "200 万 × 2 次 ÷ 86,400 ≈ 46 次/秒，高峰 × 10 ≈ 460 次/秒。"}},
+    "add": [
+     {"id": "bq", "t": "db", "label": "BigQuery", "sub": "每天导出一份", "x": 4, "y": 2,
+      "info": {"why": "分析、对账报表用；从账本定期导出，不在它上面做单行更新。"}}
+    ],
+    "addE": [{"a": "led", "b": "bq", "lab": "每天导出", "dash": true}],
+    "note": "一年约 7.3 亿行、146 GB；写入平均约 46/s、高峰约 460/s：放 Postgres/Cloud SQL（按月分区），BigQuery 只接每日导出做分析。"
+   },
+   "follow": {
+    "ask": "账本和目标表不在一个事务里：文件写成功了，但更新账本失败了，会怎样？",
+    "over": ["led"],
+    "overLab": "没记上",
+    "opts": [
+     {"text": "账本没标完成，消息不 ack，文件会被重新处理一遍；所以目标表写入必须幂等（按 source_file + generation MERGE / 替换），重做只是浪费不会重复", "tier": "great", "why": "两边做不成一个事务，就让「重做一遍」变得安全：先写目标、再记账、最后 ack。"},
+     {"text": "没关系，账本失败的概率很低", "tier": "bad", "why": "一天 200 万个文件，低概率也天天发生；append 的话就会写出重复数据。"},
+     {"text": "用分布式事务（两阶段提交）把账本和 BigQuery 绑在一起", "tier": "good", "why": "思路对但做不到：BigQuery 不参与 XA 事务，复杂度也高。"}
+    ],
+    "after": {
+     "set": {"tgt": {"sub": "MERGE by source_file, gen"}},
+     "eset": {"con>tgt": {"lab": "先写目标（幂等）", "hot": true}}
+    },
+    "note": "跨两个存储做不成事务：顺序是先幂等写目标、再记账、最后 ack，失败就整体重做，结果不变。"
+   }
+  },
+  "rvfd-10": {
+   "title": "「只要匹配就会被处理？」",
+   "hint": "现在的设计只有一个 glob。点组件看看什么东西都能混进来；答完题会补上完整设计。",
+   "nodes": [
+    {"id": "src", "t": "client", "label": "注册过的源", "sub": "正常数据", "x": 0, "y": 0,
+     "info": {"why": "约定好格式的上游。"}},
+    {"id": "junk", "t": "client", "label": "任何人", "sub": "临时文件 · 错格式", "x": 0, "y": 2,
+     "info": {"why": "测试脚本、手动上传、写了一半的临时文件。", "trap": "只要文件名匹配 glob，也会被处理。"}},
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "x": 1.5, "y": 1,
+     "info": {"why": "所有文件都落在这里。"}},
+    {"id": "job", "t": "worker", "label": "处理作业", "sub": "glob **/*.parquet", "x": 3, "y": 1,
+     "info": {"why": "每次运行读匹配到的所有文件。", "trap": "不知道哪些处理过、也不知道一批齐没齐。"}},
+    {"id": "tgt", "t": "db", "label": "目标表", "x": 4, "y": 0,
+     "info": {"why": "下游读这里。"}}
+   ],
+   "edges": [
+    {"a": "src", "b": "gcs", "lab": "上传"},
+    {"a": "junk", "b": "gcs", "lab": "也能上传", "dash": true},
+    {"a": "gcs", "b": "job", "lab": "匹配到的全读", "hot": true},
+    {"a": "job", "b": "tgt", "lab": "写出", "hot": true}
+   ],
+   "after": {
+    "title": "注册表 + 通知账本 + manifest + 隔离区",
+    "add": [
+     {"id": "reg", "t": "db", "label": "数据源注册表", "sub": "前缀 · schema · 负责人", "x": 3, "y": 2.4,
+      "info": {"why": "只处理登记过的前缀；schema 和负责人都在这里，告警发给对应的人。"}},
+     {"id": "ps", "t": "queue", "label": "Pub/Sub", "sub": "通知 + 账本 + 幂等", "x": 2, "y": 0,
+      "info": {"why": "事件通知发现新文件，账本按 (对象名, generation) 记状态。"}},
+     {"id": "qua", "t": "blob", "label": "quarantine", "sub": "校验不过的文件", "x": 4, "y": 1.5,
+      "info": {"why": "坏文件隔离并告警，不阻塞其它数据。"}}
+    ],
+    "drop": ["gcs>job"],
+    "addE": [
+     {"a": "gcs", "b": "ps", "lab": "FINALIZE", "hot": true},
+     {"a": "ps", "b": "job", "lab": "新文件 / manifest", "hot": true},
+     {"a": "job", "b": "reg", "lab": "前缀白名单 + schema"},
+     {"a": "job", "b": "qua", "lab": "校验失败", "dash": true}
+    ],
+    "set": {
+     "job": {"sub": "注册 · 幂等 · 等 manifest"},
+     "junk": {"sub": "前缀没注册 → 忽略"}
+    },
+    "note": "四个机制：只处理注册过的前缀 + schema 校验；事件通知 + 账本 + 幂等；多文件数据集等 manifest；坏文件进 quarantine 并告警给负责人。"
+   },
+   "follow": {
+    "ask": "新数据源接入要改你的注册表，这会不会让你们团队变成瓶颈？",
+    "over": ["reg"],
+    "overLab": "瓶颈",
+    "opts": [
+     {"text": "注册表做成自助：数据源用一份 YAML 往配置仓库提 PR，CI 自动校验前缀、schema、负责人，合并即生效；我们只维护规则", "tier": "great", "why": "接入不用等人排期，规则靠 CI 强制执行，团队从「审每一条」变成「维护校验器」。"},
+     {"text": "去掉注册表，恢复 glob", "tier": "bad", "why": "又回到什么都处理、出错找不到负责人的状态。"},
+     {"text": "每周固定一个时段集中处理接入申请", "tier": "good", "why": "可控，但接入最多等一周，团队仍然是瓶颈。"}
+    ],
+    "after": {"set": {"reg": {"sub": "自助 PR + CI 校验"}}},
+    "note": "注册表自助化：PR + CI 自动校验，合并即生效，团队只维护规则。"
+   }
+  },
+  "rvfd-11": {
+   "title": "要等文件大小 5 分钟不变吗",
+   "hint": "上面一条是 GCS，下面一条是 Linux / NFS 投递目录。两边都在「等大小稳定」——哪边真的需要？",
+   "nodes": [
+    {"id": "p1", "t": "client", "label": "生产方 A", "sub": "上传对象", "x": 0, "y": 0},
+    {"id": "gcs", "t": "blob", "label": "GCS 桶", "sub": "对象存储", "x": 2, "y": 0,
+     "info": {"why": "上传对象。"}},
+    {"id": "c1", "t": "worker", "label": "读取任务 A", "sub": "等 5 分钟不变？", "x": 4, "y": 0,
+     "info": {"why": "读新文件。", "trap": "每个文件都多等 5 分钟。"}},
+    {"id": "p2", "t": "client", "label": "生产方 B", "sub": "写文件", "x": 0, "y": 2,
+     "info": {"why": "往共享目录里写。"}},
+    {"id": "nfs", "t": "fs", "label": "NFS 投递目录", "sub": "POSIX 文件系统", "x": 2, "y": 2,
+     "info": {"why": "传统的落地目录。"}},
+    {"id": "c2", "t": "worker", "label": "读取任务 B", "sub": "等 5 分钟不变？", "x": 4, "y": 2,
+     "info": {"why": "扫目录读新文件。"}}
+   ],
+   "edges": [
+    {"a": "p1", "b": "gcs", "lab": "上传中…", "hot": true},
+    {"a": "gcs", "b": "c1", "lab": "能看到半个吗？", "hot": true},
+    {"a": "p2", "b": "nfs", "lab": "写入中…", "hot": true},
+    {"a": "nfs", "b": "c2", "lab": "能看到半个吗？", "hot": true}
+   ],
+   "after": {
+    "title": "GCS 不用等；NFS 用临时名 + rename",
+    "set": {
+     "gcs": {"sub": "上传完成才可见", "info": {"why": "对象上传是原子的：完成后才可见、才发 FINALIZE；读和列目录都是强一致。", "trap": "等 5 分钟只是白白加延迟。"}},
+     "c1": {"sub": "收到 FINALIZE 就读"},
+     "nfs": {"sub": "写 .tmp → rename", "info": {"why": "写入过程中文件就在目录里、大小在变。", "trap": "rename 只在同一个文件系统内是原子的；跨文件系统的 mv 其实是拷贝 + 删除。"}},
+     "c2": {"sub": "只读正式名 / .done"}
+    },
+    "eset": {
+     "gcs>c1": {"lab": "看不到半个"},
+     "nfs>c2": {"lab": "写中可见 → 要约定", "bad": true},
+     "p2>nfs": {"lab": "写临时名，完再 rename"}
+    },
+    "note": "GCS 对象上传完成才可见，直接处理；POSIX 目录写入中就可见，用「临时名 + 同文件系统 rename」或 .done 标记，而不是猜大小稳定。"
+   },
+   "follow": {
+    "ask": "多文件的数据集在 GCS 上也是原子的吗？",
+    "over": ["gcs"],
+    "overLab": "整批？",
+    "opts": [
+     {"text": "不是：每个对象各自原子，整批不是。还是要生产方最后写 manifest / _SUCCESS，只对它触发", "tier": "great", "why": "单对象原子解决的是「半个文件」，解决不了「半批文件」。"},
+     {"text": "是，GCS 强一致，所以整批也是原子的", "tier": "bad", "why": "强一致说的是单个对象读到最新版，不是多个对象一起出现。"},
+     {"text": "把整批打成一个大 tar 包上传", "tier": "good", "why": "确实原子，但失去了并行读写，单文件也可能大到难处理。"}
+    ],
+    "after": {
+     "add": [{"id": "suc", "t": "blob", "label": "_SUCCESS", "sub": "manifest · 最后写", "x": 3, "y": 1,
+              "info": {"why": "整批齐了的信号。"}}],
+     "addE": [{"a": "suc", "b": "c1", "lab": "只对它触发"}],
+     "set": {"c1": {"sub": "单文件原子 · 整批看 manifest"}}
+    },
+    "note": "单个对象原子，整批不原子：多文件数据集仍然要 manifest / _SUCCESS 最后写。"
+   }
+  }
+ }
+}

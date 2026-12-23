@@ -340,5 +340,245 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "zkpr-sb1",
+   "kind": "flow",
+   "title": "每个在线用户一个 znode",
+   "brief": "面试官：聊天集群有 100 台服务器。现在的做法是每个在线用户在 ZooKeeper 建一个 ephemeral 节点 /users/<id>，值是他连在哪台；发消息前去 ZooKeeper 查收件人在哪台，好友列表的在线绿点也去查。在线人数要从约 540 万涨到 1600 万，协调层的流量 ×3。只改协调层（聊天服务器本身不用管），把它改到能扛住 ×3、没有单点、不超预算。",
+   "facts": [
+    "现在：上线/重连 6,000 次写/s（每次删旧节点 + 建新节点）、发消息查路由 7 万/s、查好友在线 2 万/s；目标 ×3",
+    "5 节点 ensemble 写入上限约 1 万次/s：每次写都要过 leader 和多数派落盘，加机器不涨",
+    "每台 ZooKeeper 本地读约 3 万次/s（数据全在内存）",
+    "Redis 节点约 10 万 ops/s",
+    "月预算 $1.1K（AWS 价）/ $1.8K（GCP 价）"
+   ],
+   "target": 3,
+   "budget": 1100,
+   "classes": [
+    {
+     "id": "conn",
+     "label": "上线/重连（登记在线状态）",
+     "rate": 6000,
+     "path": [
+      "users",
+      "redis",
+      "zkw"
+     ]
+    },
+    {
+     "id": "route",
+     "label": "发消息：查收件人在哪台",
+     "rate": 70000,
+     "path": [
+      "users",
+      "watch",
+      "ring",
+      "redis",
+      "zkr"
+     ]
+    },
+    {
+     "id": "pres",
+     "label": "查好友在线状态",
+     "rate": 20000,
+     "path": [
+      "users",
+      "watch",
+      "redis",
+      "zkr"
+     ]
+    },
+    {
+     "id": "member",
+     "label": "服务器注册 / 会话心跳",
+     "rate": 20,
+     "path": [
+      "users",
+      "zkw"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "聊天服务器 ×100",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "watch",
+     "type": "cache",
+     "label": "本地缓存全量 /users（getChildren watch）",
+     "x": 1,
+     "y": 0,
+     "off": true,
+     "hit": 1,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "每台聊天服务器 watch /users，把几百万个子节点缓存在本地",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "ring",
+     "type": "cache",
+     "label": "本地一致性哈希环",
+     "x": 2,
+     "y": 0,
+     "off": true,
+     "hit": 1,
+     "cap": 1000000000,
+     "n": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "ZooKeeper 里只放 /servers 下 100 个 ephemeral 节点；每台服务器 watch 它、本地算 hash(userId) → 服务器，不用查任何东西；用户连接也按同一个哈希连到对应服务器",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "redis",
+     "type": "cache",
+     "label": "Redis 在线状态表",
+     "x": 3,
+     "y": 1,
+     "off": true,
+     "hit": 1,
+     "n": 2,
+     "cap": 100000,
+     "max": 10,
+     "cost": 160,
+     "note": "SET online:<userId> <server> EX 60，连接心跳续期；读写都在 Redis 完成，不再落到 ZooKeeper",
+     "capNote": "每节点约 10 万 ops/s，按 userId 分片",
+     "cost0": 312,
+     "svc": "redis.m",
+     "costG": 437
+    },
+    {
+     "id": "zkw",
+     "type": "service",
+     "label": "ZooKeeper 写（leader + 多数派）",
+     "x": 5,
+     "y": 1,
+     "n": 5,
+     "cap": 2000,
+     "max": 1,
+     "cost": 128,
+     "capNote": "5 台 ensemble 合计约 1 万次写/s；写都要过 leader，不能靠加机器扩",
+     "note": "ensemble 5 台机器的费用记在这里",
+     "cost0": 250,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "zkr",
+     "type": "service",
+     "label": "ZooKeeper 读（各台本地读）",
+     "x": 5,
+     "y": 2,
+     "n": 5,
+     "cap": 30000,
+     "max": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "和上面是同一组机器，单独画出来是因为读由每台本地处理",
+     "capNote": "每台约 3 万次读/s，5 台合计约 15 万",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "ring",
+     "label": "服务器在 ZK 注册，用户按 userId 一致性哈希定位",
+     "desc": "ZK 只跟踪 100 台服务器；发消息时本地算出收件人在哪台",
+     "on": [
+      "ring"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "redis",
+     "label": "在线状态搬到 Redis（带 TTL，心跳续期）",
+     "desc": "上线写 Redis、查在线读 Redis，ZooKeeper 不再存用户级数据",
+     "on": [
+      "redis"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "watch",
+     "label": "每台服务器 watch /users，本地缓存全量用户节点",
+     "desc": "查路由和在线状态都读本地，不再访问 ZooKeeper",
+     "on": [
+      "watch"
+     ],
+     "risk": "几百万个子节点：每次有人上下线，100 台服务器都收到通知并重拉整个列表，通知风暴压垮 ZooKeeper 和网络",
+     "cost0": 0
+    },
+    {
+     "id": "observer",
+     "label": "加 4 台 observer（只读，不参与投票）",
+     "desc": "observer 能分担读请求",
+     "set": {
+      "zkr": {
+       "n": 9,
+       "capNote": "9 台各自本地读，合计约 27 万"
+      },
+      "zkw": {}
+     },
+     "cost": 510,
+     "cost0": 1000,
+     "costG": 590
+    },
+    {
+     "id": "seven",
+     "label": "ensemble 从 5 台扩到 7 台",
+     "desc": "机器多了，应该更能扛",
+     "set": {
+      "zkw": {
+       "n": 7,
+       "cap": 1143,
+       "capNote": "多数派从 3 台变成 4 台，每次写要等更多机器落盘，合计只剩约 8,000 次/s"
+      },
+      "zkr": {
+       "n": 7,
+       "capNote": "7 台各自本地读，合计约 21 万"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "timeout",
+     "label": "session timeout 从 30 秒调到 2 秒",
+     "desc": "服务器挂了 2 秒就能被发现",
+     "risk": "一次 GC 停顿或网络抖动就被判死，上面几万用户被踢下线集体重连，形成重连风暴",
+     "cost0": 0
+    }
+   ],
+   "rubric": {
+    "answer": "先算账：×3 时上线/重连 1.8 万次写/s，超过 5 节点 ensemble 约 1 万次写/s 的上限——每次写都要过 leader、等多数派落盘，扩到 7 台多数派变大，反而只剩约 8,000；查路由 21 万 + 查在线 6 万 = 27 万次读/s，也超过 5 台本地读约 15 万。observer 只能扩读，救不了写。根本问题是把用户级、高频变化的数据放进了 ZooKeeper。改法：ZooKeeper 只放 /servers 下 100 个 ephemeral 节点，每台聊天服务器 watch 它，本地按 hash(userId) 算出收件人在哪台，发消息不再查任何东西；在线状态搬到 Redis（SET online:<id> <server> EX 60，连接心跳续期），上线 1.8 万 + 查在线 6 万 = 7.8 万 ops/s，一个节点（约 10 万）就够，放 2 个为了高可用。ZooKeeper 只剩服务器注册和会话心跳约 60/s。合计约 $960/月（GCP 约 $1,609），在 $1.1K（AWS 价）/ $1.8K（GCP 价） 以内；不用一致性哈希、查路由也走 Redis 的话要 28.8 万 ops/s、3 个节点，约 $1,120（GCP 约 $2,046），超预算。每台 watch 全量 /users 看起来把读全省了，但几百万个子节点每次变化都要通知 100 台、每台重拉整个列表，是通知风暴；把 session timeout 调到 2 秒，一次 GC 停顿就会让几万用户被判离线集体重连。",
+    "must": [
+     "算出 ×3 时上线/重连要 1.8 万次写/s，超过 ensemble 约 1 万次写/s 的上限，并说明写要过 leader 和多数派、加机器（7 台）反而更慢",
+     "ZooKeeper 只存服务器级数据：服务器注册 ephemeral 节点，用户按一致性哈希定位，发消息不再查 ZK",
+     "在线状态这种用户级、高频变化的数据放 Redis（TTL + 心跳），并按 10 万 ops/节点 算出节点数",
+     "指出 watch 全量 /users 会造成通知风暴，observer 只扩读不扩写"
+    ],
+    "traps": [
+     "每台服务器 watch 全量 /users 做本地缓存",
+     "把 ensemble 扩到 7 台想提高写入",
+     "把 session timeout 调到很短"
+    ]
+   },
+   "budget0": 2000,
+   "budgetG": 1800
+  }
  ]
 }

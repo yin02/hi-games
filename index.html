@@ -308,9 +308,10 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <main id="v-gloss" class="hidden"></main>
 <script src="cloudcat.js"></script>
 <script src="sandbox.js"></script>
-<script src="builder.js"></script>
+<script src="builder.js?v=figs1"></script>
 <script src="pipeline.js"></script>
 <script src="glossary.js"></script>
+<script src="figs.js?v=11"></script>
 
 <script>
 {
@@ -518,6 +519,7 @@ async function renderQ(){
   v.innerHTML=`<div class="prog"><button class="back" data-act="quit">✕ 结束</button><div class="track"><i style="width:${run.i/run.queue.length*100}%"></i></div><span class="hint">${run.i+1}/${run.queue.length}</span></div>
   <div class="scene"><svg class="sprite" id="boss-play" viewBox="0 0 120 120" aria-hidden="true"></svg>
    <div class="bubble"><span class="where" style="color:${l.c}">${l.name} · ${esc(ch.title_zh)} · ${KIND[q.kind]||''}${q.diff>1?' · '+(q.diff>2?'Staff':'Senior'):''}</span>${sceneHtml(q.scene)}</div></div>
+  <div id="fig" hidden></div>
   <div class="ask">${Gloss.link(esc(q.ask))}</div>
   ${ord?`<div class="opts" role="group">${ord.map((o,i)=>`<button class="opt" data-opt="${esc(o.id)}" aria-pressed="${it.pick===o.id}"><b>${'ABCD'[i]}</b><span>${esc(o.text)}<span class="tier"></span></span></button>`).join('')}</div>`:''}
   <label class="hint" for="ans">${ord?'选完以后写理由：为什么它比另外几个好？':'写下你的回答和理由（中英文都行）'}</label>
@@ -527,6 +529,7 @@ async function renderQ(){
    <button class="ghost" data-act="reveal">看答案（算没过）</button></div>
   <div id="out"></div>`;
   sprite($('boss-play'),'think');
+  if(window.Figs)Figs.mount($('fig'),it.key,it.id);
   if(dict)$('mic').classList.remove('hidden');
   $('ans').addEventListener('input',e=>{it.draft=e.target.value;snap()});
   if(it.last)showVerdict(q,it,it.last);
@@ -614,6 +617,7 @@ async function answerPushback(btn){
   }catch(e){btn.disabled=false;btn.textContent='回答追问';$('pb-out').textContent='面试官暂时没回应，稍后再试。'}
 }
 function refBlock(q){
+  if(window.Figs)setTimeout(()=>Figs.reveal(),0);
   const opt=q.options&&q.kind==='pick'?`<p><b>各选项：</b></p><ul class="pts">${q.options.map(o=>`<li class="${o.id===q.correct?'h':'w'}">${esc(o.text)}${o.why?' —— '+esc(o.why):''}</li>`).join('')}</ul>`:'';
   return `<details class="ref" ${q.kind==='quiz'?'':'open'}><summary>参考答案</summary><p>${Gloss.link(esc(q.answer))}</p>${opt}<p class="hint">必须说到：${q.must.map(esc).join('；')}</p>${q.bonus&&q.bonus.length?`<p class="hint">加分：${q.bonus.map(esc).join('；')}</p>`:''}</details>`;
 }
@@ -893,5 +897,7 @@ $('grader-state').textContent='面试官连接中…';
 hot&&hot.ready?hot.ready(boot):boot(hot?.data??{});
 }
 </script>
+<script src="talk-config.js"></script>
+<script src="talk-embed.js?v=1"></script>
 </body>
 </html>

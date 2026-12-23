@@ -1,0 +1,86 @@
+{
+"chapter": "sd__deep-dives__postgres",
+"q": {
+"pgsq-05": {
+ "title": "两个人同时出价（默认隔离级别）",
+ "hint": "按编号看时序：先读 maxBid，应用判断，再写。点连线看每一步读到了什么。",
+ "nodes": [
+  {"id": "a", "t": "client", "label": "出价 A", "sub": "出 100", "x": 0, "y": 0},
+  {"id": "b", "t": "client", "label": "出价 B", "sub": "出 95", "x": 0, "y": 2},
+  {"id": "app", "t": "api", "label": "出价服务", "sub": "先读 → 判断 → 写", "x": 1, "y": 1, "info": {"why": "BEGIN; SELECT maxBid; 判断; INSERT bids; UPDATE auction … AND maxBid < x; COMMIT。", "trap": "读和写之间有空隙；而且不检查 UPDATE 影响了几行。"}},
+  {"id": "au", "t": "db", "label": "auction", "sub": "maxBid = 90", "x": 3, "y": 0, "info": {"why": "拍卖当前最高价。", "trap": "Read Committed 不阻止别人在你读完之后提交。"}},
+  {"id": "bids", "t": "db", "label": "bids", "sub": "出价记录", "x": 3, "y": 2}
+ ],
+ "edges": [
+  {"a": "a", "b": "app", "hot": true},
+  {"a": "b", "b": "app", "hot": true},
+  {"a": "app", "b": "au", "lab": "① A 读 90 ② B 读 90", "hot": true, "info": "两个事务都基于 90 做判断。"},
+  {"a": "app", "b": "bids", "lab": "③ A 插 100 ④ B 插 95", "hot": true, "bad": true, "info": "A 提交后 maxBid = 100；B 的 UPDATE 更新 0 行，但 INSERT 95 照样成功。"}
+ ],
+ "bad": ["app"],
+ "badWhy": "对：先读后写有空隙，两个事务都基于旧的 90 判断；B 的 UPDATE 因为 maxBid 已经是 100 更新了 0 行，INSERT 却成功了，表里留下一条不该接受的 95 出价。放在事务里也没用。",
+ "alt": {"au": "数据库在 Read Committed 下的行为是正常的；它不会替你挡住别人在你读完后提交。要靠你显式加锁。", "bids": "bids 表只是忠实记录了被错误接受的出价。", "a": "出价的人没做错什么。", "b": "出价的人没做错什么。"},
+ "after": {
+  "title": "SELECT … FOR UPDATE 锁住拍卖行",
+  "set": {
+   "app": {"sub": "FOR UPDATE · 检查影响行数", "info": {"why": "SELECT maxBid … FOR UPDATE 锁住这一行，其它出价排队，读到的一定是最新值；UPDATE 影响 0 行就回滚。", "trap": "也可以 Serializable + 重试，或版本号乐观锁；热门拍卖冲突多，行锁更合适。"}},
+   "au": {"sub": "行锁：出价排队"}
+  },
+  "eset": {"app>au": {"lab": "A 锁行读 90 → B 等待", "info": "A 提交后 B 才读到 100。"}, "app>bids": {"lab": "B 读到 100 → 95 被拒", "bad": false}},
+  "note": "SELECT … FOR UPDATE 锁住拍卖记录，出价排队、读到最新值；或 Serializable 重试、版本号乐观锁。同时检查 UPDATE 影响行数，为 0 就回滚。"
+ },
+ "follow": {
+  "ask": "热门拍卖最后 10 秒每秒几千次出价都锁同一行，会怎样？",
+  "over": ["au"],
+  "overLab": "热行",
+  "opts": [
+   {"text": "所有出价在这一行上串行：每个事务持锁约 1–2 毫秒，上限约 500–1,000 次/秒，其余排队、延迟飙升。把临界区压到最小：一条 UPDATE … WHERE maxBid < x RETURNING，成功才插 bids；再不够就在前面按拍卖 ID 串行化（Redis Lua 或单分区队列）", "tier": "great", "why": "先算出单行锁的吞吐上限，再缩短持锁时间，最后把争用移到更快的单点。"},
+   {"text": "加读副本分担压力", "tier": "bad", "why": "瓶颈是写同一行，副本只能分担读。"},
+   {"text": "改成乐观锁，冲突就重试", "tier": "good", "why": "不排队了，但几千个并发出价大多数会冲突重试，反而更多无效工作。"}
+  ],
+  "after": {"set": {"app": {"sub": "单条 UPDATE … RETURNING"}, "au": {"sub": "持锁 < 1 ms"}}},
+  "note": "热行上限约每秒几百到一千次：缩成一条原子 UPDATE，再不够就按拍卖在前面串行化。"
+ }
+},
+"pgsq-09": {
+ "title": "每一列都建一个索引",
+ "hint": "posts 表 12 列、12 个 B-tree，每秒 3,000 次插入。点组件看一次插入要改几个结构。",
+ "nodes": [
+  {"id": "app", "t": "api", "label": "发帖服务", "sub": "3,000 插入/s", "x": 0, "y": 1},
+  {"id": "pg", "t": "db", "label": "posts 表", "sub": "12 列", "x": 2, "y": 0, "info": {"why": "堆表本身写一行。", "cap": "单机简单插入约 5,000/s。"}},
+  {"id": "idx", "t": "fs", "label": "12 个 B-tree", "sub": "每列一个", "x": 2, "y": 2, "info": {"why": "为了「任何查询都能走索引」。", "trap": "每个索引在每次插入时都要更新；很多索引规划器根本不会用。"}},
+  {"id": "wal", "t": "fs", "label": "WAL", "sub": "每个结构一条", "x": 4, "y": 1, "info": {"why": "每次修改都要先写日志。"}}
+ ],
+ "edges": [
+  {"a": "app", "b": "pg", "lab": "插一行", "hot": true},
+  {"a": "app", "b": "idx", "lab": "同时改 12 个索引", "hot": true, "bad": true, "info": "一次插入要改 13 个结构。"},
+  {"a": "pg", "b": "wal"},
+  {"a": "idx", "b": "wal", "lab": "12 份 WAL", "hot": true}
+ ],
+ "bad": ["idx"],
+ "badWhy": "对：每个索引都要在写入时更新并写 WAL，一次插入改 13 个结构，带多个索引的写入只有约 1–2 千/s，3,000/s 就危险了；还白占大量磁盘，很多索引规划器根本不用。",
+ "alt": {"pg": "表本身没问题；问题在每次插入要额外维护多少结构。", "wal": "WAL 是结果：写多少取决于要改几个结构。", "app": "3,000/s 的插入是业务需求。"},
+ "after": {
+  "title": "按查询建索引",
+  "set": {
+   "idx": {"label": "3 个按需索引", "sub": "组合 · 覆盖 · 部分", "info": {"why": "(user_id, created_at) 组合索引支撑「某人最近的帖子」；常用固定列查询用覆盖索引（INCLUDE）免回表；只查活跃数据用部分索引（WHERE status = 'active'）。"}},
+   "wal": {"sub": "写放大降到约 1/3"}
+  },
+  "eset": {"app>idx": {"lab": "只改 3 个", "bad": false}, "idx>wal": {"lab": "3 份 WAL"}},
+  "note": "按实际查询建索引：组合索引、覆盖索引、部分索引；一次插入从改 13 个结构降到 4 个，写入回到几千/s 的余量。"
+ },
+ "follow": {
+  "ask": "你怎么判断一个现有索引该不该删？",
+  "over": ["idx"],
+  "overLab": "删哪个",
+  "opts": [
+   {"text": "看 pg_stat_user_indexes 的 idx_scan：覆盖一个完整业务周期（含月底报表）仍为 0；确认它不支撑主键/唯一/外键约束、不是别的组合索引的重复前缀；然后 DROP INDEX CONCURRENTLY", "tier": "great", "why": "用真实使用数据判断，排除约束依赖和冗余，删除也不锁表。"},
+   {"text": "看索引名字猜它有没有用", "tier": "bad", "why": "名字说明不了规划器是否在用。"},
+   {"text": "看索引占多少磁盘，大的先删", "tier": "good", "why": "大索引确实贵，但它可能正支撑着最重要的查询。"}
+  ],
+  "after": {"set": {"idx": {"sub": "idx_scan=0 → 并发删除"}}},
+  "note": "idx_scan 一个业务周期为 0、不支撑约束、不冗余，再 DROP INDEX CONCURRENTLY。"
+ }
+}
+}
+}

@@ -1,0 +1,100 @@
+{
+"chapter": "sd__in-a-hurry__patterns",
+"q": {
+"iahp-06": {
+ "title": "库存和订单拆成两个服务、两个库",
+ "hint": "下单：先扣库存，再插订单，失败了再把库存加回去。高峰约 500 笔/秒。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "下单", "sub": "高峰 500 笔/s", "x": 0, "y": 1},
+  {"id": "bk", "t": "api", "label": "Booking 服务", "x": 1, "y": 1, "info": {"why": "编排下单：调 Inventory 扣库存，再写自己的订单库。", "trap": "要自己处理重试、幂等、超时。"}},
+  {"id": "inv", "t": "api", "label": "Inventory 服务", "x": 2, "y": 0},
+  {"id": "invdb", "t": "db", "label": "库存库", "x": 4, "y": 0, "info": {"why": "Inventory 自己的数据库。"}},
+  {"id": "bkdb", "t": "db", "label": "订单库", "x": 3, "y": 2, "info": {"why": "Booking 自己的数据库。", "cap": "单个 Postgres 每秒几千笔事务，500 笔绰绰有余。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "bk", "hot": true},
+  {"a": "bk", "b": "inv", "lab": "① 扣库存", "hot": true},
+  {"a": "inv", "b": "invdb", "lab": "已提交"},
+  {"a": "bk", "b": "bkdb", "lab": "② 插订单：失败 / 崩溃", "hot": true, "bad": true, "info": "扣完库存后 Booking 崩了，就没人去加回去。"},
+  {"a": "inv", "b": "bkdb", "lab": "③ 加回去也可能失败", "dash": true, "bad": true}
+ ],
+ "bad": ["invdb", "bkdb"],
+ "badWhy": "对：拆成两个库丢掉了原子事务。扣完库存后 Booking 崩溃或补偿调用失败，库存就凭空少了；而 500 笔/秒单库完全扛得住，拆库什么也没换来。",
+ "alt": {"bk": "Booking 的逻辑没错，问题是一个业务动作被拆到了两个库里。", "inv": "Inventory 服务本身没错，问题是库存和订单不在一个事务里。", "u": "用户没做错。"},
+ "after": {
+  "title": "放回一个库，一个事务",
+  "drop": ["inv", "invdb"],
+  "set": {"bkdb": {"label": "Postgres", "sub": "库存 + 订单同库", "x": 3, "y": 1, "info": {"why": "BEGIN；扣库存；插订单；COMMIT：要么都成，要么都不成。", "cap": "每秒几千笔事务，500 笔/秒很轻松。"}}, "bk": {"sub": "一个事务下单"}},
+  "eset": {"bk>bkdb": {"lab": "一个事务：扣库存 + 插订单", "bad": false}},
+  "note": "500 TPS 单库就够：库存和订单放同一个库、一个事务。只有数据量或团队边界真的逼着拆时，才上 saga（补偿 + 幂等）并接受它的复杂度。"
+ },
+ "follow": {
+  "ask": "如果公司规定每个服务必须有自己的数据库，你怎么办？",
+  "over": ["bkdb"],
+  "overLab": "必须拆",
+  "opts": [
+   {"text": "用 saga：Inventory 先做带 TTL 的预留（不是直接扣减），订单写成功再确认，失败或超时自动释放；每一步幂等、通过 outbox 发事件保证不丢，再加对账任务兜底", "tier": "great", "why": "预留 + TTL 让「没人补偿」时库存也会自己回来；outbox 和幂等解决消息丢失和重复。"},
+   {"text": "加重试，补偿调用失败就一直重试", "tier": "bad", "why": "Booking 进程崩了，内存里的重试也就没了，库存照样丢。"},
+   {"text": "用两阶段提交（2PC）跨两个库", "tier": "good", "why": "能保证原子，但协调者是单点、持锁时间长，大多数团队不愿意运维。"}
+  ],
+  "after": {
+   "add": [
+    {"id": "inv2", "t": "api", "label": "Inventory 服务", "sub": "预留 + TTL", "x": 2, "y": 3},
+    {"id": "invdb2", "t": "db", "label": "库存库", "sub": "预留到期自动释放", "x": 4, "y": 3},
+    {"id": "ob", "t": "queue", "label": "Outbox 事件", "sub": "幂等 · 不丢", "x": 4, "y": 1}
+   ],
+   "addE": [{"a": "bk", "b": "inv2", "lab": "① 预留"}, {"a": "inv2", "b": "invdb2"}, {"a": "bkdb", "b": "ob", "lab": "② 订单成功 → 确认"}],
+   "set": {"bkdb": {"label": "订单库", "sub": "订单 + outbox 表"}}
+  },
+  "note": "必须拆就上 saga：库存预留带 TTL，订单成功再确认，outbox + 幂等 + 对账兜底。"
+ }
+},
+"iahp-11": {
+ "title": "上传完成靠客户端自己回报",
+ "hint": "申请 presigned URL → 直传 S3 → 客户端调 complete。哪一环会让数据库和 S3 对不上？",
+ "nodes": [
+  {"id": "c", "t": "client", "label": "客户端", "sub": "传完自己报 complete", "x": 0, "y": 1, "info": {"why": "直传 S3，传完再调 POST /files/{id}/complete。", "trap": "可能传完就崩溃、断网；也可能没传完就调 complete。"}},
+  {"id": "api", "t": "api", "label": "文件服务", "x": 2, "y": 0, "info": {"why": "发 presigned URL、插记录、收到 complete 就改状态。"}},
+  {"id": "db", "t": "db", "label": "files 表", "sub": "uploading / ready", "x": 4, "y": 0},
+  {"id": "s3", "t": "blob", "label": "S3", "sub": "真正的文件", "x": 3, "y": 2, "info": {"why": "文件到底在不在、完不完整，只有它知道。"}}
+ ],
+ "edges": [
+  {"a": "c", "b": "api", "lab": "① 申请 URL · ③ complete", "hot": true, "bad": true, "info": "③ 是客户端「自觉」回报的。"},
+  {"a": "api", "b": "db", "lab": "插 uploading → 改 ready", "hot": true},
+  {"a": "c", "b": "s3", "lab": "② 直传", "hot": true}
+ ],
+ "bad": ["c"],
+ "badWhy": "对：状态全靠客户端自觉回报。传完崩溃没调 complete，S3 有文件、库里永远 uploading；没传完就调 complete，库里 ready、文件却不全；放弃上传还会留下孤儿记录和孤儿对象。",
+ "alt": {"api": "服务器只是照客户端说的改了状态。真正知道文件在不在的是谁？", "s3": "S3 是唯一真正知道文件状态的地方，问题是没人听它的。", "db": "表只是记录了别人告诉它的状态。"},
+ "after": {
+  "title": "以存储侧事件为准",
+  "add": [
+   {"id": "ev", "t": "queue", "label": "S3 事件通知", "sub": "对象创建", "x": 4, "y": 2, "info": {"why": "对象真正写完才发出，不依赖客户端。"}},
+   {"id": "wk", "t": "worker", "label": "状态更新", "sub": "校验大小 / 校验和", "x": 4, "y": 1, "info": {"why": "收到事件后校验大小和校验和，再把记录改成 ready。"}},
+   {"id": "rc", "t": "worker", "label": "对账 + 生命周期", "sub": "清理孤儿", "x": 1, "y": 3, "info": {"why": "定时扫长期 uploading 的记录；未完成的分片上传和孤儿对象用生命周期规则自动删除。"}}
+  ],
+  "addE": [
+   {"a": "s3", "b": "ev", "lab": "ObjectCreated", "hot": true},
+   {"a": "ev", "b": "wk", "hot": true},
+   {"a": "wk", "b": "db", "lab": "校验后改 ready", "hot": true},
+   {"a": "rc", "b": "s3", "lab": "清理孤儿对象"}
+  ],
+  "set": {"c": {"sub": "complete 只是提示"}},
+  "eset": {"c>api": {"lab": "① 申请 URL", "bad": false}, "api>db": {"lab": "插 uploading"}},
+  "note": "状态以 S3 的对象创建事件为准，并校验大小/校验和；定时对账清理长期 uploading 的记录，生命周期规则删除孤儿对象和未完成的分片上传。"
+ },
+ "follow": {
+  "ask": "S3 的事件通知也可能重复或延迟，你的处理逻辑要怎么写？",
+  "over": ["wk"],
+  "overLab": "重复",
+  "opts": [
+   {"text": "幂等的条件更新：UPDATE files SET status='ready' WHERE id=? AND status='uploading' AND size/etag 匹配；重复事件更新 0 行就是空操作。延迟由客户端显示「处理中」并轮询，对账任务对超时的记录 HEAD 一下 S3 兜底", "tier": "great", "why": "条件更新天然幂等；延迟和丢失有轮询和对账两层兜底。"},
+   {"text": "用一张表记录处理过的事件 ID，处理过就跳过，其它照常", "tier": "good", "why": "能去重，但多一张表要维护；条件更新已经足够。"},
+   {"text": "相信事件只来一次、准时到", "tier": "bad", "why": "S3 事件是至少一次投递，重复时可能触发两次下游处理。"}
+  ],
+  "after": {"set": {"wk": {"sub": "条件更新 · 幂等"}}},
+  "note": "条件更新（WHERE status='uploading' 且校验匹配）天然幂等；延迟靠轮询和对账兜底。"
+ }
+}
+}
+}

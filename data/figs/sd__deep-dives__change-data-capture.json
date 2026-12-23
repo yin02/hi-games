@@ -1,0 +1,343 @@
+{
+ "chapter": "sd__deep-dives__change-data-capture",
+ "q": {
+  "cdc-02": {
+   "title": "先写 Postgres，再写 ES",
+   "bad": [
+    "ps"
+   ],
+   "badWhy": "对：双写。① 不原子：Postgres 提交了、ES 三次都失败（或服务在两步之间重启），搜索里永远是旧价；② 乱序：A、B 提交顺序是 A→B，写 ES 却是 B→A，ES 停在 A 的旧值，两边都显示成功；③ ES 慢了改价接口跟着慢。",
+   "alt": {
+    "pg": "Postgres 提交顺序是对的。",
+    "es": "ES 只是按收到的顺序写，它不知道哪个更新。",
+    "opA": "运营改价没错。",
+    "opB": "运营改价没错。"
+   },
+   "nodes": [
+    {
+     "id": "opA",
+     "t": "client",
+     "label": "运营 A",
+     "sub": "改价 99",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "opB",
+     "t": "client",
+     "label": "运营 B",
+     "sub": "改价 89",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "ps",
+     "t": "api",
+     "label": "Product Service",
+     "sub": "写 PG → 写 ES",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "两次写之间没有原子性，失败只打一条没人看的日志。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "最终 89",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "es",
+     "t": "search",
+     "label": "Elasticsearch",
+     "sub": "最终 99（旧值）",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "opA",
+     "b": "ps",
+     "lab": "t=0"
+    },
+    {
+     "a": "opB",
+     "b": "ps",
+     "lab": "t=1 ms"
+    },
+    {
+     "a": "ps",
+     "b": "pg",
+     "lab": "A 先提交，B 后提交",
+     "hot": true
+    },
+    {
+     "a": "ps",
+     "b": "es",
+     "lab": "B 先到，A 后到",
+     "hot": true,
+     "bad": true,
+     "info": "并发请求写 ES 的顺序和数据库提交顺序相反。"
+    }
+   ],
+   "after": {
+    "title": "只写主库 + CDC 按主键有序同步",
+    "set": {
+     "ps": {
+      "sub": "只写 Postgres"
+     },
+     "es": {
+      "sub": "LSN 当外部版本号",
+      "info": {
+       "why": "消费者写 ES 时带 version_type=external、version=LSN，旧值不会覆盖新值。"
+      }
+     }
+    },
+    "drop": [
+     "ps>es"
+    ],
+    "add": [
+     {
+      "id": "cdc",
+      "t": "worker",
+      "label": "CDC",
+      "sub": "Debezium 读 WAL",
+      "x": 3,
+      "y": 1
+     },
+     {
+      "id": "k",
+      "t": "queue",
+      "label": "Kafka",
+      "sub": "按商品 id 分区",
+      "x": 2,
+      "y": 3,
+      "info": {
+       "why": "同一商品落同一分区，按提交顺序消费。",
+       "trap": "ES 落后或坏了，从 offset 重放。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "pg",
+      "b": "cdc",
+      "lab": "WAL"
+     },
+     {
+      "a": "cdc",
+      "b": "k",
+      "lab": "变更事件",
+      "hot": true
+     },
+     {
+      "a": "k",
+      "b": "es",
+      "lab": "按序写入",
+      "hot": true
+     }
+    ],
+    "note": "应用只写 Postgres；CDC 读 WAL 进 Kafka，按商品 id 分区保证同一商品有序；写 ES 用 LSN 作外部版本号；可从 offset 重放。不要跨库 2PC，也不是多重试几次能解决的。"
+   },
+   "follow": {
+    "ask": "CDC 本身也可能重复投递，消费者把同一条变更写两次 ES 会有问题吗？",
+    "over": [
+     "es"
+    ],
+    "overLab": "重复",
+    "opts": [
+     {
+      "text": "没问题：写的是同一份最终文档，并且带 LSN 外部版本号，版本不大于当前的写会被 ES 拒绝——重复和乱序都是幂等的",
+      "tier": "great",
+      "why": "同步类消费只关心最终状态，加上版本号就天然幂等。"
+     },
+     {
+      "text": "有问题，必须做 exactly-once",
+      "tier": "bad",
+      "why": "端到端 exactly-once 代价很高，对写最终状态的场景完全没必要。"
+     },
+     {
+      "text": "消费者记一张已处理 offset 表去重",
+      "tier": "good",
+      "why": "可以，但多一张表，版本号已经够用了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "es": {
+       "sub": "外部版本号 → 重复幂等"
+      }
+     }
+    },
+    "note": "写同一最终状态 + 外部版本号，重复投递天然幂等。"
+   }
+  },
+  "cdc-07": {
+   "title": "从 status 列的变化里猜「发货了」",
+   "bad": [
+    "mail"
+   ],
+   "badWhy": "对：邮件服务把「行变了」当成了「发货了」。修数据脚本、迁移、运营改回去再改回来，都会产生 PROCESSING → SHIPPED 的变化，用户收到第二封、第三封邮件；这些是日志里不同位置的写入，按 offset 去重抓不住。它还和 status 列的物理表示绑死了。",
+   "alt": {
+    "cdc": "CDC 忠实记录了每一次行变化——它本来就不知道为什么变。",
+    "mig": "修数据是正常运维；坏在下游把它当成了发货。",
+    "pg": "订单表本身没问题。",
+    "u": "用户只是收到了邮件。"
+   },
+   "nodes": [
+    {
+     "id": "os",
+     "t": "api",
+     "label": "订单服务",
+     "sub": "真正发货",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "mig",
+     "t": "worker",
+     "label": "修数据脚本",
+     "sub": "把状态改回再改对",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "orders 表",
+     "sub": "status 列",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "cdc",
+     "t": "queue",
+     "label": "CDC 流",
+     "sub": "行变化",
+     "x": 3,
+     "y": 3
+    },
+    {
+     "id": "mail",
+     "t": "api",
+     "label": "邮件服务",
+     "sub": "看到变 SHIPPED 就发",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "按 offset 去重：每次写入 offset 都不同。"
+     }
+    },
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "收到 3 封",
+     "x": 4,
+     "y": 3
+    }
+   ],
+   "edges": [
+    {
+     "a": "os",
+     "b": "pg",
+     "lab": "SHIPPED"
+    },
+    {
+     "a": "mig",
+     "b": "pg",
+     "lab": "又一次 → SHIPPED",
+     "bad": true
+    },
+    {
+     "a": "pg",
+     "b": "cdc",
+     "lab": "每次行变化"
+    },
+    {
+     "a": "cdc",
+     "b": "mail",
+     "lab": "before≠SHIPPED, after=SHIPPED",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "mail",
+     "b": "u",
+     "lab": "发货邮件 ×3",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "Transactional outbox：业务事件显式写下来",
+    "set": {
+     "pg": {
+      "sub": "orders + outbox 同一事务",
+      "info": {
+       "why": "发货逻辑在同一事务里更新订单并插入 OrderShipped（带 event_id）。修数据脚本不写 outbox，也就不会触发邮件。"
+      }
+     },
+     "cdc": {
+      "label": "Relay",
+      "sub": "发出 outbox 事件"
+     },
+     "mail": {
+      "sub": "按 event_id 去重"
+     }
+    },
+    "eset": {
+     "cdc>mail": {
+      "lab": "OrderShipped(event_id)",
+      "bad": false
+     },
+     "mail>u": {
+      "lab": "一封",
+      "bad": false
+     },
+     "mig>pg": {
+      "lab": "只改 orders，不写 outbox",
+      "bad": false
+     }
+    },
+    "note": "CDC 记录的是行变化不是业务意图；发邮件这种副作用要靠 transactional outbox：同一事务写业务事件 + 稳定 event_id，消费者按 event_id 去重。同步 ES 时重复写同一状态无害，副作用才怕重复。"
+   },
+   "follow": {
+    "ask": "outbox 表本身怎么发出去？用 CDC 去读 outbox 表，算不算又回到了 CDC？",
+    "over": [
+     "cdc"
+    ],
+    "overLab": "CDC",
+    "opts": [
+     {
+      "text": "用 CDC 当搬运工没问题：它读的是应用显式写下的事件表，内容是业务意图和稳定 event_id，不再从列的变化里猜；Relay 也可以改成轮询 outbox",
+      "tier": "great",
+      "why": "问题从来不是 CDC 这个工具，而是从行变化推断意图。"
+     },
+     {
+      "text": "算，所以 outbox 也不能用",
+      "tier": "bad",
+      "why": "混淆了「传输机制」和「事件语义」。"
+     },
+     {
+      "text": "应用提交后直接调用邮件服务",
+      "tier": "good",
+      "why": "简单，但又回到双写：提交后崩溃就漏发。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cdc": {
+       "sub": "CDC 只读 outbox 表"
+      }
+     }
+    },
+    "note": "CDC 读 outbox 表只是搬运，语义来自应用显式写的事件。"
+   }
+  }
+ }
+}

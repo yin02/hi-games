@@ -1,0 +1,82 @@
+{
+"chapter": "sd__deep-dives__api-gateway",
+"q": {
+"apigw-03": {
+ "title": "所有 GET 按 URL 缓存 5 分钟",
+ "hint": "A 先请求了 /cart，B 紧接着也请求 /cart。点连线看 B 拿到了什么。",
+ "nodes": [
+  {"id": "ua", "t": "client", "label": "用户 A", "sub": "GET /cart", "x": 0, "y": 0},
+  {"id": "ub", "t": "client", "label": "用户 B", "sub": "GET /cart", "x": 0, "y": 2},
+  {"id": "gw", "t": "gw", "label": "API 网关", "sub": "TLS + 路由", "x": 1, "y": 1, "info": {"cap": "每实例约 8,000 RPS。"}},
+  {"id": "gc", "t": "cache", "label": "网关缓存", "sub": "key = URL · TTL 5 分钟", "x": 2, "y": 0, "info": {"why": "为了减轻后端压力，所有 GET 都缓存。", "trap": "/users/me/profile 和 /cart 对所有人 URL 都一样，内容却因人而异。"}},
+  {"id": "ps", "t": "api", "label": "商品服务", "sub": "GET /products/123", "x": 4, "y": 0, "info": {"why": "公开商品页，同样输入同样输出。", "num": "商品页 GET 约 3 万/s；每台约 1,000 RPS。"}},
+  {"id": "us", "t": "api", "label": "用户 / 购物车服务", "sub": "/me · /cart", "x": 4, "y": 2, "info": {"why": "按 token 里的用户返回各自的数据。", "num": "个人页面约 1.2 万/s。"}}
+ ],
+ "edges": [
+  {"a": "ua", "b": "gw", "lab": "A 的 token", "hot": true},
+  {"a": "gw", "b": "us", "lab": "未命中 → A 的购物车", "hot": true},
+  {"a": "ub", "b": "gw", "lab": "B 的 token", "hot": true},
+  {"a": "gw", "b": "gc", "lab": "B 命中：拿到 A 的购物车", "hot": true, "bad": true, "info": "5 分钟内所有请求 /cart 的人都看到 A 的购物车。"},
+  {"a": "gw", "b": "ps", "lab": "商品页"}
+ ],
+ "bad": ["gc"],
+ "badWhy": "对：用户相关的接口按 URL 缓存，第一个用户的资料和购物车会在 5 分钟内返回给所有请求同一 URL 的人——严重的数据泄露，也让用户看到错的购物车。",
+ "alt": {"gw": "网关做 TLS 和路由没问题；问题在它缓存了什么、用什么当 key。", "us": "购物车服务按 token 返回了正确的数据，是它之后被缓存错了。", "ps": "商品页正是适合缓存的那一类。"},
+ "after": {
+  "title": "只缓存公共接口白名单",
+  "set": {"gc": {"sub": "只缓存 /products/*", "info": {"why": "同输入同输出、不区分用户的响应才放网关缓存。", "num": "商品页 TTL 60 秒命中约 90%，3 万/s 只剩约 3,000/s 回源。", "trap": "个人数据要缓存就把用户身份放进 key，并放在后端或客户端，不放网关。"}}},
+  "eset": {"gw>gc": {"lab": "B 的 /cart 不走缓存", "bad": false, "hot": false}, "gw>ps": {"lab": "商品页走缓存 · 命中 90%", "hot": true}},
+  "addE": [{"a": "gc", "b": "ps", "lab": "未命中约 3,000/s"}],
+  "note": "网关缓存只开在公共接口白名单（/products/*）；/me、/cart 这类个人数据不在网关缓存，要缓存就把用户身份放进 key、放在后端。"
+ },
+ "follow": {
+  "ask": "商品改价后要在 10 秒内生效，gateway 缓存的 TTL 设多少、要不要事件失效？",
+  "over": ["gc"],
+  "overLab": "10 秒",
+  "opts": [
+   {"text": "TTL 设 10 秒保证上限：热门商品每个网关实例每 10 秒才回源一次，命中率仍然很高；想更快就再加改价事件主动失效，TTL 当兜底", "tier": "great", "why": "硬上限由 TTL 保证，事件失效只做加速；事件丢了也不会超过 10 秒。"},
+   {"text": "TTL 保持 5 分钟，改价时人工清缓存", "tier": "bad", "why": "人工操作不可靠，大促时一天改价成千上万次。"},
+   {"text": "只用改价事件失效，TTL 保持 60 秒", "tier": "good", "why": "平时生效最快，但事件丢失或延迟时会旧上 60 秒，违反 10 秒要求。"}
+  ],
+  "after": {"set": {"gc": {"sub": "TTL 10 秒 + 改价事件失效"}}},
+  "note": "TTL 10 秒保证上限，改价事件主动失效做加速。"
+ }
+},
+"apigw-09": {
+ "title": "DNS 直接指向一台网关",
+ "hint": "候选人说：后端有 20 个实例，所以整个系统没有单点。",
+ "nodes": [
+  {"id": "u", "t": "client", "label": "App / 浏览器", "sub": "全站流量", "x": 0, "y": 1, "info": {"num": "商品页 3 万/s + 个人页 1.2 万/s + 爬虫 8,000/s ≈ 5 万/s。"}},
+  {"id": "gw", "t": "gw", "label": "API 网关", "sub": "唯一一台", "x": 2, "y": 1, "info": {"why": "DNS 直接解析到它的 IP，所有请求都过它。", "cap": "每实例约 8,000 RPS。"}},
+  {"id": "svc", "t": "api", "label": "后端服务", "sub": "多实例", "n": "×20", "x": 4, "y": 1, "info": {"why": "网关把请求负载均衡到 20 个实例，这一段确实没有单点。"}}
+ ],
+ "edges": [
+  {"a": "u", "b": "gw", "lab": "DNS → 一个 IP", "hot": true, "bad": true, "info": "它挂了或重启，全站对外不可用。"},
+  {"a": "gw", "b": "svc", "lab": "负载均衡到 20 个", "hot": true}
+ ],
+ "bad": ["gw"],
+ "badWhy": "对：单点在入口。所有流量都过那一台网关，它挂了或重启全站不可用；它的容量（约 8,000 RPS）也是全站上限。后端多实例只解决了 gateway → service 这一段。",
+ "alt": {"svc": "后端 20 个实例没问题，这一段已经有负载均衡。", "u": "客户端没问题。"},
+ "after": {
+  "title": "多个无状态网关 + 前置负载均衡",
+  "add": [{"id": "lb", "t": "lb", "label": "负载均衡", "sub": "跨 3 个可用区", "x": 1, "y": 1, "info": {"why": "client → gateway 这一段的分发和健康检查，坏实例自动摘除；DNS 指向 LB 的地址。", "trap": "DNS 轮询多个 IP 不等价：DNS 缓存让故障摘除要几分钟。"}}],
+  "set": {"gw": {"sub": "无状态 · 跨可用区", "n": "×7", "info": {"why": "5 万/s ÷ 8,000 ≈ 7 个实例，分布在 3 个可用区。"}}},
+  "drop": ["u>gw"],
+  "addE": [{"a": "u", "b": "lb", "lab": "DNS → LB", "hot": true}, {"a": "lb", "b": "gw", "lab": "健康检查 + 分发", "hot": true}],
+  "note": "网关部署多个无状态实例跨可用区，前面放负载均衡器做健康检查和分发：两段负载均衡（client→gateway、gateway→service）都没有单点。"
+ },
+ "follow": {
+  "ask": "gateway 实例滚动发布时，正在处理的长连接（比如 WebSocket）怎么办？",
+  "over": ["gw"],
+  "overLab": "长连接",
+  "opts": [
+   {"text": "连接排空：先让 LB 不再给这个实例新连接，等进行中的请求结束；WebSocket 发关闭帧让客户端带退避重连到别的实例，设一个最长排空时间（比如 5 分钟）后再下线", "tier": "great", "why": "短请求自然结束，长连接主动、温和地迁走；客户端本来就要会重连。"},
+   {"text": "直接杀进程，客户端自己会发现断线", "tier": "bad", "why": "进行中的请求失败，几万个连接同时断开一起重连，形成重连风暴。"},
+   {"text": "等所有长连接自然断开再下线", "tier": "good", "why": "最平滑，但 WebSocket 可能连几天，发布永远做不完。"}
+  ],
+  "after": {"set": {"gw": {"sub": "滚动发布：摘流量 + 排空"}}},
+  "note": "LB 先摘除、排空进行中请求；WebSocket 发关闭帧让客户端退避重连，设排空上限。"
+ }
+}
+}
+}

@@ -324,5 +324,140 @@
    "pushback": "如果下游要求所有数据最终都准确，你的流和批怎么对账？",
    "diff": 2
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "rvdf-sb1",
+   "kind": "batch",
+   "title": "把「feature」的定义跑成一个回填作业",
+   "brief": "面试官：你说 feature 是「以实体为键、截至某个时间点、按时间窗口聚合出来的值」。那来做一次：给 2000 万个训练样本（customer_id, label_time）算「过去 30 天打开邮件次数」等特征，原始数据是 silver 层 90 天的点击事件。现在的作业把每个样本和它 30 天内的所有原始事件做范围 join，一跑就 OOM；还有一个账号的数据多得离谱。把它调到 3 小时内、单次不超过 $10，并且结果 point-in-time 正确、重跑幂等。",
+   "facts": [
+    "silver.clicks 90 天，约 18 TB Parquet；2000 万个训练样本",
+    "SLA 3 小时，单次预算 $10",
+    "直接范围 join 原始事件（每个样本炸开成几百行）单线程约 6 MB/s，每个线程约占 3 GB；样本表广播约 2 GB",
+    "先按 (customer_id, 天) 聚合成 gold 层每日计数，再按 label_time 取前 30 天求和：单线程约 40 MB/s，每线程约 1.2 GB，多一个阶段",
+    "最大的 customer_id 占 5% 的事件——data contract 里登记过，它是内部压测账号（is_test = true）"
+   ],
+   "source": "silver.clicks · 90 天",
+   "sink": "训练特征表（按 label 日期分区）",
+   "dataTB": 18,
+   "slaH": 3,
+   "budget": 10,
+   "workers": {
+    "n": 40,
+    "min": 1,
+    "max": 400,
+    "thr": 6
+   },
+   "machines": [
+    {
+     "id": "std4",
+     "label": "n2-standard-4 · 4 vCPU · 16 GB",
+     "mem": 16,
+     "vcpu": 4,
+     "price": 0.19
+    },
+    {
+     "id": "hm4",
+     "label": "n2-highmem-4 · 4 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 4,
+     "price": 0.26
+    },
+    {
+     "id": "std8",
+     "label": "n2-standard-8 · 8 vCPU · 32 GB",
+     "mem": 32,
+     "vcpu": 8,
+     "price": 0.39
+    }
+   ],
+   "machine": "std4",
+   "threads": {
+    "v": 4,
+    "opts": [
+     1,
+     2,
+     4,
+     8
+    ]
+   },
+   "sideGB": 2,
+   "taskGB": 3,
+   "hotShare": 0.05,
+   "upgrades": [
+    {
+     "id": "pit",
+     "label": "先聚合成 gold 层每日计数，再按 label_time 取「之前」30 天求和",
+     "desc": "每个样本只用 label_time 之前能拿到的数据，point-in-time 正确",
+     "set": {
+      "thr": 40,
+      "taskGB": 1.2
+     },
+     "timeX": 1.1,
+     "excl": [
+      "snap"
+     ]
+    },
+    {
+     "id": "snap",
+     "label": "直接 join 今天的客户特征快照表",
+     "desc": "快照已经算好了，一次 join 搞定，最快",
+     "set": {
+      "thr": 60,
+      "sideGB": 6
+     },
+     "excl": [
+      "pit"
+     ],
+     "risk": "穿越：用的是 label 时间点之后的数据，离线 AUC 虚高，上线就掉"
+    },
+    {
+     "id": "filter",
+     "label": "按 data contract 先过滤 is_test 账号",
+     "desc": "压测流量本来就不该进训练集",
+     "set": {
+      "hotShare": 0.0003
+     },
+     "timeX": 0.95,
+     "excl": [
+      "salt"
+     ]
+    },
+    {
+     "id": "salt",
+     "label": "热 customer_id 加盐拆 32 份，两阶段聚合",
+     "desc": "通用的拆热 key 办法",
+     "set": {
+      "hotShare": 0.0003
+     },
+     "timeX": 1.04,
+     "excl": [
+      "filter"
+     ]
+    },
+    {
+     "id": "append",
+     "label": "输出改成 append，失败只重跑失败的分片",
+     "desc": "省掉一次覆盖写",
+     "timeX": 0.9,
+     "risk": "不幂等：重试会把已经写进去的行再写一遍，训练集出现重复样本"
+    }
+   ],
+   "rubric": {
+    "answer": "先把定义落到数字上：feature 是 customer_id 为键、截至 label_time、过去 30 天窗口的聚合值，所以每个样本只能用 label_time 之前的事件。现在的范围 join 单线程 6 MB/s：18 TB ÷ (40 × 4 × 6 MB/s) ≈ 5 小时，而且内存 2 GB + 4 × 3 GB = 14 GB，超过 16 GB 机器可用的约 12.8 GB，OOM。改成先按 (customer_id, 天) 聚合成 gold 层每日计数，再按 label_time 取之前 30 天求和：单线程约 40 MB/s、每线程 1.2 GB，内存降到约 6.8 GB。直接 join 今天的快照最快，但那是 label 之后的数据，会穿越。热 key：最大的账号占 5%，即 900 GB，一个线程 40 MB/s 要约 6.9 小时，超过 SLA；data contract 里它是压测账号，正确做法是按 contract 过滤掉，而不是加盐把垃圾数据算得更快（加盐也能达标，但多一个阶段，数据还是脏的）。写出用 WRITE_TRUNCATE 覆盖分区或按 (customer_id, label_time) MERGE，保证重跑幂等；append 省一点时间但重试会出重复样本。最终约 12–16 个 n2-standard-4 × 4 线程 + 预聚合 + 过滤测试账号，约 2.2–2.9 小时、约 $6.5。",
+    "must": [
+     "说清 point-in-time：只用 label_time 之前的数据，拒绝直接 join 今天的快照（穿越）",
+     "用预聚合每日计数代替范围 join，并算出内存从 14 GB 降到 7 GB 左右、解除 OOM",
+     "算出 900 GB 热 key 单线程约 7 小时，按 data contract 过滤测试账号（或加盐）",
+     "输出幂等：覆盖分区或按键 MERGE，不用 append"
+    ],
+    "traps": [
+     "直接 join 当前快照算特征（穿越）",
+     "输出用 append，失败重跑出重复",
+     "OOM 只说换大机器"
+    ]
+   }
+  }
  ]
 }

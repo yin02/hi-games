@@ -1,0 +1,124 @@
+{
+ "chapter": "sd__patterns__dealing-with-contention",
+ "q": {
+  "dwc-01": {
+   "title": "领券：最后一张券同时被两个人抢",
+   "hint": "remaining 现在是 1，两个请求同时进来。先在图上点出问题所在。",
+   "bad": ["svc"],
+   "badWhy": "对：读出 r、在应用里判断、再写回 r − 1，是读-改-写。READ COMMITTED 下两个请求都读到 1、都写回 0、都插入了领券记录：lost update，券超发了，计数还显示正常。",
+   "alt": {"db": "数据库照指令写了两次 0。写回的那个值是谁根据旧读数算出来的？", "uc": "两条领券记录是后果，不是原因。", "a1": "用户没做错什么。", "a2": "用户没做错什么。"},
+   "nodes": [
+    {"id": "a1", "t": "client", "label": "请求 A", "x": 0, "y": 0},
+    {"id": "a2", "t": "client", "label": "请求 B", "x": 0, "y": 2},
+    {"id": "svc", "t": "api", "label": "领券服务", "sub": "读 r → 判断 → 写 r−1", "x": 2, "y": 1, "info": {"why": "四步放在同一个事务里。", "trap": "事务不等于原子：默认隔离级别下两个事务都能读到同一个旧值。"}},
+    {"id": "db", "t": "db", "label": "coupon_batches", "sub": "remaining = 1", "x": 4, "y": 0, "info": {"why": "新人券共 5 万张，这是最后一张。"}},
+    {"id": "uc", "t": "db", "label": "user_coupons", "sub": "领券记录", "x": 4, "y": 2}
+   ],
+   "edges": [
+    {"a": "a1", "b": "svc", "lab": "领券", "hot": true},
+    {"a": "a2", "b": "svc", "lab": "领券", "hot": true},
+    {"a": "svc", "b": "db", "lab": "都读到 1 → 都写回 0", "hot": true, "bad": true},
+    {"a": "svc", "b": "uc", "lab": "插了两条", "bad": true}
+   ],
+   "after": {
+    "title": "把检查折进写里",
+    "set": {"svc": {"sub": "条件写 + 看影响行数", "info": {"why": "UPDATE … SET remaining = remaining − 1 WHERE id = 7 AND remaining > 0；影响 1 行才 INSERT。", "trap": "影响 0 行不是错误，事务不会自己回滚，要自己检查（或用 UPDATE … RETURNING 接 INSERT … SELECT）。"}}, "db": {"sub": "B 的 UPDATE 影响 0 行"}},
+    "eset": {"svc>db": {"lab": "remaining−1 WHERE remaining>0", "bad": false}, "svc>uc": {"lab": "影响 1 行才 INSERT", "bad": false}},
+    "note": "改成原子条件写 remaining = remaining − 1 WHERE remaining > 0，并以影响行数为前提再 INSERT；0 行要自己回滚。"
+   },
+   "follow": {
+    "ask": "如果每个用户只能领一张呢？靠什么保证？",
+    "over": ["uc"],
+    "overLab": "一人一张",
+    "opts": [
+     {"text": "user_coupons 加 UNIQUE (user_id, batch_id)；同一事务里 INSERT 冲突就回滚，扣掉的库存跟着回滚", "tier": "great", "why": "约束在数据库层，任何写入方、任何并发都绕不过；和扣减在同一事务里保持一致。"},
+     {"text": "INSERT 前先 SELECT 查这个用户领过没有", "tier": "bad", "why": "又是先查后写：同一个用户连点两次，两次都查到「没领过」。"},
+     {"text": "Redis 按 user_id 加分布式锁", "tier": "good", "why": "能挡住同一服务内的并发，但锁和数据库不在一个事务里，其它写入方也能绕过。"}
+    ],
+    "after": {"set": {"uc": {"sub": "UNIQUE (user_id, batch_id)"}}},
+    "note": "唯一约束 (user_id, batch_id)，冲突就回滚整笔事务。"
+   }
+  },
+  "dwc-02": {
+   "title": "条件写 + 影响行数，就不会出事了吗",
+   "hint": "还剩 20 个座。Alice 和 Bob 同时选了 F7。先在图上点出问题所在。",
+   "bad": ["st"],
+   "badWhy": "对：条件写保护的是 seats_left 这个计数器，它只能回答「还有没有座」，回答不了「F7 还在不在」。20 和 19 都大于 0，两次扣减都成功，两张票都写成 F7。",
+   "alt": {"tk": "两张 F7 的票是结果。条件写保护的那一行是哪一行？", "svc": "服务确实检查了影响行数，问题在它检查的对象。", "al": "用户没做错什么。", "bo": "用户没做错什么。"},
+   "nodes": [
+    {"id": "al", "t": "client", "label": "Alice", "sub": "选 F7", "x": 0, "y": 0},
+    {"id": "bo", "t": "client", "label": "Bob", "sub": "也选 F7", "x": 0, "y": 2},
+    {"id": "svc", "t": "api", "label": "选座服务", "sub": "影响 1 行才继续", "x": 2, "y": 1},
+    {"id": "st", "t": "db", "label": "showtimes", "sub": "seats_left = 20", "x": 4, "y": 0, "info": {"why": "UPDATE … SET seats_left = seats_left − 1 WHERE id = 42 AND seats_left > 0。", "trap": "数据库根本不知道 F7 是一个可以被争的东西。"}},
+    {"id": "tk", "t": "db", "label": "tickets", "sub": "两张 F7", "x": 4, "y": 2}
+   ],
+   "edges": [
+    {"a": "al", "b": "svc", "lab": "F7", "hot": true},
+    {"a": "bo", "b": "svc", "lab": "F7", "hot": true},
+    {"a": "svc", "b": "st", "lab": "20 → 19 → 18 都成功", "hot": true, "bad": true},
+    {"a": "svc", "b": "tk", "lab": "INSERT F7 ×2", "bad": true}
+   ],
+   "after": {
+    "title": "每座一行，条件写对准被争的那一行",
+    "set": {
+     "st": {"label": "seats", "sub": "每座一行 · status", "info": {"why": "UPDATE seats SET status='sold', user_id=? WHERE showtime_id=42 AND seat_no='F7' AND status='available'，影响 1 行才算抢到。", "trap": "seats_left 变成派生数据。"}},
+     "tk": {"sub": "UNIQUE (showtime_id, seat_no)"}
+    },
+    "eset": {"svc>st": {"lab": "F7 AND status='available'", "bad": false}, "svc>tk": {"lab": "抢到才写票", "bad": false}},
+    "note": "被争的资源是具体座位：每座一行，条件写对准 F7 那一行；唯一约束 (showtime_id, seat_no) 兜底。"
+   },
+   "follow": {
+    "ask": "改成每座一行以后，seats_left 这个字段还要不要？",
+    "over": ["st"],
+    "overLab": "计数",
+    "opts": [
+     {"text": "真相在座位行，seats_left 只是派生数据：可以 COUNT(status='available') 现算；列表页要快就在同一事务里顺手维护，或缓存一个可以略旧的计数", "tier": "great", "why": "分清真相和派生：派生数据可以略旧，判定只认座位行。"},
+     {"text": "要，选座时还是先判断 seats_left > 0", "tier": "bad", "why": "又把判定交回计数器，同座双卖的问题绕了回来。"},
+     {"text": "直接删掉，每次都现算", "tier": "good", "why": "正确，但热门场次的列表页每次都要扫几百个座位行。"}
+    ],
+    "after": {"set": {"st": {"sub": "seats_left = 派生"}}},
+    "note": "座位行是真相；seats_left 现算或同事务维护，只用于展示。"
+   }
+  },
+  "dwc-10": {
+   "title": "先锁付款方，再锁收款方",
+   "hint": "Alice 给 Bob 转 100，同时 Bob 给 Alice 转 50。先在图上点出问题所在。",
+   "bad": ["ta", "tb"],
+   "badWhy": "对：加锁顺序跟着业务方向走。事务 A 锁住 Alice 等 Bob，事务 B 锁住 Bob 等 Alice，互相等待：死锁。",
+   "alt": {"ra": "账户行本身没问题；问题在两个事务按什么顺序去锁它们。", "rb": "账户行本身没问题；问题在两个事务按什么顺序去锁它们。"},
+   "nodes": [
+    {"id": "ta", "t": "api", "label": "事务 A", "sub": "Alice → Bob 100", "x": 0, "y": 0, "info": {"trap": "先锁发起人 Alice，再锁 Bob。"}},
+    {"id": "tb", "t": "api", "label": "事务 B", "sub": "Bob → Alice 50", "x": 0, "y": 2, "info": {"trap": "先锁发起人 Bob，再锁 Alice。"}},
+    {"id": "ra", "t": "db", "label": "accounts: Alice", "sub": "id = 17", "x": 3, "y": 0},
+    {"id": "rb", "t": "db", "label": "accounts: Bob", "sub": "id = 42", "x": 3, "y": 2}
+   ],
+   "edges": [
+    {"a": "ta", "b": "ra", "lab": "① 锁住", "hot": true},
+    {"a": "tb", "b": "rb", "lab": "② 锁住", "hot": true},
+    {"a": "ta", "b": "rb", "lab": "③ 等 B 放锁…", "hot": true, "bad": true},
+    {"a": "tb", "b": "ra", "lab": "④ 等 A 放锁…", "hot": true, "bad": true}
+   ],
+   "after": {
+    "title": "按 id 从小到大加锁",
+    "set": {
+     "ta": {"sub": "先锁 17 再锁 42", "info": {"why": "不论谁是发起方，都按全局一致的键（账户 id 升序）加锁，环形成不了。", "trap": "仍要捕获数据库的死锁错误重试；锁等待超时是另一层兜底，处理锁被持有太久。"}},
+     "tb": {"sub": "也先锁 17 再锁 42"}
+    },
+    "eset": {"tb>ra": {"lab": "① 先排队等 17", "bad": false}, "tb>rb": {"lab": "拿到 17 后再锁 42", "hot": false}, "ta>rb": {"lab": "② 锁 42，提交", "bad": false}},
+    "note": "按全局一致的顺序（id 升序）加锁，B 先在 17 上排队、不持有 42，环就不会出现；数据库检测到死锁会中止一方，应用捕获并重试。"
+   },
+   "follow": {
+    "ask": "批量转账一次要锁 50 个账户呢？",
+    "over": ["ta"],
+    "overLab": "50 个",
+    "opts": [
+     {"text": "50 个 id 排序后依次加锁（一条 SELECT … WHERE id IN (…) ORDER BY id FOR UPDATE）；锁持有时间变长，所以控制批大小、拆小批次，失败整体重试", "tier": "great", "why": "同样的排序规则保证无环；批越大锁越久，要主动拆。"},
+     {"text": "按业务顺序锁，出死锁就重试", "tier": "bad", "why": "50 个账户的随机顺序几乎必然和别的批次成环，会不停地死锁重试。"},
+     {"text": "锁整张 accounts 表", "tier": "good", "why": "不会死锁，但所有转账串行，吞吐掉到个位数。"}
+    ],
+    "after": {"set": {"ta": {"sub": "50 个 id 排序 · 批次拆小"}}},
+    "note": "批量也按 id 排序加锁，控制批大小，失败整体重试。"
+   }
+  }
+ }
+}

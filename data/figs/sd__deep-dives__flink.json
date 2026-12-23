@@ -1,0 +1,294 @@
+{
+ "chapter": "sd__deep-dives__flink",
+ "q": {
+  "flk-02": {
+   "title": "自己写的 Counter 服务",
+   "hint": "内存 HashMap 记每个用户最近 5 分钟的点击。找出最先让计数出错的那一环。",
+   "bad": [
+    "cnt"
+   ],
+   "badWhy": "对：Counter 服务把状态全放在内存里、按收到时间开窗。①实例崩溃计数全丢，从 Kafka 重读又不知道从哪个 offset；②加实例要重分 partition，用户的计数得跟着搬，失败场景很多；③按到达时间开窗，乱序和迟到事件会算进错的窗口。Flink 对应：keyed state + checkpoint + source 回退 offset；扩缩容按 key 重分布状态；event time + watermark。",
+   "alt": {
+    "k": "Kafka 能保留和回放，它是恢复的基础，不是问题所在。",
+    "out": "下游只是读结果。"
+   },
+   "nodes": [
+    {
+     "id": "k",
+     "t": "queue",
+     "label": "Kafka",
+     "sub": "点击事件 · 按 userId 分区",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cnt",
+     "t": "worker",
+     "label": "Counter 服务",
+     "sub": "内存 HashMap · 按到达时间",
+     "n": "×4",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "状态在进程内存里，没有快照；窗口按收到消息的时间滚动。"
+     }
+    },
+    {
+     "id": "out",
+     "t": "db",
+     "label": "结果",
+     "sub": "每用户 5 分钟点击数",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "k",
+     "b": "cnt",
+     "lab": "消费",
+     "hot": true,
+     "info": "网络延迟、分区快慢不一，事件到达顺序和发生顺序不同。"
+    },
+    {
+     "a": "cnt",
+     "b": "out",
+     "lab": "写结果",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "after": {
+    "title": "Flink：keyed state + checkpoint + event time",
+    "set": {
+     "cnt": {
+      "label": "Flink 作业",
+      "sub": "keyed state · event time",
+      "info": {
+       "why": "状态由框架按 key 管理；checkpoint 时连同 source offset 一起快照；窗口按事件时间 + watermark 关闭。",
+       "trap": "Kafka 保留期要足够长才能回放。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3 checkpoint",
+      "sub": "定期快照",
+      "x": 2,
+      "y": 3,
+      "info": {
+       "why": "崩溃后从最近 checkpoint 恢复状态，source 回到对应 offset。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cnt",
+      "b": "s3",
+      "lab": "状态 + offset 快照"
+     }
+    ],
+    "eset": {
+     "cnt>out": {
+      "bad": false,
+      "lab": "watermark 过了才关窗口"
+     }
+    },
+    "note": "崩溃：checkpoint 恢复状态 + source 回退 offset；扩容：按 key 重分布 keyed state；乱序：event time + watermark。"
+   },
+   "follow": {
+    "ask": "如果不用 Flink，只允许你改这个 Counter 服务，你最先补哪一个坑？",
+    "over": [
+     "cnt"
+    ],
+    "overLab": "先补",
+    "opts": [
+     {
+      "text": "先补崩溃丢状态：定期把计数快照和当时的 Kafka offset 一起原子地存到持久存储，重启时加载快照并从那个 offset 继续消费；这是正确性的底线，扩容和乱序之后再做",
+      "tier": "great",
+      "why": "丢数据最严重也最常发生；状态 + offset 一起快照就是 Flink checkpoint 的最小版本。"
+     },
+     {
+      "text": "先改成 event time 开窗",
+      "tier": "good",
+      "why": "能修乱序，但实例一崩计数照样全丢，正确性底线没守住。"
+     },
+     {
+      "text": "先把计数挪到 Redis",
+      "tier": "bad",
+      "why": "每条事件一次远程写，吞吐和延迟都变差，而且 offset 和计数不是原子提交，乱序问题也还在。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cnt": {
+       "sub": "状态 + offset 一起快照"
+      }
+     }
+    },
+    "note": "先做「状态 + offset」原子快照，崩溃后从快照和对应 offset 恢复。"
+   }
+  },
+  "flk-10": {
+   "title": "为了省钱的 Flink 部署",
+   "hint": "保留 1 小时、checkpoint 放本地盘、一个 JobManager。找出三个会在故障时一起出事的组件。",
+   "bad": [
+    "k",
+    "tm",
+    "jm"
+   ],
+   "badWhy": "对：①Kafka 只保留 1 小时，作业停超过 1 小时，恢复时要回退的 offset 已被删，中间数据直接丢；②checkpoint 在 TaskManager 本地盘，TaskManager 挂掉时快照跟着没了；③JobManager 只有一个，它负责调度、触发 checkpoint 和故障恢复，挂了没人管。exactly-once 依赖可回放的 source 和持久的 checkpoint，这是前提不是保证。",
+   "alt": {
+    "out": "下游没问题。"
+   },
+   "nodes": [
+    {
+     "id": "k",
+     "t": "queue",
+     "label": "Kafka",
+     "sub": "保留 1 小时",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "trap": "作业停超过 1 小时，回退的 offset 已被删除。"
+     }
+    },
+    {
+     "id": "jm",
+     "t": "api",
+     "label": "JobManager",
+     "sub": "只有 1 个",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "调度、触发 checkpoint、故障恢复都靠它。"
+     }
+    },
+    {
+     "id": "tm",
+     "t": "worker",
+     "label": "TaskManager",
+     "sub": "checkpoint 写本地盘",
+     "n": "×6",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "trap": "机器挂了，快照也没了。"
+     }
+    },
+    {
+     "id": "out",
+     "t": "db",
+     "label": "下游",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "k",
+     "b": "tm",
+     "lab": "消费",
+     "hot": true
+    },
+    {
+     "a": "jm",
+     "b": "tm",
+     "lab": "调度 + 触发 checkpoint"
+    },
+    {
+     "a": "tm",
+     "b": "out",
+     "lab": "写结果",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "保留按天 + 远端 checkpoint + JobManager HA",
+    "set": {
+     "k": {
+      "sub": "保留 7 天"
+     },
+     "tm": {
+      "sub": "checkpoint 写 S3"
+     },
+     "jm": {
+      "sub": "×2 · ZooKeeper 选主",
+      "n": "×2"
+     }
+    },
+    "add": [
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3",
+      "sub": "checkpoint",
+      "x": 3,
+      "y": 3,
+      "info": {
+       "why": "持久远端存储，和计算节点故障隔离。"
+      }
+     },
+     {
+      "id": "zk",
+      "t": "db",
+      "label": "ZooKeeper",
+      "sub": "选主",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "主 JobManager 挂了，备用接管并从最近 checkpoint 恢复。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "tm",
+      "b": "s3",
+      "lab": "快照"
+     },
+     {
+      "a": "jm",
+      "b": "zk",
+      "lab": "选主"
+     }
+    ],
+    "note": "Kafka 保留期按天配；checkpoint 写 S3/HDFS；JobManager 多实例 + ZooKeeper 选主做 HA。"
+   },
+   "follow": {
+    "ask": "S3 上的 checkpoint 越积越多，你保留几个？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "保留",
+    "opts": [
+     {
+      "text": "自动 checkpoint 只保留最近 2–3 个（防止最新那个损坏），增量 checkpoint 由 Flink 管理引用；升级或改代码前手动打 savepoint 单独长期保留，S3 再配生命周期规则清理孤儿文件",
+      "tier": "great",
+      "why": "checkpoint 用于故障恢复，留几个就够；需要长期保留的场景用 savepoint。"
+     },
+     {
+      "text": "全部保留，以防万一",
+      "tier": "bad",
+      "why": "存储无限增长，而且很老的 checkpoint 对应的 Kafka offset 早已过期，留着也恢复不了。"
+     },
+     {
+      "text": "只保留最新 1 个",
+      "tier": "good",
+      "why": "省空间，但最新那个如果写坏了就没有退路。"
+     }
+    ],
+    "after": {
+     "set": {
+      "s3": {
+       "sub": "保留最近 3 个 + savepoint"
+      }
+     }
+    },
+    "note": "自动 checkpoint 保留最近 2–3 个；升级前打 savepoint 长期保留；S3 生命周期清理孤儿文件。"
+   }
+  }
+ }
+}

@@ -1,0 +1,329 @@
+{
+ "chapter": "sd__deep-dives__redis",
+ "q": {
+  "rdis-02": {
+   "title": "有过期时间的锁，就没问题？",
+   "bad": [
+    "A"
+   ],
+   "badWhy": "对：A 停顿 15 秒超过了 10 秒 TTL，锁过期后 B 拿到锁；A 醒来直接 DEL，把 B 的锁删了，C 又拿到——同一笔订单三个进程同时处理。而且 A 醒来后在没锁的情况下照样把活干完。",
+   "alt": {
+    "redis": "Redis 按 TTL 过期是对的。问题是 A 醒来以后删了谁的锁、又写了什么。",
+    "B": "B 在锁过期后合法拿到了锁。",
+    "C": "C 拿锁也是合法的——锁是被别人删掉的。",
+    "pg": "数据库只是照单全收，它没被告知谁的写已经过期。"
+   },
+   "nodes": [
+    {
+     "id": "A",
+     "t": "worker",
+     "label": "进程 A",
+     "sub": "GC 停顿 15 秒 · 醒来 DEL",
+     "x": 0,
+     "y": 0,
+     "info": {
+      "trap": "DEL 不看是谁的锁。"
+     }
+    },
+    {
+     "id": "B",
+     "t": "worker",
+     "label": "进程 B",
+     "sub": "锁过期后拿到",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "C",
+     "t": "worker",
+     "label": "进程 C",
+     "sub": "B 的锁被删后拿到",
+     "x": 0,
+     "y": 3
+    },
+    {
+     "id": "redis",
+     "t": "cache",
+     "label": "Redis",
+     "sub": "lock:order:9 EX 10",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "SET NX EX 10：崩溃也不会死锁。",
+      "cap": "平时处理 200 ms，TTL 10 秒绰绰有余——直到长尾出现。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "订单表",
+     "sub": "三个进程都在写",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "A",
+     "b": "redis",
+     "lab": "t=15 s DEL（删的是 B 的）",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "B",
+     "b": "redis",
+     "lab": "t=10 s SET NX 成功"
+    },
+    {
+     "a": "C",
+     "b": "redis",
+     "lab": "t=15 s SET NX 成功"
+    },
+    {
+     "a": "A",
+     "b": "pg",
+     "lab": "无锁照写",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "B",
+     "b": "pg",
+     "lab": "写"
+    }
+   ],
+   "walk": [
+    {
+     "at": "A",
+     "ms": 0,
+     "note": "A 拿锁 token-A，开始处理"
+    },
+    {
+     "at": "A",
+     "ms": 15000,
+     "note": "GC 停顿 15 秒"
+    },
+    {
+     "at": "redis",
+     "ms": 0,
+     "note": "t=10 s 锁过期，B 拿到 token-B"
+    },
+    {
+     "at": "A",
+     "ms": 0,
+     "note": "A 醒来，DEL 把 B 的锁删了"
+    },
+    {
+     "at": "C",
+     "ms": 0,
+     "note": "C 拿到锁：A、B、C 同时在处理订单 9"
+    }
+   ],
+   "after": {
+    "title": "Lua 校验再删 + fencing token 兜底",
+    "set": {
+     "A": {
+      "sub": "Lua：token 相等才删"
+     },
+     "redis": {
+      "sub": "锁值 = token · 单调递增"
+     },
+     "pg": {
+      "sub": "WHERE fence < 新 token",
+      "info": {
+       "why": "每次拿锁拿到一个递增的 fencing token，写订单时带上；数据库拒绝比当前更旧的 token。",
+       "trap": "只修删除不够：A 醒来后仍会无锁写。"
+      }
+     }
+    },
+    "eset": {
+     "A>redis": {
+      "lab": "Lua GET==token 才 DEL → 不删",
+      "bad": false
+     },
+     "A>pg": {
+      "lab": "旧 token → 被拒",
+      "bad": false
+     }
+    },
+    "note": "释放用 Lua 校验 token 再删（一步完成）；TTL 按长尾设或看门狗续期；最终靠数据库条件更新 / fencing token 拒绝过期持有者的写。"
+   },
+   "follow": {
+    "ask": "续期的看门狗线程也一起被 GC 停住了呢？",
+    "over": [
+     "A"
+    ],
+    "overLab": "一起停",
+    "opts": [
+     {
+      "text": "所以续期只能降低概率，不能保证正确；正确性必须靠存储层的 fencing token / 条件更新，过期持有者的写会被拒",
+      "tier": "great",
+      "why": "进程内的任何机制都会和进程一起停住，只有外部存储能做最后裁判。"
+     },
+     {
+      "text": "把 TTL 设成 1 小时",
+      "tier": "bad",
+      "why": "进程崩溃后这笔订单要卡 1 小时，而且更长的停顿照样会超时。"
+     },
+     {
+      "text": "看门狗放到单独的进程里",
+      "tier": "good",
+      "why": "能躲过本进程的 GC，但网络分区时照样失效。"
+     }
+    ],
+    "after": {
+     "set": {
+      "pg": {
+       "sub": "fencing token 是最后防线"
+      }
+     }
+    },
+    "note": "看门狗会和进程一起停；正确性靠 fencing token。"
+   }
+  },
+  "rdis-08": {
+   "title": "INCR 之后每次都 EXPIRE",
+   "bad": [
+    "app"
+   ],
+   "badWhy": "对：每个请求都 EXPIRE 60，过期时间被不断往后推——每秒 2 次的用户 key 永远到不了过期，计数一路涨过 100 后被永久限流。而且 INCR 和 EXPIRE 分两次发，中间崩溃就留下一个没有 TTL 的计数。",
+   "alt": {
+    "redis": "Redis 照指令执行；它不会自己在一分钟后清零。",
+    "u": "用户只是正常地持续使用。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "用户",
+     "sub": "持续每秒 2 次",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "app",
+     "t": "api",
+     "label": "应用",
+     "sub": "INCR，再 EXPIRE 60",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "两条命令分开发送，每个请求都重置 TTL。"
+     }
+    },
+    {
+     "id": "redis",
+     "t": "cache",
+     "label": "Redis",
+     "sub": "rl:{userId} TTL 永远 60",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "计数 key。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "app",
+     "lab": "请求",
+     "hot": true
+    },
+    {
+     "a": "app",
+     "b": "redis",
+     "lab": "① INCR ② EXPIRE 60",
+     "hot": true,
+     "bad": true,
+     "info": "第 51 秒时计数已到 102，TTL 又被设回 60 秒——永远不会过期。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "第 0 秒第一个请求"
+    },
+    {
+     "at": "redis",
+     "ms": 1,
+     "note": "INCR=1，EXPIRE 60"
+    },
+    {
+     "at": "u",
+     "ms": 50000,
+     "note": "持续每秒 2 次"
+    },
+    {
+     "at": "redis",
+     "ms": 1,
+     "note": "第 50 秒 INCR=101 > 100 → 429；EXPIRE 又推到 60 秒后"
+    },
+    {
+     "at": "app",
+     "ms": 0,
+     "note": "只要用户还在请求，就永远被拒"
+    }
+   ],
+   "after": {
+    "title": "只在第一个请求设过期，Lua 原子执行",
+    "set": {
+     "app": {
+      "sub": "Lua：INCR==1 才 EXPIRE"
+     },
+     "redis": {
+      "sub": "或 key 带窗口：rl:{uid}:{分钟}"
+     }
+    },
+    "eset": {
+     "app>redis": {
+      "lab": "一条 Lua 调用",
+      "bad": false
+     }
+    },
+    "addE": [
+     {
+      "a": "app",
+      "b": "u",
+      "lab": "超限 429 + Retry-After"
+     }
+    ],
+    "note": "只在 INCR 返回 1 时设过期，并用 Lua 把两步变成一条命令；或把窗口编号放进 key。拒绝时返回 429 + Retry-After。MULTI 包起来但仍每次 EXPIRE 也不行。"
+   },
+   "follow": {
+    "ask": "固定窗口在第 59 秒和第 61 秒各放 100 次，等于 2 秒内放了 200 次，你在意吗？怎么改？",
+    "over": [
+     "redis"
+    ],
+    "overLab": "边界",
+    "opts": [
+     {
+      "text": "看业务：只防滥用就接受；在意的话用滑动窗口计数（本窗口 + 上一窗口按剩余比例加权）或 token bucket，都只多存一两个数",
+      "tier": "great",
+      "why": "先说是否需要，再给只多一点点状态的近似方案。"
+     },
+     {
+      "text": "改成 sliding window log，每个请求存一条时间戳",
+      "tier": "good",
+      "why": "精确，但每用户每分钟 100 条记录，内存大一两个数量级。"
+     },
+     {
+      "text": "窗口缩短到 1 秒",
+      "tier": "bad",
+      "why": "边界问题照样存在，还把每分钟限额变成了每秒限额，语义变了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "redis": {
+       "sub": "滑动窗口计数"
+      }
+     }
+    },
+    "note": "在意边界突发就用滑动窗口计数或 token bucket。"
+   }
+  }
+ }
+}

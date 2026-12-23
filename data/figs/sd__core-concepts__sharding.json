@@ -1,0 +1,155 @@
+{
+ "chapter": "sd__core-concepts__sharding",
+ "q": {
+  "shrd-03": {
+   "title": "订单表按季度分 12 片",
+   "hint": "先在图上点出问题的根源，再写答案。点每个分片看它每秒承受多少写。",
+   "bad": ["rt"],
+   "badWhy": "对：分片键是 created_at 范围，所有新订单的时间都落在当前季度，2 万笔/秒全派给同一片；另外 11 片只剩历史查询，等于没分片。用户最常看的也是最近订单，读热点也在这一片。",
+   "alt": {
+    "cur": "这一片确实被打爆了，但它是受害者。是谁把所有写入都派给它的？",
+    "old": "历史分片闲着，这是症状。根源在哪一层决定数据去哪？",
+    "app": "订单服务无状态，加机器很容易，不是瓶颈。"
+   },
+   "nodes": [
+    {"id": "u", "t": "client", "label": "下单用户", "sub": "峰值 2 万笔/s", "x": 0, "y": 1},
+    {"id": "app", "t": "api", "label": "订单服务", "n": "×20", "x": 1, "y": 1,
+     "info": {"why": "无状态，水平扩。"}},
+    {"id": "rt", "t": "lb", "label": "分片路由", "sub": "按 created_at 季度", "x": 2.3, "y": 1,
+     "info": {"why": "决定每一行写到哪一片。", "trap": "新订单的 created_at 都是「现在」，永远命中最新那一片。"}},
+    {"id": "cur", "t": "db", "label": "当前季度片", "sub": "2 万写/s", "x": 4, "y": 0,
+     "info": {"why": "本季度所有新订单。", "cap": "单个 Postgres 主库约 5,000 写/s。", "num": "2 万 ÷ 5,000 = 4 倍过载。"}},
+    {"id": "old", "t": "db", "label": "历史 11 片", "sub": "几乎只读", "n": "×11", "x": 4, "y": 2,
+     "info": {"why": "过去的季度。", "num": "写入接近 0，机器大部分闲着。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "app", "lab": "2 万/s", "hot": true},
+    {"a": "app", "b": "rt", "lab": "2 万/s", "hot": true},
+    {"a": "rt", "b": "cur", "lab": "2 万/s 全在这", "hot": true, "bad": true, "info": "写热点 + 读热点（最近订单）都在同一片。"},
+    {"a": "rt", "b": "old", "lab": "≈ 0 写", "dash": true}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "大促零点，用户下单"},
+    {"at": "app", "ms": 30, "note": "到订单服务约 30 ms"},
+    {"at": "rt", "ms": 1, "note": "按 created_at 路由：今天 → 当前季度片"},
+    {"at": "cur", "ms": 500, "note": "这一片被 4 倍的写入压着，排队约 500 ms，开始超时"},
+    {"at": "u", "ms": 30, "note": "用户转圈或下单失败"}
+   ],
+   "after": {
+    "title": "按 order_id hash，报表交给数仓",
+    "set": {
+     "rt": {"sub": "hash(order_id) % 12"},
+     "cur": {"label": "分片 1–6", "sub": "各约 1,700 写/s", "n": "×6"},
+     "old": {"label": "分片 7–12", "sub": "各约 1,700 写/s", "n": "×6"}
+    },
+    "eset": {
+     "rt>cur": {"lab": "均匀 · 每片约 1,700/s", "bad": false},
+     "rt>old": {"lab": "均匀 · 每片约 1,700/s", "dash": false, "hot": true}
+    },
+    "add": [
+     {"id": "dw", "t": "db", "label": "数仓", "sub": "季度报表在这里跑", "x": 2.3, "y": 2.6,
+      "info": {"why": "跨时间的分析交给离线；在线库的分片方式不迁就报表。", "trap": "范围分片只适合不同用户天然查不同区间的场景，比如多租户按租户分段。"}}
+    ],
+    "addE": [{"a": "old", "b": "dw", "lab": "CDC 同步", "dash": true}],
+    "walk": [
+     {"at": "u", "ms": 0, "note": "用户下单"},
+     {"at": "app", "ms": 30, "note": "到订单服务约 30 ms"},
+     {"at": "rt", "ms": 1, "note": "hash(order_id) 选片，12 片均匀分布"},
+     {"at": "cur", "ms": 3, "note": "每片约 1,700 写/s，远低于 5,000 上限，约 3 ms 提交"},
+     {"at": "u", "ms": 30, "note": "下单成功，总共约 65 ms"}
+    ],
+    "note": "hash(order_id) 把 2 万/s 均匀分到 12 片（每片约 1,700/s，单库上限约 5,000）；季度报表走数仓。"
+   },
+   "follow": {
+    "ask": "按 order_id hash 以后，「查某个用户的所有订单」怎么办？",
+    "over": ["rt"],
+    "overLab": "散了",
+    "opts": [
+     {"text": "建一张按 user_id 分片的索引表 (user_id → order_id, created_at)，下单时用 outbox 异步更新；如果「按用户查」才是主路径，干脆整个订单表按 user_id 分片", "tier": "great", "why": "按用户查只打一片索引再批量取订单，不用 12 片全扫；选哪个当主分片键看最常见的查询。"},
+     {"text": "查的时候 12 片全部扫一遍再合并", "tier": "bad", "why": "每次查询打 12 片，最慢的那片决定延迟，分片越多越糟。"},
+     {"text": "在订单服务里缓存每个用户的订单列表", "tier": "good", "why": "热用户能省掉扫描，但缓存未命中和失效时还是要全片扫。"}
+    ],
+    "after": {
+     "add": [{"id": "idx", "t": "nosql", "label": "用户订单索引", "sub": "按 user_id 分片", "x": 1, "y": 2.6,
+              "info": {"why": "user_id → [order_id, created_at]，「我的订单」只查一片。", "trap": "异步更新，刚下的单可能晚几百毫秒出现在列表里。"}}],
+     "addE": [{"a": "app", "b": "idx", "lab": "outbox 异步更新"}]
+    },
+    "note": "加一张按 user_id 分片的索引表：「我的订单」先查一片索引，再按 order_id 定点取。"
+   }
+  },
+  "shrd-09": {
+   "title": "每次消费都走 2PC",
+   "hint": "先在图上点出让「最常见的操作」变成跨片事务的那个组件，再写答案。",
+   "bad": ["tx"],
+   "badWhy": "对：transactions 按 transaction_id 分片，和 accounts 的 user_id 不一致，同一个用户的余额和流水几乎总在不同的片上。于是每一次消费都要跨片 2PC：协调者等两边 prepare 再 commit，慢、持锁久，任何一方中途挂掉都可能卡住。",
+   "alt": {
+    "co": "2PC 确实慢又脆弱，但为什么每一次消费都要它？根源在数据是怎么分的。",
+    "ac": "accounts 按 user_id 分是合理的。和它对不上的是谁？",
+    "svc": "钱包服务只是照着数据分布去协调事务。"
+   },
+   "nodes": [
+    {"id": "u", "t": "client", "label": "用户", "sub": "消费 ¥30", "x": 0, "y": 1},
+    {"id": "svc", "t": "api", "label": "钱包服务", "x": 1, "y": 1,
+     "info": {"why": "扣余额 + 写一条流水，必须同时成功。"}},
+    {"id": "co", "t": "worker", "label": "2PC 协调者", "sub": "prepare → commit", "x": 2.3, "y": 1,
+     "info": {"why": "两阶段提交：先让所有参与方 prepare，都同意再 commit。", "trap": "协调者在 prepare 之后挂掉，参与方只能持锁干等。", "num": "比本地事务多 2 轮跨机往返，持锁时间约 5–10 倍。"}},
+    {"id": "ac", "t": "db", "label": "accounts", "sub": "按 user_id · 分片 3", "x": 4, "y": 0,
+     "info": {"why": "用户余额。"}},
+    {"id": "tx", "t": "db", "label": "transactions", "sub": "按 txn_id · 分片 7", "x": 4, "y": 2,
+     "info": {"why": "流水记录。", "trap": "按 transaction_id 分，同一个用户的流水散在各片，和他的余额基本不在一起。"}}
+   ],
+   "edges": [
+    {"a": "u", "b": "svc", "lab": "消费", "hot": true},
+    {"a": "svc", "b": "co", "lab": "开跨片事务", "hot": true},
+    {"a": "co", "b": "ac", "lab": "prepare · 锁余额", "hot": true, "info": "锁一直持有到 commit。"},
+    {"a": "co", "b": "tx", "lab": "prepare · 写流水", "hot": true, "bad": true}
+   ],
+   "walk": [
+    {"at": "u", "ms": 0, "note": "用户付款"},
+    {"at": "svc", "ms": 30, "note": "到钱包服务约 30 ms"},
+    {"at": "co", "ms": 1, "note": "开 2PC"},
+    {"at": "ac", "ms": 5, "note": "分片 3 prepare：锁住余额行"},
+    {"at": "tx", "ms": 5, "note": "分片 7 prepare：写流水"},
+    {"at": "co", "ms": 10, "note": "两边都同意，再发一轮 commit；余额行被锁了约 20 ms"},
+    {"at": "u", "ms": 30, "note": "成功，但比单片本地事务慢几倍，任何一方抖一下就卡住"}
+   ],
+   "after": {
+    "title": "同一用户住同一片；转账用 saga",
+    "drop": ["co"],
+    "set": {
+     "ac": {"label": "用户分片 3", "sub": "accounts + transactions", "info": {"why": "两张表都按 user_id 分片，同一用户的余额和流水在同一片。", "cap": "扣余额 + 写流水是一个本地事务，约 3 ms。"}},
+     "tx": {"label": "用户 B 分片 8", "sub": "按 user_id", "info": {"why": "转账的收款方在另一片。"}}
+    },
+    "add": [
+     {"id": "sg", "t": "worker", "label": "转账 saga", "sub": "先扣 A 再加 B", "x": 2.3, "y": 2,
+      "info": {"why": "只有跨用户转账才跨片：① 扣 A（分片 3）② 加 B（分片 8），② 失败就补偿给 A 退款。", "trap": "每一步要幂等，补偿也要幂等；换来的是最终一致。"}}
+    ],
+    "addE": [
+     {"a": "svc", "b": "ac", "lab": "本地事务：扣 + 写流水", "hot": true},
+     {"a": "svc", "b": "sg", "lab": "仅转账"},
+     {"a": "sg", "b": "ac", "lab": "① 扣 A"},
+     {"a": "sg", "b": "tx", "lab": "② 加 B · 失败补偿"}
+    ],
+    "walk": [
+     {"at": "u", "ms": 0, "note": "用户付款"},
+     {"at": "svc", "ms": 30, "note": "到钱包服务约 30 ms"},
+     {"at": "ac", "ms": 3, "note": "分片 3 一个本地事务：扣余额 + 写流水，约 3 ms"},
+     {"at": "u", "ms": 30, "note": "成功；总共约 63 ms，不依赖任何协调者"}
+    ],
+    "note": "transactions 也按 user_id 分片，消费回到单片本地事务；只有跨用户转账走 saga + 补偿。频繁需要分布式事务，说明分片键选错了。"
+   },
+   "follow": {
+    "ask": "saga 扣了 A 的钱、给 B 加钱之前，A 看到的余额对吗？这可以接受吗？",
+    "over": ["sg"],
+    "overLab": "在途",
+    "opts": [
+     {"text": "A 看到已扣款的余额是对的（钱在途），B 暂时没到账；界面显示「转账处理中」，这是可以接受的。关键是顺序必须先扣后加，绝不先给 B 加钱", "tier": "great", "why": "中间状态只会让钱「暂时不见」，不会「凭空多出来」；先加后扣的话 A 可能已经把钱花掉了。"},
+     {"text": "不能接受，必须改回 2PC", "tier": "bad", "why": "为了几百毫秒的在途状态，把所有转账都换成脆弱的 2PC，不划算；银行转账本来就有「处理中」。"},
+     {"text": "在 B 到账前把 A 的余额显示成扣款前", "tier": "good", "why": "看着「没变」，但 A 能按旧余额再花一次，可能透支。"}
+    ],
+    "after": {"set": {"sg": {"sub": "先扣后加 · 显示处理中"}}},
+    "note": "saga 的中间状态要设计成安全的方向：先扣后加，A 看到在途扣款，B 稍后到账，界面显示「处理中」。"
+   }
+  }
+ }
+}

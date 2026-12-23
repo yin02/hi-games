@@ -410,5 +410,270 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "dbix-sb1",
+   "kind": "flow",
+   "title": "个人主页 feed 的慢查询",
+   "brief": "面试官：posts 表 20 亿行，个人主页的查询是 WHERE user_id = ? AND created_at > 30 天前 ORDER BY created_at DESC LIMIT 20。现在 posts 上只有 user_id 单列索引，每次要把这个人的几百条帖子全读出来、回表、再排序，Postgres 主库 CPU 已经 90%。下个月主页要对未登录访客开放，流量 ×10。把设计改到能扛住 ×10、没有单点、不超预算。",
+   "facts": [
+    "平时：主页 feed 读 4,000/s，发帖 400/s；目标 ×10",
+    "posts 20 亿行，平均每人约 300 条帖子；feed 只要 title、like_count、created_at 三列，content 平均 2 KB",
+    "只有 user_id 索引时：单实例（主库或副本）约 5,000 次查询/s",
+    "只读副本最多 5 个；刚发过帖的用户约 5% 的读要走主库（read-your-writes）",
+    "月预算 $4.1K（AWS 价）/ $4.3K（GCP 价）"
+   ],
+   "target": 10,
+   "budget": 4100,
+   "classes": [
+    {
+     "id": "feed",
+     "label": "看个人主页",
+     "rate": 4000,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "replicas",
+      "primary"
+     ]
+    },
+    {
+     "id": "post",
+     "label": "发帖",
+     "rate": 400,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "primary"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "负载均衡",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 60000,
+     "max": 4,
+     "cost": 104,
+     "cost0": 204,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "Feed API",
+     "x": 2,
+     "y": 1,
+     "n": 2,
+     "cap": 3000,
+     "max": 40,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "replicas",
+     "type": "cache",
+     "label": "只读副本（异步）",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 5000,
+     "hit": 0.95,
+     "max": 5,
+     "cost": 385,
+     "note": "这里的命中率 = 由副本处理的读比例；剩下 5% 是刚发过帖的用户读自己的主页，走主库",
+     "capNote": "每个副本和主库一样只有 user_id 索引，约 5,000 次 feed 查询/s",
+     "cost0": 755,
+     "svc": "pg.m",
+     "costG": 369
+    },
+    {
+     "id": "primary",
+     "type": "db",
+     "label": "Postgres 主库",
+     "x": 5,
+     "y": 1,
+     "n": 1,
+     "cap": 5000,
+     "max": 1,
+     "cost": 385,
+     "capNote": "只有 user_id 索引：每次读这个人几百个索引条目、几百次回表再排序，约 5,000 次查询/s；单主写入，不能水平扩",
+     "cost0": 755,
+     "svc": "pg.m",
+     "costG": 369
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "comp",
+     "label": "建复合索引 (user_id, created_at DESC)",
+     "desc": "等值列在前、排序列在后：按索引顺序读 20 条就停，不用排序",
+     "set": {
+      "primary": {
+       "cap": 12000,
+       "capNote": "只读 20 个索引条目 + 20 次回表，约 12,000 次/s"
+      },
+      "replicas": {
+       "cap": 12000,
+       "capNote": "副本同样建好复合索引（索引随 WAL 复制过来），约 12,000 次/s"
+      }
+     },
+     "excl": [
+      "cover",
+      "fat",
+      "rev"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "cover",
+     "label": "建覆盖索引 (user_id, created_at DESC) INCLUDE (title, like_count)",
+     "desc": "feed 要的三列都在索引叶子里，index-only scan，不用回表",
+     "set": {
+      "primary": {
+       "cap": 20000,
+       "capNote": "20 个条目挤在一两个索引页里，不回表，约 20,000 次/s"
+      },
+      "replicas": {
+       "cap": 20000,
+       "capNote": "副本同样是 index-only scan，约 20,000 次/s"
+      }
+     },
+     "excl": [
+      "comp",
+      "fat",
+      "rev"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "fat",
+     "label": "覆盖索引把 content 也 INCLUDE 进去",
+     "desc": "所有字段都在索引里，任何查询都不用回表",
+     "set": {
+      "primary": {
+       "cap": 6000,
+       "capNote": "索引几乎和表一样大，装不进内存；每次发帖还要把 2 KB 的 content 再写一遍进索引"
+      },
+      "replicas": {
+       "cap": 9000,
+       "capNote": "索引太大，缓存命中率低，约 9,000 次/s"
+      }
+     },
+     "risk": "索引膨胀到和表差不多大、装不进内存，写放大翻倍，换来的读提升还不如只 INCLUDE 小列",
+     "excl": [
+      "comp",
+      "cover",
+      "rev"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "rev",
+     "label": "建复合索引 (created_at, user_id)",
+     "desc": "两列都在索引里了",
+     "set": {
+      "primary": {
+       "capNote": "范围列在最左边：要扫 30 天内全站所有人的帖子再按 user_id 过滤，优化器宁可继续用 user_id 索引，约 5,000 次/s"
+      },
+      "replicas": {
+       "capNote": "同上，几乎没帮助"
+      }
+     },
+     "excl": [
+      "comp",
+      "cover",
+      "fat"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "allidx",
+     "label": "每一列各建一个单列索引（以防万一）",
+     "desc": "user_id、created_at、title、like_count、status、content 各一个",
+     "set": {
+      "primary": {
+       "cap": 4000,
+       "capNote": "每次发帖要更新 6 棵 B-tree；单列索引组合不出 (user_id, created_at) 的顺序，读几乎没变快"
+      }
+     },
+     "risk": "写放大 6 倍、磁盘暴涨，读查询还是要回表排序",
+     "cost0": 0
+    },
+    {
+     "id": "replica",
+     "label": "开只读副本，feed 读走副本",
+     "desc": "普通读走副本；刚发过帖的用户读主库",
+     "on": [
+      "replicas"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "bigger",
+     "label": "主库换顶配机型",
+     "desc": "核数和内存翻倍",
+     "set": {
+      "primary": {
+       "cap": 8000,
+       "cost": 770,
+       "capNote": "核多了，但每次查询读的行数没变，只到约 8,000 次/s",
+       "cost0": 1510,
+       "svc": "pg.m",
+       "scaled": 2,
+       "costG": 738
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "主库加同步备库 + 自动故障切换",
+     "desc": "主库挂了几秒内切到备库",
+     "set": {
+      "primary": {
+       "ha": true
+      }
+     },
+     "cost": 380,
+     "cost0": 740,
+     "costG": 360
+    }
+   ],
+   "rubric": {
+    "answer": "先算账：×10 是 4 万次 feed 读/s + 4,000 次发帖/s。只有 user_id 索引时每台（主库或副本）约 5,000 次/s，副本开满 5 个也只有约 2.5 万，换顶配主库也只到 8,000，所以先要让单次查询变便宜。建复合索引时等值列 user_id 在前、排序列 created_at 在后，按索引顺序读 20 条就停，每台约 1.2 万次/s；4 万读要 4 个副本。再进一步用覆盖索引 (user_id, created_at DESC) INCLUDE (title, like_count)：feed 要的三列都在索引叶子里，不回表，每台约 2 万次/s，2 个副本正好扛住 4 万读；主库只剩 4,000 写 + 5% 刚发帖用户的读 2,000 = 6,000/s。Feed API 4.4 万 ÷ 3,000 ≈ 15 台，负载均衡 2 台，主库加同步备库去单点。合计 15 台 API + 2 台 LB + 2 个副本 + 主库和备库，约 $3,663/月（GCP 约 $3,872），在 $4.1K（AWS 价）/ $4.3K（GCP 价） 以内；只建复合索引要 4 个副本，约 $4,443（GCP 约 $4,620），超预算。(created_at, user_id) 把范围列放在最左边，要扫 30 天内全站的帖子，几乎没用；把 content 也 INCLUDE 进去，索引和表一样大、装不进内存，写放大翻倍；每列各建一个索引只会让写变慢。",
+    "must": [
+     "算出 ×10 是 4 万读/s + 4,000 写/s，只靠副本（每个约 5,000/s，最多 5 个）扛不住，要先把单次查询变便宜",
+     "说出复合索引列序：等值列 user_id 在前、排序列 created_at 在后，并说明 (created_at, user_id) 为什么没用",
+     "用覆盖索引 INCLUDE 小列省掉回表，算出副本从 4 个降到 2 个；指出不能把 content 也 INCLUDE",
+     "按数字定 API 台数和副本数，主库加备库去单点"
+    ],
+    "traps": [
+     "不改索引，只堆副本或换更大的主库",
+     "每列各建一个索引，或把 content 也塞进覆盖索引"
+    ]
+   },
+   "budget0": 7900,
+   "budgetG": 4300
+  }
  ]
 }

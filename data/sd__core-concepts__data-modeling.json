@@ -400,5 +400,239 @@
    "pushback": "",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "dmod-sb1",
+   "kind": "flow",
+   "title": "每页 20 个 COUNT(*)",
+   "brief": "面试官：社交 app 的 feed 每页 20 条帖子，每条都显示点赞数和作者。现在 schema 完全规范化：点赞数是每次现场 SELECT COUNT(*) FROM likes WHERE post_id = ?，作者 join users 表。平时靠堆了 10 个读副本勉强扛住，晚高峰会到平时的 10 倍，而且爆款帖刚发出时每秒几千个赞。只靠改 schema 和读写方式，把它改到能扛住 ×10、没有单点、不超预算。",
+   "facts": [
+    "平时：feed 页面加载 5,000/s，普通点赞 1,000/s，爆款帖点赞 300/s；晚高峰 ×10",
+    "平均每帖约 500 个赞：一页 20 次 COUNT ≈ 扫 1 万个索引条目，一个读副本约 500 页/s；爆款帖 200 万个赞，单次 COUNT 要几百毫秒",
+    "改成 posts.like_count 列后，一页就是一次 20 行的查询 + join 作者，一个读副本约 6,000 页/s",
+    "同一行 UPDATE 要排队拿行锁，单行约 400 次/s；主库约 1.5 万写/s",
+    "月预算 $14K（AWS 价）/ $14K（GCP 价）"
+   ],
+   "target": 10,
+   "budget": 14000,
+   "classes": [
+    {
+     "id": "feed",
+     "label": "feed 页面加载",
+     "rate": 5000,
+     "path": [
+      "users",
+      "gw",
+      "api",
+      "db"
+     ]
+    },
+    {
+     "id": "like",
+     "label": "普通点赞",
+     "rate": 1000,
+     "path": [
+      "users",
+      "gw",
+      "api",
+      "primary"
+     ]
+    },
+    {
+     "id": "hot",
+     "label": "爆款帖点赞",
+     "rate": 300,
+     "path": [
+      "users",
+      "gw",
+      "api",
+      "hotrow"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "type": "lb",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 30000,
+     "max": 20,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 250,
+     "svc": "proxy",
+     "costG": 147
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "Feed / Like API",
+     "x": 2,
+     "y": 1,
+     "n": 4,
+     "cap": 3000,
+     "max": 60,
+     "cost": 128,
+     "note": "无状态，可以水平扩",
+     "cost0": 180,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "db",
+     "type": "db",
+     "label": "Postgres 读副本（feed 查询）",
+     "x": 4,
+     "y": 0,
+     "n": 10,
+     "cap": 500,
+     "max": 12,
+     "cost": 770,
+     "capNote": "现场 COUNT：一页约扫 1 万个索引条目，一个副本约 500 页/s；最多 12 个副本",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "primary",
+     "type": "db",
+     "label": "Postgres 主库（写）",
+     "x": 4,
+     "y": 1,
+     "n": 1,
+     "cap": 15000,
+     "max": 1,
+     "cost": 770,
+     "capNote": "点赞只是 INSERT INTO likes (user_id, post_id)，主键防重复赞；单主约 1.5 万写/s",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    },
+    {
+     "id": "hotrow",
+     "type": "db",
+     "label": "爆款帖的点赞写入",
+     "x": 4,
+     "y": 2,
+     "n": 1,
+     "cap": 100000,
+     "max": 1,
+     "ha": true,
+     "cost": 0,
+     "capNote": "现在每个赞只是往 likes 插一行，不同的行互不阻塞",
+     "note": "跑在主库上，费用算在主库里",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "cnt",
+     "label": "点赞数反规范化成 posts.like_count",
+     "desc": "点赞时同一事务里 INSERT likes + UPDATE posts SET like_count = like_count + 1；feed 直接读列",
+     "set": {
+      "db": {
+       "cap": 6000,
+       "capNote": "一页一次 20 行查询 + join 作者，一个副本约 6,000 页/s"
+      },
+      "primary": {
+       "cap": 12000,
+       "capNote": "每个赞两条语句（INSERT + UPDATE），约 1.2 万赞/s"
+      },
+      "hotrow": {
+       "cap": 400,
+       "capNote": "爆款帖的每个赞都要 UPDATE 同一行 posts.like_count，排队拿行锁，约 400 次/s"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "shard",
+     "label": "计数拆成 16 个子行 post_counts(post_id, slot)",
+     "desc": "写时随机挑一个 slot 加一，读时 16 行求和（只对热帖拆）",
+     "set": {
+      "hotrow": {
+       "cap": 6400,
+       "capNote": "16 个子行各自排队，约 16 × 400 = 6,400 次/s"
+      }
+     },
+     "excl": [
+      "redis"
+     ],
+     "cost0": 0
+    },
+    {
+     "id": "redis",
+     "label": "点赞数先在 Redis INCR，每秒批量刷回 like_count",
+     "desc": "Redis 主从两个节点，刷回时一条 UPDATE 合并一秒的增量",
+     "set": {
+      "hotrow": {
+       "cap": 100000,
+       "capNote": "Redis INCR 每秒几万次，数据库每秒只收一条合并后的 UPDATE"
+      }
+     },
+     "cost": 1000,
+     "excl": [
+      "shard"
+     ],
+     "cost0": 1000,
+     "costG": 1000
+    },
+    {
+     "id": "denorm",
+     "label": "把作者名和头像复制进每条帖子",
+     "desc": "feed 查询不再 join users",
+     "set": {
+      "db": {
+       "cap": 9000,
+       "capNote": "不 join 作者，一个副本约 9,000 页/s"
+      }
+     },
+     "risk": "改名 / 换头像要更新这个人几千上万条帖子，更新期间新旧名字混着显示",
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "主库主备自动切换",
+     "desc": "主库挂了几十秒内切到备库",
+     "set": {
+      "primary": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    }
+   ],
+   "rubric": {
+    "answer": "先算 ×10：feed 5 万页/s，普通点赞 1 万/s，爆款帖点赞 3,000/s。现场 COUNT 一页要扫约 1 万个索引条目，一个副本 500 页/s，5 万页/s 要 100 个副本，上限 12 个，所以完全规范化的 schema 在这个访问模式下扛不住，要把点赞数反规范化成 posts.like_count：一页就是一次 20 行查询 + join 作者，一个副本 6,000 页/s，5 万 ÷ 6,000 → 9 个副本。代价在写入侧：每个赞变成同一事务里 INSERT likes + UPDATE posts 两条语句，主库约 1.2 万赞/s，1 万/s 还够；但爆款帖每秒 3,000 次 UPDATE 同一行，排队拿行锁只有约 400 次/s，反规范化制造了一个新热点。把热帖的计数拆成 16 个子行 (post_id, slot)，写时随机挑一个 slot，读时 16 行求和，约 6,400 次/s；也可以 Redis INCR + 每秒批量刷回，但多约 $1K/月和一个要维护的组件。作者名和头像不要复制进每条帖子：一页只有几十个作者，join 或缓存 multi-get 就够，复制进去改名要更新上万行、期间新旧名字混着显示。likes 主键用 (user_id, post_id) 保证一个人只能赞一次。主库加主备去单点。实例数：网关 6.3 万 ÷ 3 万 → 3 台，API 6.3 万 ÷ 3,000 → 21 台。合计 24 台 EC2 c6i.xlarge × $128 + 9 个读副本和 1 个主库（RDS db.r6g.2xlarge × $770）+ 主备 $770 ≈ $11.5K（GCP 约 $11.6K），在预算 $14K（AWS 价）/ $14K（GCP 价） 内。",
+    "must": [
+     "算出现场 COUNT 在 ×10 要约 100 个副本（超过上限），把点赞数反规范化成 like_count 列，副本降到约 9 个",
+     "指出反规范化把爆款帖变成单行热点（3,000 次/s 对单行约 400 次/s），用计数子行或 Redis 合并写解决",
+     "说出反规范化的写入代价（每个赞两条语句，主库约 1.2 万/s 仍够）以及怎么保持一致（同一事务）",
+     "作者信息保持规范化（join 或缓存），说出复制进每条帖子的代价"
+    ],
+    "traps": [
+     "不改 schema，只靠堆读副本",
+     "反规范化 like_count 之后没发现爆款帖的单行热点",
+     "为了省 join 把作者名复制进每条帖子"
+    ]
+   },
+   "budget0": 45000,
+   "budgetG": 14000
+  }
  ]
 }

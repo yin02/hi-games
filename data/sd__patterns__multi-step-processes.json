@@ -415,5 +415,250 @@
    "pushback": "有些步骤根本没法补偿（比如邮件已经发出去了），在 saga 里你怎么排它的位置？",
    "diff": 1
   }
+ ],
+ "sandboxes": [
+  {
+   "id": "msp-sb1",
+   "kind": "flow",
+   "title": "大促时卡在 webhook 上的下单流程",
+   "brief": "面试官：这是下单的实现：API server 收到请求后依次 await 扣款、预留库存、生成运单、发确认邮件。支付网关不会在同一个连接上返回结果，而是几分钟后用 webhook 回调；8 台 API server 在负载均衡后面，每天发布好几次。平时每秒约 100 单，大促峰值 ×3。现在线程全挂在等 webhook 上，一发布在途订单就丢，出现过钱扣了没发货。把它改成能扛住大促、崩溃或发布后能续跑、失败能补偿的流程，不超预算、没有单点。",
+   "facts": [
+    "平时约 100 单/s，大促峰值约 300 单/s（目标 ×3）",
+    "支付 webhook 平均约 3 分钟才回来；每台 API server 约 2,000 个线程 → 只能扛约 2,000 ÷ 180 ≈ 11 单/s",
+    "改成工作流后 API 只负责启动 workflow，单台约 1,000 单/s；activity 不占线程等回调（webhook 到了再 signal 给 workflow），一台 worker 约 50 单/s",
+    "每单约 30 条 history 事件：引擎 history 服务单台约 150 单/s，持久化 Cassandra 单节点约 100 单/s",
+    "库存 Postgres 写约 1,500 次/s；如果库存行锁要一直等到支付网关投票（平均 3 秒），爆款 SKU 这一行每秒只能过约 0.3 单",
+    "月预算 $5.2K（AWS 价）/ $6.6K（GCP 价）"
+   ],
+   "target": 3,
+   "budget": 5200,
+   "classes": [
+    {
+     "id": "order",
+     "label": "下单流程",
+     "rate": 100,
+     "path": [
+      "users",
+      "lb",
+      "api",
+      "wf",
+      "wfstore",
+      "workers",
+      "pay",
+      "inv"
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "users",
+     "type": "client",
+     "label": "用户",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "lb",
+     "type": "lb",
+     "label": "LB",
+     "x": 1,
+     "y": 1,
+     "n": 2,
+     "cap": 10000,
+     "max": 4,
+     "cost": 104,
+     "cost0": 250,
+     "svc": "lb",
+     "costG": 100
+    },
+    {
+     "id": "api",
+     "type": "service",
+     "label": "Order API（同步 await 四步）",
+     "x": 2,
+     "y": 1,
+     "n": 8,
+     "cap": 11,
+     "max": 8,
+     "cost": 128,
+     "capNote": "线程要挂着等 webhook 3 分钟；在途状态只在内存里，发布或崩溃就丢",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "wf",
+     "type": "service",
+     "label": "Temporal 引擎（history）",
+     "x": 3,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 150,
+     "max": 20,
+     "cost": 252,
+     "note": "记录每一步的事件历史，worker 崩溃后按历史重放续跑；durable timer 等回调不占线程",
+     "cost0": 400,
+     "svc": "web.l",
+     "costG": 289
+    },
+    {
+     "id": "wfstore",
+     "type": "db",
+     "label": "Temporal 持久化（Cassandra）",
+     "x": 4,
+     "y": 0,
+     "off": true,
+     "n": 3,
+     "cap": 100,
+     "max": 30,
+     "cost": 250,
+     "capNote": "每单约 30 条 history 事件，单节点约 100 单/s",
+     "cost0": 400,
+     "svc": "kv.node",
+     "costG": 560
+    },
+    {
+     "id": "workers",
+     "type": "worker",
+     "label": "Activity Worker 池",
+     "x": 5,
+     "y": 0,
+     "off": true,
+     "n": 2,
+     "cap": 50,
+     "max": 40,
+     "cost": 128,
+     "note": "从 task queue 拉任务执行扣款、预留、运单、邮件，失败按策略重试",
+     "cost0": 200,
+     "svc": "web.m",
+     "costG": 147
+    },
+    {
+     "id": "pay",
+     "type": "service",
+     "label": "支付网关（第三方）",
+     "x": 6,
+     "y": 1,
+     "n": 1,
+     "cap": 5000,
+     "max": 1,
+     "ha": true,
+     "cost": 0,
+     "note": "异步：几分钟后 webhook 回调结果，按笔收费不计入月成本",
+     "cost0": 0,
+     "svc": "local",
+     "costG": 0
+    },
+    {
+     "id": "inv",
+     "type": "db",
+     "label": "库存 Postgres",
+     "x": 7,
+     "y": 1,
+     "n": 1,
+     "cap": 1500,
+     "max": 1,
+     "cost": 770,
+     "capNote": "短事务扣减库存约 1,500 次/s",
+     "cost0": 3000,
+     "svc": "pg.l",
+     "costG": 738
+    }
+   ],
+   "upgrades": [
+    {
+     "id": "wf",
+     "label": "改成 Temporal 编排的 saga：每步落库、失败逆序补偿",
+     "desc": "API 启动 workflow 就返回 202 + orderId；webhook 到了 signal 给 workflow",
+     "on": [
+      "wf",
+      "wfstore",
+      "workers"
+     ],
+     "set": {
+      "api": {
+       "cap": 1000,
+       "max": 20,
+       "label": "Order API（只启动 workflow）",
+       "capNote": "只写入一个 workflow 就返回，单台约 1,000 单/s"
+      }
+     },
+     "cost0": 0
+    },
+    {
+     "id": "idem",
+     "label": "每个 activity 带幂等键（orderId + 步骤名）",
+     "desc": "扣款、退款、预留在下游按幂等键去重，重试不会重复生效",
+     "cost0": 0
+    },
+    {
+     "id": "ha",
+     "label": "库存 Postgres 主备自动切换",
+     "desc": "主库挂了几秒内切到同步备库",
+     "set": {
+      "inv": {
+       "ha": true
+      }
+     },
+     "cost": 770,
+     "cost0": 3000,
+     "costG": 740
+    },
+    {
+     "id": "bigapi",
+     "label": "API 扩到 30 台、请求超时调到 10 分钟",
+     "desc": "不改代码，堆机器把线程凑够",
+     "set": {
+      "api": {
+       "max": 30
+      }
+     },
+     "risk": "状态还在内存里：每次发布或崩溃都丢在途订单，webhook 打到另一台机器找不到上下文；只是把问题放大",
+     "cost0": 0
+    },
+    {
+     "id": "twopc",
+     "label": "用 2PC 把扣库存 + 扣款 + 生成运单包成一个分布式事务",
+     "desc": "要么全成功要么全失败，不用写补偿",
+     "set": {
+      "inv": {
+       "cap": 50,
+       "capNote": "库存行锁要持有到所有参与者投票（约 3 秒），整体只剩约 50 单/s"
+      }
+     },
+     "risk": "支付网关是第三方，根本不参与你的 2PC；行锁持有 3 秒，爆款 SKU 每秒只能过 0.3 单，协调者一挂锁就悬着",
+     "cost0": 0
+    },
+    {
+     "id": "block",
+     "label": "worker 线程阻塞等支付 webhook",
+     "desc": "写起来最简单，activity 里 sleep 轮询结果",
+     "set": {
+      "workers": {
+       "cap": 11,
+       "capNote": "每个等待占一个线程 3 分钟，一台只剩约 11 单/s"
+      }
+     },
+     "risk": "每个等待占一个线程 3 分钟，worker 要多 5 倍；webhook 本该用 signal 唤醒 workflow",
+     "cost0": 0
+    }
+   ],
+   "rubric": {
+    "answer": "现在 8 台 × 11 单/s ≈ 88 单/s，平时都不够，更别说大促 300 单/s；而且在途状态在内存里，发布就丢。分布式事务行不通：支付网关是第三方，不参与 2PC，库存锁 3 秒会把爆款 SKU 卡到 0.3 单/s。改成 orchestration 的 saga：API 启动 Temporal workflow 后立刻返回 202 + orderId（300 ÷ 1,000 → 2 台防单点）；workflow 依次执行扣款 → 预留库存 → 运单 → 邮件，每一步的结果都写进 history，worker 崩溃或发布后按历史重放续跑；任何一步失败就逆序补偿（释放库存、退款）。等 webhook 用 signal，不占线程，worker 300 ÷ 50 = 6 台；history 服务 300 ÷ 150 = 2 台，Cassandra 300 ÷ 100 = 3 个节点。每个 activity 带幂等键（orderId + 步骤），重试时扣款和退款都只生效一次。库存 Postgres 300/s 远低于 1,500，开主备防单点。总成本约 $4K（GCP 约 $5.1K），在 $5.2K（AWS 价）/ $6.6K（GCP 价）预算内。",
+    "must": [
+     "用 2,000 线程 ÷ 180 秒算出每台约 11 单/s，说明同步 await 扛不住且发布会丢在途订单",
+     "说明为什么不用 2PC（第三方不参与、锁持有 3 秒），改用 saga：每步本地提交 + 逆序补偿",
+     "用持久化的工作流（history 落库、崩溃后续跑），等 webhook 用 signal/durable timer 不占线程，并算出 worker、history、持久化的台数",
+     "每个 activity 和补偿都要幂等（幂等键），并处理库存库单点"
+    ],
+    "traps": [
+     "堆 API 机器、拉长超时，状态还在内存里",
+     "用 2PC 或者让 worker 线程阻塞等回调"
+    ]
+   },
+   "budget0": 13000,
+   "budgetG": 6600
+  }
  ]
 }

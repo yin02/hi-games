@@ -1,0 +1,1348 @@
+{
+ "chapter": "sd__problem-breakdowns__whatsapp",
+ "q": {
+  "wa-04": {
+   "title": "客户端和服务器怎么说话",
+   "hint": "聊天要双向、高频，服务器要随时往下推。答完会补上协议和命令名。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "手机 A",
+     "sub": "发消息",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "l4",
+     "t": "lb",
+     "label": "L4 负载均衡",
+     "sub": "长连接",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "收命令 · 推命令",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "握着长连接，收客户端命令、往下推新消息。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "DynamoDB",
+     "sub": "Message · Inbox",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "消息和每个收件人的收件箱。"
+     }
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "手机 B",
+     "sub": "收消息",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "TCP 送达 ≠ App 真的收到了。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "l4",
+     "lab": "? 协议",
+     "hot": true
+    },
+    {
+     "a": "l4",
+     "b": "cs",
+     "lab": "客户端发 ?",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "落库"
+    },
+    {
+     "a": "cs",
+     "b": "b",
+     "lab": "服务器推 ?",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "WebSocket + 命令 + ack",
+    "eset": {
+     "a>l4": {
+      "lab": "WebSocket（TLS）",
+      "info": "双向、高频、服务器主动推；REST 轮询又慢又浪费。"
+     },
+     "l4>cs": {
+      "lab": "sendMessage → messageId",
+      "info": "客户端发：createChat、sendMessage、getAttachmentTarget、modifyChatParticipants。"
+     },
+     "cs>b": {
+      "lab": "newMessage / chatUpdate",
+      "info": "每条推下来的命令客户端都要回 ack。"
+     }
+    },
+    "addE": [
+     {
+      "a": "b",
+      "b": "db",
+      "lab": "ack → 删 Inbox",
+      "dash": true,
+      "info": "收到 ack 才知道真的到了设备，才删收件箱那条；否则重发。"
+     }
+    ],
+    "note": "WebSocket 双向推送；客户端发 createChat / sendMessage / getAttachmentTarget / modifyChatParticipants，服务器推 newMessage / chatUpdate；ack 确认送达后才删 Inbox。"
+   },
+   "follow": {
+    "ask": "客户端回了 ack 但服务器没收到，会发生什么？",
+    "over": [
+     "b"
+    ],
+    "overLab": "重复",
+    "opts": [
+     {
+      "text": "服务器以为没送到，超时后重发；客户端按 messageId 去重，已有就只再回一次 ack",
+      "tier": "great",
+      "why": "at-least-once 投递 + 客户端幂等，结果是恰好显示一次。"
+     },
+     {
+      "text": "消息丢了",
+      "tier": "bad",
+      "why": "Inbox 里那条还在，没收到 ack 就不会删，只会重发。"
+     },
+     {
+      "text": "服务器永远卡住等这个 ack",
+      "tier": "good",
+      "why": "意识到 ack 很关键，但服务器有超时重发，不会卡死。"
+     }
+    ],
+    "after": {
+     "set": {
+      "b": {
+       "sub": "按 messageId 去重"
+      }
+     }
+    },
+    "note": "ack 丢了 → 服务器重发 → 客户端按 messageId 去重。"
+   }
+  },
+  "wa-05": {
+   "title": "建群：组件和表",
+   "hint": "问号是要你设计的主键和索引。两种查询都要快：「这个群有谁」「这个人在哪些群」。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "群主手机",
+     "sub": "createChat",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "l4",
+     "t": "lb",
+     "label": "负载均衡",
+     "sub": "L4 还是 L7？",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "WebSocket 是长连接。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "写 Chat + 成员",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "ct",
+     "t": "nosql",
+     "label": "Chat 表",
+     "sub": "chatId · 名称",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "cp",
+     "t": "nosql",
+     "label": "ChatParticipant",
+     "sub": "主键 ? · 索引 ?",
+     "x": 4,
+     "y": 2,
+     "info": {
+      "why": "一个成员一行，群上限约 100 人。",
+      "trap": "成员存成 Chat 记录里的数组，查「我的群」要全表扫。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "l4",
+     "lab": "WebSocket",
+     "hot": true
+    },
+    {
+     "a": "l4",
+     "b": "cs",
+     "lab": "createChat",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "ct",
+     "lab": "写一条 Chat"
+    },
+    {
+     "a": "cs",
+     "b": "cp",
+     "lab": "每个成员一行",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "两个方向都有索引",
+    "set": {
+     "cp": {
+      "sub": "PK chatId · SK participantId",
+      "info": {
+       "why": "按 chatId 查「这个群有谁」。",
+       "trap": "小群一个 DynamoDB 事务写完；接近 100 人要分批。"
+      }
+     },
+     "l4": {
+      "sub": "L4 就够",
+      "info": {
+       "why": "长连接，不需要按路径/头路由，也不把一个连接拆到多台；L4 性能更好。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "gsi",
+      "t": "nosql",
+      "label": "GSI",
+      "sub": "PK participantId",
+      "x": 3,
+      "y": 2,
+      "info": {
+       "why": "查「这个人在哪些群」。",
+       "trap": "GSI 是异步复制的，有短暂延迟。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cp",
+      "b": "gsi",
+      "lab": "异步复制"
+     }
+    ],
+    "eset": {
+     "cs>ct": {
+      "lab": "返回 chatId"
+     }
+    },
+    "note": "ChatParticipant 以 chatId 为分区键、participantId 为排序键；再建 participantId 为分区键的 GSI；长连接用 L4 就够。"
+   },
+   "follow": {
+    "ask": "GSI 是异步同步的，刚被拉进群的人立刻查不到这个群怎么办？",
+    "over": [
+     "gsi"
+    ],
+    "overLab": "延迟",
+    "opts": [
+     {
+      "text": "建群成功后直接给每个成员推一条带 chatId 的 chatUpdate，客户端本地就有这个群；GSI 通常一秒内追上，只用于冷启动拉全量",
+      "tier": "great",
+      "why": "实时路径不依赖 GSI，最终一致的索引只服务不急的查询。"
+     },
+     {
+      "text": "每次查「我的群」都扫基表",
+      "tier": "bad",
+      "why": "全表扫描，用户一多就不可用。"
+     },
+     {
+      "text": "建群接口等 GSI 同步完再返回",
+      "tier": "good",
+      "why": "能保证查得到，但 GSI 没有完成通知，只能轮询等，接口变慢。"
+     }
+    ],
+    "after": {
+     "addE": [
+      {
+       "a": "cs",
+       "b": "a",
+       "lab": "推 chatUpdate",
+       "dash": true
+      }
+     ]
+    },
+    "note": "新成员靠推送的 chatUpdate 立刻知道新群；GSI 的短暂延迟只影响冷启动拉全量。"
+   }
+  },
+  "wa-06": {
+   "title": "候选人的发消息流程",
+   "bad": [
+    "cs"
+   ],
+   "badWhy": "对：Chat Server 先推、推失败才落库，推送「成功」只代表写进了 socket 缓冲区，B 的手机可能已经断网、App 被杀，这条消息就永远丢了；Chat Server 在推和写库之间崩溃也会丢。",
+   "alt": {
+    "db": "数据库本身没问题，问题是什么时候才写它。",
+    "b": "B 断网是常态，系统要扛得住，不是 B 的错。",
+    "a": "发送方没做错什么，但它收到的 SUCCESS 是假的。"
+   },
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "手机 A",
+     "sub": "sendMessage",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "先推 · 失败才存",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "内存 hash map 记 userId → 连接。",
+      "trap": "推完就给 A 回 SUCCESS。"
+     }
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "手机 B",
+     "sub": "进了地铁",
+     "x": 4,
+     "y": 0,
+     "info": {
+      "trap": "socket 看着还开着，其实早断了。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "DynamoDB",
+     "sub": "只存推送失败的",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "cs",
+     "lab": "发消息",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "b",
+     "lab": "① 推送「成功」",
+     "hot": true,
+     "bad": true,
+     "info": "只是写进了内核缓冲区。"
+    },
+    {
+     "a": "cs",
+     "b": "a",
+     "lab": "② 回 SUCCESS"
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "失败时才写",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "先落库，再回成功，再推送",
+    "set": {
+     "cs": {
+      "sub": "先写库 · 再推"
+     },
+     "db": {
+      "sub": "Message + 每人一条 Inbox",
+      "info": {
+       "why": "Inbox 是送达的依据：ack 后才删，TTL 清 30 天以上的。"
+      }
+     }
+    },
+    "eset": {
+     "cs>db": {
+      "lab": "① 写 Message + Inbox",
+      "dash": false,
+      "hot": true
+     },
+     "cs>a": {
+      "lab": "② 回 SUCCESS"
+     },
+     "cs>b": {
+      "lab": "③ 尽力推送",
+      "bad": false
+     }
+    },
+    "addE": [
+     {
+      "a": "b",
+      "b": "db",
+      "lab": "ack 后删 Inbox · 上线时补收",
+      "dash": true
+     }
+    ],
+    "note": "先写 Message + 每个收件人的 Inbox，再给发送方回 SUCCESS，再尽力推；客户端 ack 才删 Inbox，离线的人上线从 Inbox 补收。"
+   },
+   "follow": {
+    "ask": "同一条消息推送了两次（重试），客户端怎么办？",
+    "over": [
+     "b"
+    ],
+    "overLab": "重复",
+    "opts": [
+     {
+      "text": "客户端按 messageId 去重：本地已有就不再显示，只回 ack",
+      "tier": "great",
+      "why": "服务器做 at-least-once，客户端做幂等，合起来就是只显示一次。"
+     },
+     {
+      "text": "服务器保证只推一次",
+      "tier": "bad",
+      "why": "网络不可靠，ack 丢了服务器必须重发，exactly-once 推送做不到。"
+     },
+     {
+      "text": "按消息内容去重",
+      "tier": "good",
+      "why": "能挡大部分，但对方连发两条「好的」会被误吞。"
+     }
+    ],
+    "after": {
+     "set": {
+      "b": {
+       "sub": "按 messageId 去重"
+      }
+     }
+    },
+    "note": "重复推送交给客户端按 messageId 去重。"
+   }
+  },
+  "wa-07": {
+   "title": "每秒多少条消息、多少次写",
+   "hint": "问号是你要算的消息速率和写入量。答完会填上，并标出分区键。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "2 亿日活",
+     "sub": "人均每天 20 条",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "绝大多数是 1:1 聊天。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "? 条/s",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "Message + Inbox",
+     "sub": "写 ? 次/s · 分区键 ?",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "每条消息写 Message 一次 + 每个收件人 Inbox 一次。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "cs",
+     "lab": "? 条/s",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "? 次写/s",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "约 4.6 万条/s，约 10 万次写/s",
+    "set": {
+     "cs": {
+      "sub": "约 4.6 万条/s"
+     },
+     "db": {
+      "sub": "约 10 万写/s · PK = 收件人",
+      "info": {
+       "why": "可横向扩的 KV 库轻松扛；Inbox 按 recipient 分区，写入自然打散。",
+       "num": "2 亿 × 20 = 40 亿条/天 ÷ 86,400 ≈ 4.6 万条/s；×2（Message + Inbox）加群扇出和峰值 ≈ 10 万写/s。",
+       "trap": "全局递增 id 或按时间做分区键会成热点；单机 Postgres 每秒几千到一万写扛不住。"
+      }
+     }
+    },
+    "eset": {
+     "u>cs": {
+      "lab": "40 亿条/天 ≈ 4.6 万/s"
+     },
+     "cs>db": {
+      "lab": "约 10 万次写/s"
+     }
+    },
+    "note": "40 亿条/天 ÷ 86,400 ≈ 4.6 万条/s，加 Inbox 扇出约 10 万写/s：选能横向扩的 KV 库，Inbox 按收件人做分区键。"
+   },
+   "follow": {
+    "ask": "一个 100 人的群发一条消息，写放大是多少？",
+    "over": [
+     "db"
+    ],
+    "overLab": "×100",
+    "opts": [
+     {
+      "text": "1 条 Message + 99 条 Inbox ≈ 100 次写；群上限 100 人，写放大有上界，所以才敢写时扇出",
+      "tier": "great",
+      "why": "算出放大倍数，并说出为什么上限让写扇出可行。"
+     },
+     {
+      "text": "还是 2 次写，群成员共用一条 Inbox",
+      "tier": "bad",
+      "why": "Inbox 是按收件人的，每个人 ack 进度不同，不能共用。"
+     },
+     {
+      "text": "100 次写，太多了，要改成读时扇出",
+      "tier": "good",
+      "why": "数算对了，但群有上限 100，写时扇出完全扛得住，读时扇出反而让每次上线都要扫所有群。"
+     }
+    ],
+    "after": {
+     "set": {
+      "db": {
+       "sub": "大群一条 ≈ 100 次写"
+      }
+     }
+    },
+    "note": "100 人群：1 + 99 = 100 次写；群人数有上限，写扇出成本可控。"
+   }
+  },
+  "wa-08": {
+   "title": "20 MB 的视频怎么走",
+   "hint": "Chat Server 握着几十万条长连接，是最宝贵的资源。视频要从 A 到 B。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "手机 A",
+     "sub": "20 MB 视频",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "长连接 · 消息路由",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "每台挂约 100 万长连接。",
+      "trap": "拿它的带宽搬几十 MB 的视频，所有连接都受影响。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "DynamoDB",
+     "sub": "消息",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "单条记录有大小上限（400 KB），不适合大二进制。"
+     }
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "群成员",
+     "sub": "最多约 100 人",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "cs",
+     "lab": "视频怎么传？",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "cs",
+     "b": "b",
+     "lab": "newMessage",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "存消息"
+    }
+   ],
+   "after": {
+    "title": "预签名 URL 直传对象存储",
+    "add": [
+     {
+      "id": "s3",
+      "t": "blob",
+      "label": "S3",
+      "sub": "附件 · TTL 30 天",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "字节直接进对象存储，绕开 Chat Server。",
+       "trap": "CDN 收益不大：群最多 100 人，一个文件最多被下几十次。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "a",
+      "b": "s3",
+      "lab": "PUT 预签名 URL · 20 MB",
+      "hot": true
+     },
+     {
+      "a": "s3",
+      "b": "b",
+      "lab": "GET 预签名 URL",
+      "hot": true
+     }
+    ],
+    "eset": {
+     "a>cs": {
+      "lab": "getAttachmentTarget → 上传地址",
+      "dash": false
+     },
+     "cs>b": {
+      "lab": "消息里只带文件 URL"
+     }
+    },
+    "note": "客户端先要预签名上传地址，直传 S3，消息里只带 URL；收件人也凭预签名 URL 下载。剩下的问题：全员下载后提前删、端到端加密的密钥。"
+   },
+   "follow": {
+    "ask": "怎么做到「所有人都下载过了就删」？",
+    "over": [
+     "s3"
+    ],
+    "overLab": "何时删",
+    "opts": [
+     {
+      "text": "发消息时给附件记一个待下载人数（= 收件人数），每个客户端下载成功回 ack 就原子减一，到 0 删对象；S3 生命周期 30 天兜底",
+      "tier": "great",
+      "why": "用 ack 驱动的计数精确回收，生命周期规则兜住有人永远不下载的情况。"
+     },
+     {
+      "text": "每天扫一遍所有附件，看谁还没下载",
+      "tier": "bad",
+      "why": "扫全量附件又贵又慢，还得知道每个人的下载状态。"
+     },
+     {
+      "text": "只靠 30 天 TTL",
+      "tier": "good",
+      "why": "最简单，但大部分附件一天内就被下完，多存了 29 天。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "cnt",
+       "t": "counter",
+       "label": "待下载计数",
+       "sub": "ack 一次减 1",
+       "x": 3,
+       "y": 0,
+       "info": {
+        "why": "到 0 就删 S3 对象。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "b",
+       "b": "cnt",
+       "lab": "下载 ack",
+       "dash": true
+      }
+     ]
+    },
+    "note": "附件带待下载计数，下载 ack 递减到 0 即删，生命周期 TTL 兜底。"
+   }
+  },
+  "wa-09": {
+   "title": "A 在 1 号机，B 在 2 号机",
+   "hint": "一台装不下所有长连接，上了很多台 Chat Server。1 号机的内存 hash map 里没有 B。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "手机 A",
+     "sub": "连在 1 号机",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "c1",
+     "t": "api",
+     "label": "Chat Server #1",
+     "sub": "找不到 B",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "trap": "内存 hash map 只记自己身上的连接。"
+     }
+    },
+    {
+     "id": "c2",
+     "t": "api",
+     "label": "Chat Server #2",
+     "sub": "握着 B 的连接",
+     "x": 3,
+     "y": 1
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "手机 B",
+     "sub": "连在 2 号机",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "DynamoDB",
+     "sub": "Message · Inbox",
+     "x": 2,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "c1",
+     "lab": "发给 B",
+     "hot": true
+    },
+    {
+     "a": "c1",
+     "b": "c2",
+     "lab": "? 怎么送过去",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "c2",
+     "b": "b",
+     "lab": "推送"
+    },
+    {
+     "a": "c1",
+     "b": "db",
+     "lab": "落库"
+    }
+   ],
+   "after": {
+    "title": "按 userId 的 Redis Pub/Sub",
+    "add": [
+     {
+      "id": "ps",
+      "t": "queue",
+      "label": "Redis Pub/Sub",
+      "sub": "channel = userId",
+      "n": "×2",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "每台 Chat Server 为身上的每个用户订阅一个 user channel。",
+       "cap": "单实例每秒转约 10 万条；按 userId 分片成集群。",
+       "trap": "不存消息，at-most-once：丢了靠 Inbox 补。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "c1",
+      "b": "ps",
+      "lab": "② PUBLISH user:B",
+      "hot": true
+     },
+     {
+      "a": "ps",
+      "b": "c2",
+      "lab": "③ 订阅者收到",
+      "hot": true
+     }
+    ],
+    "drop": [
+     "c1>c2"
+    ],
+    "eset": {
+     "c1>db": {
+      "lab": "① 先写 Message + Inbox",
+      "hot": true
+     }
+    },
+    "set": {
+     "c1": {
+      "sub": "先落库再发布"
+     },
+     "c2": {
+      "sub": "订阅了 user:B"
+     }
+    },
+    "note": "先写 Message + Inbox 并回成功，再 PUBLISH 到收件人的 user channel，握着连接的机器推给设备；多一跳几毫秒，丢了靠 Inbox。"
+   },
+   "follow": {
+    "ask": "如果用户群聊大多是 100 人的大群，你还按 user 分 channel 吗？",
+    "over": [
+     "ps"
+    ],
+    "overLab": "大群",
+    "opts": [
+     {
+      "text": "那就倾向按 chat 建 channel：按 user 一条消息要 PUBLISH 100 次，按 chat 只要 1 次；代价是每台机器要订阅身上用户所在的所有群，可以大群按 chat、1:1 按 user 混用",
+      "tier": "great",
+      "why": "选 channel 粒度看流量结构：1:1 为主按 user，大群为主按 chat，混合也行。"
+     },
+     {
+      "text": "还是按 user，不用变",
+      "tier": "bad",
+      "why": "一条消息扇出 100 次发布，Pub/Sub 流量涨 100 倍。"
+     },
+     {
+      "text": "大群改成每个成员轮询 Inbox",
+      "tier": "good",
+      "why": "能减少发布，但实时性变差，轮询量又会爆。"
+     }
+    ],
+    "after": {
+     "set": {
+      "ps": {
+       "sub": "大群按 chat · 1:1 按 user"
+      }
+     }
+    },
+    "note": "channel 粒度跟着流量结构走：大群按 chat 发布一次，1:1 仍按 user。"
+   }
+  },
+  "wa-10": {
+   "title": "要多少台 Chat Server",
+   "hint": "问号是你要算的：同时在线多少连接、要几台、心跳每秒多少次。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "10 亿用户",
+     "sub": "同时在线约 20%",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "l4",
+     "t": "lb",
+     "label": "L4 负载均衡",
+     "sub": "? 条长连接",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "每台约 100 万连接",
+     "n": "× ?",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "cap": "稳定挂约 100 万长连接（含心跳和收发）。",
+      "trap": "一台挂了，上面的人会同时重连。"
+     }
+    },
+    {
+     "id": "hb",
+     "t": "counter",
+     "label": "心跳",
+     "sub": "每 10 秒一次 · ? 次/s",
+     "x": 3,
+     "y": 0
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "Inbox",
+     "sub": "重连时补收",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "l4",
+     "lab": "? 个长连接",
+     "hot": true
+    },
+    {
+     "a": "l4",
+     "b": "cs",
+     "lab": "分到各台",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "hb",
+     "lab": "ping / pong"
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "补收"
+    }
+   ],
+   "after": {
+    "title": "2 亿连接、约 200 台",
+    "set": {
+     "l4": {
+      "sub": "2 亿条长连接"
+     },
+     "cs": {
+      "n": "×200",
+      "sub": "加冗余几百台",
+      "info": {
+       "why": "几百台不能两两直连，路由交给 Pub/Sub。",
+       "num": "10 亿 × 20% = 2 亿；÷ 100 万 ≈ 200 台（按 200 万/台则 100 台）。",
+       "trap": "一台挂掉 100 万人同时重连，要退避，否则打爆数据库。"
+      }
+     },
+     "hb": {
+      "sub": "2,000 万次/s · 每台约 10 万",
+      "info": {
+       "why": "包很小，分到 200 台每台每秒约 10 万次，可以接受。"
+      }
+     }
+    },
+    "eset": {
+     "u>l4": {
+      "lab": "2 亿长连接"
+     }
+    },
+    "note": "10 亿 × 20% = 2 亿连接 → 约 200 台；心跳 2 亿 ÷ 10 s = 2,000 万次/s，分摊后可接受；路由交给 Pub/Sub，重连要退避。"
+   },
+   "follow": {
+    "ask": "一台扛 200 万连接的机器重启，200 万人同时重连查 Inbox，数据库每秒要扛多少？",
+    "over": [
+     "db"
+    ],
+    "overLab": "重连潮",
+    "opts": [
+     {
+      "text": "不退避的话几秒内来 200 万次查询，每秒几十万次，远超 DynamoDB 一个容量单元的 2.5 万；客户端指数退避 + 随机抖动把重连摊到约 60 秒，约 3.3 万次/s",
+      "tier": "great",
+      "why": "先算出冲击量，再用抖动把峰值摊平到数据库扛得住的量级。"
+     },
+     {
+      "text": "200 万人每 30 秒查一次，约 6.7 万/s，没问题",
+      "tier": "bad",
+      "why": "重连是同时发生的，不是均匀分布，峰值远高于平均。"
+     },
+     {
+      "text": "给 Inbox 加 Redis 缓存",
+      "tier": "good",
+      "why": "能挡一部分，但缓存刚重启也是冷的，根本问题是所有人同一秒来。"
+     }
+    ],
+    "after": {
+     "set": {
+      "db": {
+       "sub": "抖动 60 s ≈ 3.3 万/s"
+      }
+     },
+     "eset": {
+      "cs>db": {
+       "lab": "退避 + 抖动"
+      }
+     }
+    },
+    "note": "200 万次重连不加抖动会在几秒内涌入；退避 + 随机抖动摊到 60 秒，约 3.3 万次/s。"
+   }
+  },
+  "wa-11": {
+   "title": "连接假活着、Pub/Sub 丢了一条",
+   "hint": "两个问题：B 在地铁里连接早断了，服务器不知道；Pub/Sub 偶尔丢一条，消息还在 Inbox 里。",
+   "nodes": [
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "以为 B 还在线",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "trap": "TCP 层看不出对方已经消失，可能要几分钟才超时。"
+     }
+    },
+    {
+     "id": "ps",
+     "t": "queue",
+     "label": "Redis Pub/Sub",
+     "sub": "偶尔丢一条",
+     "x": 0,
+     "y": 0,
+     "info": {
+      "why": "at-most-once，不存消息。"
+     }
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "手机 B",
+     "sub": "进了地铁",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "WebSocket 看着还开着，其实早断了。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "Inbox",
+     "sub": "消息还躺在这",
+     "x": 1,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "ps",
+     "b": "cs",
+     "lab": "漏了一条",
+     "dash": true,
+     "bad": true
+    },
+    {
+     "a": "cs",
+     "b": "b",
+     "lab": "推不过去",
+     "hot": true,
+     "dash": true,
+     "bad": true
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "已落库"
+    }
+   ],
+   "after": {
+    "title": "应用层心跳 + 捎带序列号",
+    "add": [
+     {
+      "id": "seq",
+      "t": "counter",
+      "label": "用户序列号",
+      "sub": "Redis INCR",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "每条发给这个用户的消息 +1。",
+       "trap": "多一个依赖：每用户一个原子计数器。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "seq",
+      "b": "cs",
+      "lab": "当前序列号"
+     },
+     {
+      "a": "cs",
+      "b": "b",
+      "lab": "ping 带 seq · 5 s 无 pong 断开",
+      "hot": true
+     }
+    ],
+    "drop": [
+     "cs>b"
+    ],
+    "set": {
+     "b": {
+      "sub": "seq 落后 → 立刻同步"
+     },
+     "cs": {
+      "sub": "10 秒心跳 · 5 秒超时"
+     }
+    },
+    "note": "服务器每 10 秒 ping、5 秒没 pong 就断开，断线 15 秒内发现；心跳捎带该用户的序列号，客户端发现落后就从 Inbox 同步，补上 Pub/Sub 丢的那条。"
+   },
+   "follow": {
+    "ask": "心跳间隔设 10 秒还是 30 秒？各自换来了什么？",
+    "over": [
+     "cs"
+    ],
+    "overLab": "间隔",
+    "opts": [
+     {
+      "text": "10 秒：断线和漏消息 15 秒内发现，代价是 2 亿 ÷ 10 = 2,000 万包/s、手机更耗电；30 秒：约 670 万包/s、省电，但最慢 35 秒才发现；前台用短间隔、后台用长间隔",
+      "tier": "great",
+      "why": "把发现时间、服务器包量、手机电量三者摆出来，再按场景自适应。"
+     },
+     {
+      "text": "越短越好，设 1 秒",
+      "tier": "bad",
+      "why": "2 亿包/s，手机电量也扛不住。"
+     },
+     {
+      "text": "30 秒，省资源",
+      "tier": "good",
+      "why": "合理的一个点，但没说清丢失的是什么：最多 35 秒才发现断线。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cs": {
+       "sub": "前台 10 s · 后台 30 s"
+      }
+     }
+    },
+    "note": "间隔在发现延迟、服务器包量、手机电量之间取舍；前台短、后台长。"
+   }
+  },
+  "wa-12": {
+   "title": "每次心跳都写 lastSeen",
+   "hint": "问号是这个方案的写入量。点数据库对比一下整个消息系统的写入。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "在线用户",
+     "sub": "2 亿 · 每 10 秒 pong",
+     "n": "×2 亿",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "收到 pong 就写",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "users.lastSeen",
+     "sub": "写 ? 次/s",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "只为了显示「最后在线时间」。",
+      "cap": "整个消息系统的写入约 10 万次/s。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "cs",
+     "lab": "心跳 pong",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "? 次写/s",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "只在断开时写，在线状态实时问",
+    "set": {
+     "db": {
+      "sub": "断开时写一次 · 条件写",
+      "info": {
+       "why": "新时间更大才覆盖，防止两台机器乱序互相覆盖。",
+       "num": "原方案 2 亿 ÷ 10 s = 2,000 万次写/s，是消息写入的 200 倍。"
+      }
+     },
+     "cs": {
+      "sub": "断开时写 · 在线实时问"
+     }
+    },
+    "eset": {
+     "cs>db": {
+      "lab": "只在断开时写",
+      "hot": false
+     },
+     "u>cs": {
+      "lab": "心跳不再落库"
+     }
+    },
+    "add": [
+     {
+      "id": "ps",
+      "t": "queue",
+      "label": "Pub/Sub",
+      "sub": "问对方所在机器",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "查「最后在线」时并行问一句：对方现在连着吗？"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cs",
+      "b": "ps",
+      "lab": "在线吗？",
+      "hot": true
+     }
+    ],
+    "note": "原方案 2,000 万次写/s，比消息写入大两个数量级；改成断开时条件写一次，查询时并行查表 + 经 Pub/Sub 问对方是否在线。"
+   },
+   "follow": {
+    "ask": "客户端先收到数据库的「3 分钟前在线」，再收到「在线」，界面怎么处理？",
+    "over": [
+     "cs"
+    ],
+    "overLab": "合并",
+    "opts": [
+     {
+      "text": "合并规则：实时「在线」优先于数据库时间；先等 Pub/Sub 回应一小段（比如 500 ms），超时没人答再显示「3 分钟前在线」",
+      "tier": "great",
+      "why": "两个来源有明确优先级和超时，界面不会闪来闪去。"
+     },
+     {
+      "text": "谁先到显示谁，后到的覆盖",
+      "tier": "bad",
+      "why": "会先显示离线再跳成在线，或者反过来，取决于网络时序。"
+     },
+     {
+      "text": "只用数据库的时间",
+      "tier": "good",
+      "why": "简单，但正在线的人会显示成「3 分钟前」。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cs": {
+       "sub": "在线优先 · 等 500 ms"
+      }
+     }
+    },
+    "note": "实时在线优先；短超时等不到再用数据库的 lastSeen。"
+   }
+  },
+  "wa-14": {
+   "title": "ack 在哪一环起作用",
+   "hint": "推下去的每条消息客户端都要回 ack。点组件看服务器在等 ack 时手里留着什么。",
+   "nodes": [
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Server",
+     "sub": "推 newMessage",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "推下去的命令要等客户端确认。"
+     }
+    },
+    {
+     "id": "db",
+     "t": "nosql",
+     "label": "Inbox",
+     "sub": "收件箱",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "手机 B",
+     "sub": "收到后回 ack",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "cs",
+     "b": "b",
+     "lab": "newMessage",
+     "hot": true
+    },
+    {
+     "a": "b",
+     "b": "cs",
+     "lab": "ack",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "cs",
+     "b": "db",
+     "lab": "收到 ack 才删"
+    }
+   ],
+   "after": {
+    "title": "ack = 确认送达 + 驱动重试",
+    "set": {
+     "db": {
+      "sub": "未 ack 的一直留着",
+      "info": {
+       "why": "为了能重发，没确认的消息必须保留，所以 ack 不会省内存或存储。"
+      }
+     },
+     "cs": {
+      "sub": "超时没 ack 就重发"
+     }
+    },
+    "note": "ack 确认送达、驱动重试、防止断网丢消息；但为了重发要保留未确认的消息，不会降低内存占用。"
+   }
+  }
+ }
+}

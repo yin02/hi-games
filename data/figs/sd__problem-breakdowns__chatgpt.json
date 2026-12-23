@@ -1,0 +1,1645 @@
+{
+ "chapter": "sd__problem-breakdowns__chatgpt",
+ "q": {
+  "cg-04": {
+   "title": "最朴素的发消息接口",
+   "hint": "现在发消息是一个同步调用，要等整段回答生成完。答完会把接口拆开、补上接口名。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "浏览器",
+     "sub": "发一条 prompt",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "鉴权 · 解 JWT",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "session / JWT 在这里验，userId 从 token 里来。",
+      "trap": "userId 放 body 里，谁都能冒充别人。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "同步等整段回答",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "拼 prompt、调模型、写库。",
+      "trap": "一次生成最长约 30 秒，连接一直挂着。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "chats · messages",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "会话和消息的权威存储。",
+      "num": "重度用户几千个会话，长对话几千条消息。"
+     }
+    },
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU 推理",
+     "sub": "LLM 黑盒",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "一条回答平均约 6 秒，长的约 30 秒。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "发消息 ?",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "cs",
+     "lab": "带上 userId",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "gpu",
+     "lab": "生成完整回答",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "pg",
+     "lab": "读历史 ? · 写消息"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户发 prompt"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到网关约 30 ms，验 JWT"
+    },
+    {
+     "at": "cs",
+     "ms": 1,
+     "note": "转给 Chat Service，读历史拼 prompt"
+    },
+    {
+     "at": "gpu",
+     "ms": 6000,
+     "note": "模型从头生成到尾：平均约 6 秒，长的 30 秒"
+    },
+    {
+     "at": "u",
+     "ms": 30,
+     "note": "整段回答一次性返回：用户盯着空白屏好几秒"
+    }
+   ],
+   "after": {
+    "title": "提交和读流拆成两个调用",
+    "set": {
+     "cs": {
+      "sub": "建 Run · 转发 token"
+     }
+    },
+    "eset": {
+     "u>gw": {
+      "lab": "POST …/messages → runId",
+      "info": "立刻返回 runId，不等生成；POST /chats 建会话。"
+     },
+     "cs>pg": {
+      "lab": "GET …/messages?cursor=",
+      "info": "GET /chats?cursor=、GET /chats/{id}/messages?cursor=：几千条用游标分页，offset 越翻越慢。"
+     }
+    },
+    "addE": [
+     {
+      "a": "u",
+      "b": "cs",
+      "lab": "GET /runs/{runId}/stream · SSE",
+      "hot": true,
+      "info": "EventSource 只能发 GET；token 一产生就推。"
+     }
+    ],
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "POST 发消息"
+     },
+     {
+      "at": "cs",
+      "ms": 31,
+      "note": "建 Run 立刻返回 runId，约 30 ms"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "浏览器拿 runId 打开 GET /runs/{runId}/stream"
+     },
+     {
+      "at": "gpu",
+      "ms": 400,
+      "note": "排队 + 预填充，首 token 约 400 ms"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "第一个 token 推到屏幕上：TTFT 约 500 ms 内"
+     }
+    ],
+    "note": "POST /chats 建会话；POST …/messages 返回 runId；GET /runs/{runId}/stream 用 SSE 读 token；读历史用游标分页；userId 只从 JWT 取。"
+   },
+   "follow": {
+    "ask": "客户端想中途让模型停下来，用 SSE 怎么做？",
+    "over": [
+     "cs"
+    ],
+    "overLab": "停止",
+    "opts": [
+     {
+      "text": "另发一个 POST /runs/{runId}/cancel；Chat Service 把 Run 置为 cancelled，通知 worker 把序列移出批",
+      "tier": "great",
+      "why": "SSE 是单向的，取消走一条普通 HTTP 请求；worker 收到信号立刻回收 GPU。"
+     },
+     {
+      "text": "在 SSE 连接里给服务器发一条 stop 消息",
+      "tier": "bad",
+      "why": "SSE 只有服务器 → 客户端，客户端发不了东西。"
+     },
+     {
+      "text": "直接关掉 SSE 连接，服务器看到断线就停",
+      "tier": "good",
+      "why": "能停，但刷新、切网络也会断线，会把正常重连误当成取消。"
+     }
+    ],
+    "after": {
+     "addE": [
+      {
+       "a": "gw",
+       "b": "gpu",
+       "lab": "POST /runs/{runId}/cancel",
+       "dash": true,
+       "info": "经 Chat Service 的控制通道通知 worker。"
+      }
+     ]
+    },
+    "note": "取消单独走 POST /runs/{runId}/cancel；断线不等于取消。"
+   }
+  },
+  "cg-05": {
+   "title": "第一版：同步调 GPU",
+   "bad": [
+    "cs",
+    "gpu"
+   ],
+   "badWhy": "对，两处：①Chat Service 同步等整段生成完（最长约 30 秒）才返回，用户盯着空白屏，违反 500 ms 首 token；②Chat Service 直接挑一个 GPU worker 调，没有队列和准入控制，突发流量一来 worker 过载、延迟无限拉长甚至级联失败。",
+   "alt": {
+    "pg": "写库每条消息一次，不是瓶颈。",
+    "gw": "网关只是转发请求，问题在它后面。",
+    "u": "用户没做错什么。"
+   },
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "浏览器",
+     "sub": "等完整回答",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "同步等 30 秒",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "整个生成期间一个实例被占住，没法和 GPU 层分开伸缩。"
+     }
+    },
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "直接点名调用",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "平时 3,000 个生成/秒刚好够用。",
+      "trap": "满了也没人决定接收还是拒绝。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "写回答",
+     "x": 3,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "同步 HTTP",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "cs",
+     "lab": "同步",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "gpu",
+     "lab": "直接调用",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "cs",
+     "b": "pg",
+     "lab": "生成完写库"
+    }
+   ],
+   "walk": [
+    {
+     "at": "u",
+     "ms": 0,
+     "note": "用户发 prompt"
+    },
+    {
+     "at": "gw",
+     "ms": 30,
+     "note": "到网关约 30 ms"
+    },
+    {
+     "at": "cs",
+     "ms": 1,
+     "note": "Chat Service 挑一个 GPU worker"
+    },
+    {
+     "at": "gpu",
+     "ms": 30000,
+     "note": "突发时 worker 已满，长回答还要 30 秒：没有排队、没有拒绝"
+    },
+    {
+     "at": "u",
+     "ms": 30,
+     "note": "30 秒后才返回，或者直接超时"
+    }
+   ],
+   "after": {
+    "title": "流式输出 + 队列和背压",
+    "add": [
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "有界队列",
+      "sub": "满了快速拒绝",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "worker 有容量才拉活；队列过深直接 429，保护首 token。"
+      }
+     },
+     {
+      "id": "rs",
+      "t": "queue",
+      "label": "Redis Stream",
+      "sub": "按 runId 存 token",
+      "x": 3,
+      "y": 1,
+      "info": {
+       "why": "worker 写 token，Chat Service 读出来推给浏览器，两边解耦。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cs",
+      "b": "q",
+      "lab": "入队",
+      "hot": true
+     },
+     {
+      "a": "q",
+      "b": "gpu",
+      "lab": "worker 拉取",
+      "hot": true
+     },
+     {
+      "a": "gpu",
+      "b": "rs",
+      "lab": "XADD token"
+     },
+     {
+      "a": "rs",
+      "b": "cs",
+      "lab": "读出转发"
+     }
+    ],
+    "drop": [
+     "cs>gpu"
+    ],
+    "set": {
+     "cs": {
+      "sub": "SSE 推 token"
+     },
+     "u": {
+      "sub": "约 500 ms 见首 token"
+     }
+    },
+    "eset": {
+     "u>gw": {
+      "lab": "SSE 流式"
+     }
+    },
+    "note": "生成改成流式推送（SSE），首 token 约 500 ms；GPU 前面加有界队列 + 背压，满了快速拒绝而不是压垮 worker。"
+   },
+   "follow": {
+    "ask": "如果只能先修一个，你先修哪个，为什么？",
+    "over": [
+     "gpu"
+    ],
+    "overLab": "先修",
+    "opts": [
+     {
+      "text": "先修准入控制：没有背压时一个突发就能让 GPU 池级联失败、所有人都用不了；空白屏是体验差但功能还在。可以先挂一个简单的并发上限，紧接着做流式",
+      "tier": "great",
+      "why": "可用性问题会把所有用户一起拖垮，优先级高于体验；而且两步之间有便宜的过渡方案。"
+     },
+     {
+      "text": "先加 GPU 机器，两个问题都会缓解",
+      "tier": "bad",
+      "why": "机器再多也没有准入控制，突发照样压垮；也不解决空白屏。"
+     },
+     {
+      "text": "先修流式，因为首 token 延迟是第一需求",
+      "tier": "good",
+      "why": "说得通，但高峰一来没有准入控制就全站不可用，流式也救不了。"
+     }
+    ],
+    "after": {
+     "set": {
+      "q": {
+       "sub": "先上线 · 有界 + 429"
+      }
+     }
+    },
+    "note": "先保住可用性（有界队列 + 快速拒绝），再做流式改善首 token。"
+   }
+  },
+  "cg-06": {
+   "title": "聊到第 51 轮",
+   "hint": "每轮都把 50 轮历史原样拼进 prompt。点 GPU 看每轮要重算多少。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "浏览器",
+     "sub": "发第 51 条",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "拼 prompt",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "把历史和新问题拼成一个 prompt。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "50 轮 × 500 token",
+     "x": 1,
+     "y": 0,
+     "info": {
+      "why": "完整历史。"
+     }
+    },
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "每轮从头预填充",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "cap": "上下文窗口有硬上限。",
+      "trap": "2.5 万 token 每轮重算、重计费，聊得越久越贵、TTFT 越慢。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "pg",
+     "b": "cs",
+     "lab": "全部历史"
+    },
+    {
+     "a": "u",
+     "b": "cs",
+     "lab": "新问题",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "gpu",
+     "lab": "约 2.5 万输入 token",
+     "hot": true,
+     "bad": true,
+     "info": "50 × 500 = 2.5 万，下一轮 2.55 万……迟早超窗口。"
+    }
+   ],
+   "after": {
+    "title": "前缀缓存 + 滚动摘要",
+    "set": {
+     "gpu": {
+      "sub": "复用前缀 KV cache",
+      "info": {
+       "why": "相邻两轮前缀几乎一样，复用 KV cache 只算新增尾部，省钱又降 TTFT。",
+       "trap": "冷对话的缓存会被淘汰，回来的第一轮付全价。"
+      }
+     },
+     "pg": {
+      "sub": "摘要 + 最近几轮原文"
+     }
+    },
+    "add": [
+     {
+      "id": "sum",
+      "t": "worker",
+      "label": "摘要任务",
+      "sub": "便宜模型 · 慢节奏",
+      "x": 2,
+      "y": 2,
+      "info": {
+       "why": "老轮次压成摘要，最近几轮保留原文，prompt 不超窗口。",
+       "trap": "摘要有损；每轮都重写会让前缀缓存失效，所以要隔很多轮才更新。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "sum",
+      "b": "pg",
+      "lab": "每隔 N 轮更新摘要",
+      "dash": true
+     }
+    ],
+    "eset": {
+     "cs>gpu": {
+      "lab": "稳定前缀命中 · 只算新增",
+      "bad": false
+     }
+    },
+    "note": "复用同一对话稳定前缀的 KV cache，只算新增部分；老轮次压成摘要、最近几轮保持原文，摘要慢节奏更新。"
+   },
+   "follow": {
+    "ask": "前缀缓存放在 worker 的显存里，会话路由到别的 worker 怎么办？",
+    "over": [
+     "gpu"
+    ],
+    "overLab": "缓存丢",
+    "opts": [
+     {
+      "text": "按 conversationId 做亲和路由（一致性哈希）到同一个 worker；它过载或挂了就退到别的 worker，付一次全价预填充",
+      "tier": "great",
+      "why": "大部分轮次命中缓存，偶尔漂移只多一次预填充，不影响正确性。"
+     },
+     {
+      "text": "强制每个会话只能去固定那台，忙也要等",
+      "tier": "bad",
+      "why": "那台一忙整个会话就卡住，可用性换缓存命中不划算。"
+     },
+     {
+      "text": "把 KV cache 复制到所有 worker",
+      "tier": "good",
+      "why": "命中率高，但长上下文的 KV cache 几百 MB，全量复制带宽和显存都吃不消。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cs": {
+       "sub": "按会话亲和路由"
+      }
+     }
+    },
+    "note": "按会话亲和路由让缓存大多命中；路由漂移只是多一次全价预填充。"
+   }
+  },
+  "cg-07": {
+   "title": "token 怎么送到浏览器",
+   "hint": "worker 已经通过 gRPC 把 token 推给 Chat Service。生成期间客户端不再发任何东西。",
+   "nodes": [
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "约 30–50 ms 一个 token",
+     "x": 4,
+     "y": 1
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "收 gRPC 流",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "后端不变，只是出口要选一种推送方式。"
+     }
+    },
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "浏览器",
+     "sub": "只收不发",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "除了最初那条 prompt，生成期间只有服务器 → 客户端。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "gpu",
+     "b": "cs",
+     "lab": "gRPC token 流",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "u",
+     "lab": "? 推送方式",
+     "hot": true,
+     "dash": true,
+     "info": "轮询、WebSocket、SSE、查库……哪个最合适？"
+    }
+   ],
+   "after": {
+    "title": "SSE：一条 GET，边收边写",
+    "set": {
+     "u": {
+      "sub": "EventSource 自动重连"
+     },
+     "cs": {
+      "sub": "gRPC 进 · SSE 出"
+     }
+    },
+    "eset": {
+     "cs>u": {
+      "lab": "SSE data 事件",
+      "dash": false,
+      "info": "普通 HTTP、代理友好；WebSocket 的双向和协议升级在这里用不上。"
+     }
+    },
+    "addE": [
+     {
+      "a": "u",
+      "b": "cs",
+      "lab": "GET /runs/{runId}/stream",
+      "info": "EventSource 只能发 GET。"
+     }
+    ],
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "GET 打开 SSE 连接"
+     },
+     {
+      "at": "cs",
+      "ms": 30,
+      "note": "到 Chat Service 约 30 ms"
+     },
+     {
+      "at": "gpu",
+      "ms": 400,
+      "note": "排队 + 预填充，首 token 约 400 ms"
+     },
+     {
+      "at": "cs",
+      "ms": 1,
+      "note": "gRPC 收到 token"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "立刻写一条 data 事件：首 token 约 500 ms 内到屏幕"
+     }
+    ],
+    "note": "token 流是单向的：SSE 走普通 HTTP、代理友好、自动重连；轮询被间隔拖慢还大量空请求。"
+   },
+   "follow": {
+    "ask": "用户要中途停止生成，SSE 怎么办？",
+    "over": [
+     "cs"
+    ],
+    "overLab": "停止",
+    "opts": [
+     {
+      "text": "另发 POST /runs/{runId}/cancel，Chat Service 通知 worker 把序列移出批",
+      "tier": "great",
+      "why": "取消是低频的一次性动作，用普通请求就够，不需要为它换双向协议。"
+     },
+     {
+      "text": "为了能发 stop，整条流改成 WebSocket",
+      "tier": "bad",
+      "why": "为一个低频按钮付双向长连接的全部成本。"
+     },
+     {
+      "text": "客户端直接关掉 EventSource",
+      "tier": "good",
+      "why": "前端停了，但服务器分不清是取消还是断线，GPU 还在白算。"
+     }
+    ],
+    "after": {
+     "addE": [
+      {
+       "a": "cs",
+       "b": "gpu",
+       "lab": "cancel 信号",
+       "dash": true
+      }
+     ]
+    },
+    "note": "取消单独走一个 POST，SSE 保持单向。"
+   }
+  },
+  "cg-08": {
+   "title": "轮询要多少请求",
+   "hint": "图上的问号是你要算的轮询量。答完会换成 SSE 对比。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "生成中的客户端",
+     "sub": "并发约 12 万",
+     "n": "×12 万",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "同一时刻约 12 万条流在生成。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "? 次/s",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "每次轮询都是一次完整的 HTTP 请求。",
+      "trap": "首 token 出来之前的排队、预填充期间，轮询全是空的。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "查有没有新 token",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "gw",
+     "lab": "每 300 ms 问一次",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "cs",
+     "lab": "? 次/s",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "轮询 vs SSE",
+    "set": {
+     "gw": {
+      "sub": "40 万 QPS · 多半低价值",
+      "info": {
+       "num": "12 万 ÷ 0.3 s = 40 万次/s。",
+       "trap": "首 token 被间隔最多拖 300 ms，平均多约 150 ms。"
+      }
+     }
+    },
+    "eset": {
+     "gw>cs": {
+      "lab": "40 万次/s",
+      "bad": true
+     },
+     "u>gw": {
+      "lab": "TTFT 最多 +300 ms"
+     }
+    },
+    "add": [
+     {
+      "id": "sse",
+      "t": "api",
+      "label": "改成 SSE",
+      "sub": "12 万条长连接",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "没有重复请求，token 一产生就推。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "u",
+      "b": "sse",
+      "lab": "一条长连接",
+      "dash": true
+     }
+    ],
+    "note": "12 万 ÷ 0.3 s = 40 万次/s，大量是空响应，首 token 还被拖最多 300 ms；SSE 只要 12 万条长连接。"
+   },
+   "follow": {
+    "ask": "SSE 的 12 万条长连接，Chat Service 一台能撑多少？",
+    "over": [
+     "sse"
+    ],
+    "overLab": "几台",
+    "opts": [
+     {
+      "text": "长连接主要吃内存、文件描述符和每条流的 Redis 读，不吃 CPU；按一台约 600 prompt/s × 6 秒 ≈ 3,600 条算，12 万条约 35 台，留余量开 50 台",
+      "tier": "great",
+      "why": "从单机能力和单条流时长推出并发，再留余量；瓶颈在内存和 fd。"
+     },
+     {
+      "text": "一台 1,000 条，要 120 台",
+      "tier": "bad",
+      "why": "拍的数字，没有依据，也没说瓶颈是什么。"
+     },
+     {
+      "text": "一台几百万条，一台就够",
+      "tier": "good",
+      "why": "单机 fd 上限可以很高，但一台挂了 12 万条流全断，至少要多台分摊。"
+     }
+    ],
+    "after": {
+     "set": {
+      "sse": {
+       "n": "×50",
+       "sub": "每台约 3,600 条"
+      }
+     }
+    },
+    "note": "每台约 3,600 条并发流（600 prompt/s × 6 秒），12 万条约 35 台，留余量 50 台。"
+   }
+  },
+  "cg-09": {
+   "title": "流在发布和重连时丢 token",
+   "hint": "Chat Service #1 握着 gRPC 流，正在被滚动发布替换；客户端重连到了 #2。",
+   "nodes": [
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "生成要 30 秒",
+     "x": 4,
+     "y": 1
+    },
+    {
+     "id": "cs1",
+     "t": "api",
+     "label": "Chat Service #1",
+     "sub": "滚动发布中",
+     "x": 2,
+     "y": 0,
+     "info": {
+      "trap": "实例被替换，它手里那条 gRPC 流跟着断。"
+     }
+    },
+    {
+     "id": "cs2",
+     "t": "api",
+     "label": "Chat Service #2",
+     "sub": "重连到这里",
+     "x": 2,
+     "y": 2,
+     "info": {
+      "trap": "它从哪接着读？"
+     }
+    },
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "浏览器",
+     "sub": "掉线后重连",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "完成后的回答",
+     "x": 4,
+     "y": 2,
+     "opt": true
+    }
+   ],
+   "edges": [
+    {
+     "a": "gpu",
+     "b": "cs1",
+     "lab": "gRPC 直连",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "cs1",
+     "b": "u",
+     "lab": "SSE（断了）",
+     "dash": true
+    },
+    {
+     "a": "u",
+     "b": "cs2",
+     "lab": "重连",
+     "hot": true
+    },
+    {
+     "a": "cs2",
+     "b": "gpu",
+     "lab": "? 中间的 token",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "按 runId 的 Redis Stream",
+    "add": [
+     {
+      "id": "rs",
+      "t": "queue",
+      "label": "Redis Stream",
+      "sub": "key = runId",
+      "x": 3,
+      "y": 1,
+      "info": {
+       "why": "worker XADD 每个 token delta；Chat Service 从 last-seen ID 阻塞 XREAD。",
+       "cap": "一个分片约 10 万写入/s，折合 500 个 prompt/s。",
+       "trap": "只是短期工作态：MAXLEN 限长，结束后 TTL 回收；权威副本仍在 Postgres。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "gpu",
+      "b": "rs",
+      "lab": "XADD delta",
+      "hot": true
+     },
+     {
+      "a": "rs",
+      "b": "cs2",
+      "lab": "从 last-seen ID 读",
+      "hot": true
+     },
+     {
+      "a": "gpu",
+      "b": "pg",
+      "lab": "完成后写回答"
+     }
+    ],
+    "drop": [
+     "gpu>cs1",
+     "cs2>gpu"
+    ],
+    "set": {
+     "cs2": {
+      "sub": "补发 + 接着直播"
+     },
+     "pg": {
+      "opt": false
+     }
+    },
+    "walk": [
+     {
+      "at": "u",
+      "ms": 0,
+      "note": "客户端带 Last-Event-ID 重连"
+     },
+     {
+      "at": "cs2",
+      "ms": 30,
+      "note": "落到任意实例，约 30 ms"
+     },
+     {
+      "at": "rs",
+      "ms": 1,
+      "note": "XREAD 从 last-seen 往后：先补发断线期间的 token"
+     },
+     {
+      "at": "u",
+      "ms": 30,
+      "note": "补齐后接着直播，一个 token 都不丢"
+     }
+    ],
+    "note": "worker 把 delta XADD 到按 runId 的 Stream，任意实例按 last-seen ID 补发再直播；Pub/Sub 不存消息，断线窗口就丢了。"
+   },
+   "follow": {
+    "ask": "一个 4,000 token 的回答，如果每个 token 都发累积全文，总共发多少 token？",
+    "over": [
+     "rs"
+    ],
+    "overLab": "平方级",
+    "opts": [
+     {
+      "text": "1 + 2 + … + 4000 ≈ 4000²/2 ≈ 800 万 token，是发 delta（4,000 个）的约 2,000 倍；所以只发 delta",
+      "tier": "great",
+      "why": "累积全文是平方级，长回答直接把带宽和 Redis 内存打爆。"
+     },
+     {
+      "text": "4,000 个，和 delta 一样",
+      "tier": "bad",
+      "why": "每次都发从头到现在的全文，总量是平方级不是线性。"
+     },
+     {
+      "text": "大约 8,000 个，翻一倍而已",
+      "tier": "good",
+      "why": "意识到变多了，但量级差了三个数量级。"
+     }
+    ],
+    "after": {
+     "eset": {
+      "gpu>rs": {
+       "lab": "只发 delta：4,000 个"
+      }
+     }
+    },
+    "note": "累积全文 ≈ n²/2 ≈ 800 万 token；delta 只要 4,000 个。"
+   }
+  },
+  "cg-10": {
+   "title": "突发流量直接打到 GPU",
+   "hint": "几秒内涌进大量 prompt，Chat Service 直接挑 worker 调用。点 worker 看它一次能干多少。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "突发请求",
+     "sub": "峰值约 2 万/s",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "高峰期到达速率远高于 GPU 能消化的。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "直接挑 worker",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "g1",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "一次一条",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "cap": "不做批处理，一台 8 卡约 2 个 prompt/s。",
+      "trap": "解码受显存带宽限制，一次只跑一条序列，算力大半闲着。"
+     }
+    },
+    {
+     "id": "g2",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "一次一条",
+     "x": 3,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "cs",
+     "lab": "2 万/s 突发",
+     "hot": true
+    },
+    {
+     "a": "cs",
+     "b": "g1",
+     "lab": "满了就报错",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "cs",
+     "b": "g2",
+     "lab": "满了就报错"
+    }
+   ],
+   "after": {
+    "title": "有界队列 + 连续批处理 + 背压",
+    "add": [
+     {
+      "id": "q",
+      "t": "queue",
+      "label": "有界队列",
+      "sub": "过深就 429",
+      "x": 2,
+      "y": 1,
+      "info": {
+       "why": "把突发削成几秒的等待；worker 有容量才拉。",
+       "trap": "无界队列在持续超载时等待无限增长，TTFT 失控。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cs",
+      "b": "q",
+      "lab": "入队",
+      "hot": true
+     },
+     {
+      "a": "q",
+      "b": "g1",
+      "lab": "拉取补位",
+      "hot": true
+     },
+     {
+      "a": "q",
+      "b": "g2",
+      "lab": "拉取补位"
+     }
+    ],
+    "drop": [
+     "cs>g1",
+     "cs>g2"
+    ],
+    "set": {
+     "g1": {
+      "sub": "连续批处理 · 60 条",
+      "info": {
+       "why": "一次前向给批里每条各生成一个 token，序列结束立刻补新请求；多条序列共享一次权重读取。",
+       "cap": "一台约 10 个 prompt/s，是不批处理的 5 倍。",
+       "trap": "代价：变长序列进出批，worker 更复杂。"
+      }
+     },
+     "g2": {
+      "sub": "连续批处理 · 60 条"
+     }
+    },
+    "note": "worker 从有界队列拉活、连续批处理同时跑约 60 条序列；队列过深快速拒绝，用背压保护首 token。"
+   },
+   "follow": {
+    "ask": "队列有界后，被拒绝的请求谁来优先？",
+    "over": [
+     "q"
+    ],
+    "overLab": "谁先",
+    "opts": [
+     {
+      "text": "按档位分队列：付费先拉，免费档留保底份额；满了先拒免费档的长 prompt 和批量调用，返回 Retry-After",
+      "tier": "great",
+      "why": "既保住付费体验，又不让免费用户在持续高峰里永远饿着。"
+     },
+     {
+      "text": "严格优先级：付费队列不空就不处理免费",
+      "tier": "bad",
+      "why": "持续高峰时免费用户一直排不上。"
+     },
+     {
+      "text": "先来先服务，满了随机拒",
+      "tier": "good",
+      "why": "公平但不分档，付费用户高峰期体验和免费一样。"
+     }
+    ],
+    "after": {
+     "set": {
+      "q": {
+       "sub": "分档优先 · 免费保底"
+      }
+     }
+    },
+    "note": "分档队列 + 免费保底；超载时优先拒绝免费档的重请求并告知何时重试。"
+   }
+  },
+  "cg-11": {
+   "title": "GPU 要多少台",
+   "hint": "问号是你要算的台数、卡数和月成本。注意先把速率换成并发。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "client",
+     "label": "峰值 prompt",
+     "sub": "约 2 万/s",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "q",
+     "t": "queue",
+     "label": "请求队列",
+     "sub": "平均生成 6 秒",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU 池",
+     "sub": "8 卡/台 · 60 条/台",
+     "n": "× ?",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "cap": "连续批处理后一台同时跑约 60 条序列。",
+      "num": "一台月租约 $2 万。",
+      "trap": "不批处理一台只同时服务约 8 条。"
+     }
+    },
+    {
+     "id": "bill",
+     "t": "counter",
+     "label": "月成本",
+     "sub": "$ ? / 月",
+     "x": 3,
+     "y": 0
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "q",
+     "lab": "2 万/s",
+     "hot": true
+    },
+    {
+     "a": "q",
+     "b": "gpu",
+     "lab": "同时在生成 12 万条",
+     "hot": true,
+     "info": "并发 = 速率 × 时长 = 2 万/s × 6 s。"
+    },
+    {
+     "a": "gpu",
+     "b": "bill",
+     "lab": "? 台 × $2 万"
+    }
+   ],
+   "after": {
+    "title": "约 2,000 台、每月约 $4,000 万",
+    "set": {
+     "gpu": {
+      "n": "×2,000",
+      "sub": "约 1.6 万张 GPU",
+      "info": {
+       "num": "12 万 ÷ 60 ≈ 2,000 台 × 8 卡 ≈ 1.6 万张；还要留些冗余。",
+       "trap": "不批处理：12 万 ÷ 8 = 1.5 万台，约 7.5 倍。"
+      }
+     },
+     "bill": {
+      "sub": "约 $4,000 万/月"
+     }
+    },
+    "eset": {
+     "gpu>bill": {
+      "lab": "2,000 × $2 万"
+     }
+    },
+    "add": [
+     {
+      "id": "nb",
+      "t": "worker",
+      "label": "不批处理",
+      "sub": "1.5 万台 · $3 亿/月",
+      "x": 3,
+      "y": 2,
+      "opt": true,
+      "info": {
+       "why": "实践中不可能，所以连续批处理和背压是必须的。"
+      }
+     }
+    ],
+    "note": "12 万 ÷ 60 ≈ 2,000 台、约 1.6 万张卡、约 $4,000 万/月；不批处理要 1.5 万台、$3 亿/月。"
+   },
+   "follow": {
+    "ask": "成本这么高，哪些请求在高峰期应当最先被降级？",
+    "over": [
+     "gpu"
+    ],
+    "overLab": "降级",
+    "opts": [
+     {
+      "text": "先降免费档和批量调用的长 prompt：排队、限最大输出、换小模型；付费的交互式对话最后动",
+      "tier": "great",
+      "why": "按商业价值和成本排序降级，而不是为了不拒绝去按峰值买满 GPU。"
+     },
+     {
+      "text": "谁都不降，按峰值把 GPU 买够",
+      "tier": "bad",
+      "why": "峰值只占一天几小时，按峰值买满每月多花几千万。"
+     },
+     {
+      "text": "高峰期所有请求统一限输出长度",
+      "tier": "good",
+      "why": "能省，但付费用户也被一起降了，没有分档。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "sm",
+       "t": "worker",
+       "label": "小模型池",
+       "sub": "免费档高峰兜底",
+       "x": 4,
+       "y": 2,
+       "opt": true
+      }
+     ],
+     "addE": [
+      {
+       "a": "q",
+       "b": "sm",
+       "lab": "免费档降级",
+       "dash": true
+      }
+     ]
+    },
+    "note": "高峰先降免费档和批量重请求（限输出、换小模型），付费交互式保持原样。"
+   }
+  },
+  "cg-12": {
+   "title": "重度用户吃掉 GPU 池",
+   "hint": "一个 3 万 token 的 prompt，比一百个人各发一句话还贵。现在所有人一起排队。",
+   "nodes": [
+    {
+     "id": "hv",
+     "t": "client",
+     "label": "重度用户",
+     "sub": "3 万 token prompt",
+     "x": 0,
+     "y": 0,
+     "info": {
+      "why": "长 prompt、长输出，一条顶十条的 GPU。"
+     }
+    },
+    {
+     "id": "lt",
+     "t": "client",
+     "label": "普通用户",
+     "sub": "一句话 ×100",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "只看得到请求数",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "trap": "在网关还不知道这个请求要花多少 token。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat 服务",
+     "sub": "拼 prompt",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "拼好 prompt 才知道输入 token 数。"
+     }
+    },
+    {
+     "id": "q",
+     "t": "queue",
+     "label": "请求队列",
+     "sub": "不分档",
+     "x": 3,
+     "y": 1
+    },
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU 池",
+     "sub": "被重度用户占满",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "cap": "重度用户不管，要多承接约 1 万/s 的折合量。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "hv",
+     "b": "gw",
+     "lab": "成本 ×100",
+     "hot": true,
+     "bad": true
+    },
+    {
+     "a": "lt",
+     "b": "gw",
+     "lab": "一句话"
+    },
+    {
+     "a": "gw",
+     "b": "cs"
+    },
+    {
+     "a": "cs",
+     "b": "q",
+     "hot": true
+    },
+    {
+     "a": "q",
+     "b": "gpu",
+     "lab": "先来先服务",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "按 token 计量 + 分档队列",
+    "add": [
+     {
+      "id": "rl",
+      "t": "rl",
+      "label": "token bucket",
+      "sub": "按 userId · 按档补充",
+      "x": 2,
+      "y": 0,
+      "info": {
+       "why": "入场扣输入 token、预留最大输出，结束后返还没用完的。",
+       "trap": "要放在知道成本的 Chat Service，不放网关。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cs",
+      "b": "rl",
+      "lab": "扣输入 + 预留输出",
+      "hot": true
+     }
+    ],
+    "set": {
+     "q": {
+      "sub": "付费优先 · 免费保底"
+     },
+     "gpu": {
+      "sub": "重度压到折合 2,000/s"
+     },
+     "gw": {
+      "sub": "只做粗粒度防刷"
+     }
+    },
+    "eset": {
+     "hv>gw": {
+      "bad": false,
+      "lab": "超预算 → 429"
+     }
+    },
+    "note": "Chat Service 里按 userId 的 token bucket（扣输入、预留最大输出、结束返还）；队列按档优先，给免费档保底。"
+   },
+   "follow": {
+    "ask": "预留最大输出会带来什么副作用？",
+    "over": [
+     "rl"
+    ],
+    "overLab": "预留",
+    "opts": [
+     {
+      "text": "预算被预留占着：同时发几条请求的用户会提前被限，哪怕最后实际只用了一小部分；按历史平均或合理上限预留，结束立刻返还",
+      "tier": "great",
+      "why": "说清副作用（提前限流）和缓解方式（预留更贴近实际 + 快速返还）。"
+     },
+     {
+      "text": "没有副作用，结束后都会还回来",
+      "tier": "bad",
+      "why": "返还之前那段时间预算是被冻住的，并发请求会被误伤。"
+     },
+     {
+      "text": "会让 GPU 多生成一些 token",
+      "tier": "good",
+      "why": "方向不对：预留只是记账，不影响 GPU 实际生成多少。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rl": {
+       "sub": "按平均输出预留 · 即时返还"
+      }
+     }
+    },
+    "note": "预留会冻住预算、误伤并发请求：按更贴近实际的量预留，结束马上返还。"
+   }
+  },
+  "cg-13": {
+   "title": "用户关了标签页，还在生成",
+   "hint": "现在的设计：连接断了，worker 继续生成并写库。点虚线看断的是什么。",
+   "nodes": [
+    {
+     "id": "u",
+     "t": "browser",
+     "label": "浏览器",
+     "sub": "关了标签页 / 刷新",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "why": "可能是刷新、切网络、重连到另一个实例，也可能真的不要了。"
+     }
+    },
+    {
+     "id": "cs",
+     "t": "api",
+     "label": "Chat Service",
+     "sub": "SSE 断开",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "rs",
+     "t": "queue",
+     "label": "Redis Stream",
+     "sub": "token 继续写",
+     "x": 2,
+     "y": 0
+    },
+    {
+     "id": "gpu",
+     "t": "worker",
+     "label": "GPU worker",
+     "sub": "继续生成",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "trap": "确实有一部分算力花在没人看的回答上。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "完整回答落库",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "why": "用户回来能看到完整回答。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "u",
+     "b": "cs",
+     "lab": "SSE 断了",
+     "hot": true,
+     "dash": true
+    },
+    {
+     "a": "gpu",
+     "b": "rs",
+     "lab": "XADD token",
+     "hot": true
+    },
+    {
+     "a": "rs",
+     "b": "cs",
+     "lab": "没人读"
+    },
+    {
+     "a": "gpu",
+     "b": "pg",
+     "lab": "完成后写库"
+    }
+   ],
+   "after": {
+    "title": "断线 ≠ 取消：取消要显式信号",
+    "add": [
+     {
+      "id": "ctl",
+      "t": "cache",
+      "label": "控制通道",
+      "sub": "按 runId",
+      "x": 3,
+      "y": 0,
+      "info": {
+       "why": "Chat Service 把 Run 置为 cancelled 并在这里发信号；worker 在批次之间检查。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "u",
+      "b": "cs",
+      "lab": "POST /runs/{runId}/cancel",
+      "hot": true
+     },
+     {
+      "a": "cs",
+      "b": "ctl",
+      "lab": "cancelled"
+     },
+     {
+      "a": "ctl",
+      "b": "gpu",
+      "lab": "踢出批 · 回收 GPU",
+      "hot": true
+     }
+    ],
+    "set": {
+     "gpu": {
+      "sub": "收到取消才停",
+      "info": {
+       "why": "序列立刻移出批，空出的位子马上拉下一个请求。",
+       "trap": "免费档可以设更短的超时或限额，减少没人看的生成。"
+      }
+     }
+    },
+    "note": "掉线只是网络事件，继续生成并落库；真正取消是显式 POST，经控制通道让 worker 把序列移出批、立刻回收 GPU。"
+   },
+   "follow": {
+    "ask": "如果 worker 正好在取消信号到达前把 token 都生成完了，Run 状态会怎样？",
+    "over": [
+     "pg"
+    ],
+    "overLab": "竞态",
+    "opts": [
+     {
+      "text": "状态用条件更新：只有 running → cancelled 才生效；已经是 completed 就保持 completed，取消请求幂等返回「已完成」，回答照常保存",
+      "tier": "great",
+      "why": "状态机只允许合法转移，谁先到谁生效，结果确定、可重试。"
+     },
+     {
+      "text": "取消到了就把回答删掉，状态改成 cancelled",
+      "tier": "bad",
+      "why": "用户已经可能看到了完整回答，删掉反而丢数据。"
+     },
+     {
+      "text": "两个都写，最后写的覆盖",
+      "tier": "good",
+      "why": "能跑，但状态取决于时序，偶尔出现「已取消但有完整回答」的怪状态。"
+     }
+    ],
+    "after": {
+     "set": {
+      "pg": {
+       "sub": "状态 CAS：running → *"
+      }
+     }
+    },
+    "note": "Run 状态做条件更新：先到的转移生效，已完成的不会被取消覆盖。"
+   }
+  }
+ }
+}

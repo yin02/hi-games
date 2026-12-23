@@ -1,0 +1,1570 @@
+{
+ "chapter": "sd__problem-breakdowns__online-chess",
+ "q": {
+  "chess-04": {
+   "title": "三类请求：匹配、下棋、排行榜",
+   "hint": "下棋时双方都要随时收到对方的棋；匹配和排行榜是一问一答。问号是协议和接口，答完补上。",
+   "nodes": [
+    {
+     "id": "p",
+     "t": "client",
+     "label": "玩家",
+     "sub": "请求里放什么？",
+     "x": 0,
+     "y": 1,
+     "info": {
+      "trap": "客户端能撒谎：报个低 rating 就能匹配到弱对手。"
+     }
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "API Gateway",
+     "sub": "鉴权 · 路由",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "校验 JWT，按路径分到不同服务。"
+     }
+    },
+    {
+     "id": "mm",
+     "t": "api",
+     "label": "匹配服务",
+     "sub": "找对手",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "按 rating 配对，建 Game。",
+      "num": "高峰约 8K 匹配请求/s。"
+     }
+    },
+    {
+     "id": "gs",
+     "t": "api",
+     "label": "游戏服务器",
+     "sub": "内存棋盘 + 棋钟",
+     "n": "×20+",
+     "x": 3,
+     "y": 2,
+     "info": {
+      "why": "双方持续收发：走子、对手走子、棋钟、结束。",
+      "cap": "单台约 5 万连接。"
+     }
+    },
+    {
+     "id": "lbd",
+     "t": "api",
+     "label": "排行榜服务",
+     "sub": "前 50 · 我的名次",
+     "x": 4,
+     "y": 1
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "Players · Games · Moves",
+     "x": 4,
+     "y": 3,
+     "info": {
+      "why": "rating 的权威来源在 Players 表。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "p",
+     "b": "gw",
+     "lab": "?",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "mm",
+     "lab": "找对手 → ?"
+    },
+    {
+     "a": "gw",
+     "b": "gs",
+     "lab": "下棋 → ?",
+     "hot": true,
+     "info": "一局约 80 步，双方随时可能收到对方的棋。"
+    },
+    {
+     "a": "gw",
+     "b": "lbd",
+     "lab": "看名次 → ?"
+    },
+    {
+     "a": "gs",
+     "b": "pg",
+     "lab": "写棋步"
+    }
+   ],
+   "after": {
+    "title": "接口补上之后",
+    "set": {
+     "p": {
+      "sub": "身份来自 JWT",
+      "info": {
+       "why": "playerId 从 session/JWT 取；rating 由服务端查 Players 表。",
+       "trap": "请求体里带 userId 或 rating = 让客户端自己报身份和水平。"
+      }
+     }
+    },
+    "eset": {
+     "p>gw": {
+      "lab": "HTTPS + WebSocket"
+     },
+     "gw>mm": {
+      "lab": "POST /matchmaking → reqId",
+      "info": "POST /matchmaking 返回 requestId；GET /matchmaking/:requestId 每几秒轮询拿 gameId。"
+     },
+     "gw>gs": {
+      "lab": "WS /games/:gameId",
+      "info": "客户端发 sendMove{move, moveNumber}；服务端发 moveAck / opponentMove / gameState / gameEnd。moveNumber 让重试不会重复落子。"
+     },
+     "gw>lbd": {
+      "lab": "GET /leaderboard · /rank",
+      "info": "GET /leaderboard?cursor&limit；GET /players/:id/rank。"
+     }
+    },
+    "note": "匹配和排行榜走 REST（POST /matchmaking + 轮询，GET /leaderboard、/players/:id/rank）；对局走 WebSocket /games/:gameId，sendMove 带 moveNumber 幂等；playerId 取自 JWT，rating 服务端查。"
+   },
+   "follow": {
+    "ask": "客户端断线重连之后，怎么知道自己漏了几步棋？",
+    "over": [
+     "gs"
+    ],
+    "overLab": "漏步",
+    "opts": [
+     {
+      "text": "重连时带上自己最后看到的 moveNumber，服务端回 gameState（完整局面 + 当前 moveNumber + 双方棋钟），客户端补齐差的那几步",
+      "tier": "great",
+      "why": "moveNumber 是全局递增的步号，一比就知道差几步；gameState 是权威快照。"
+     },
+     {
+      "text": "让客户端把自己记得的棋盘发给服务端核对",
+      "tier": "bad",
+      "why": "客户端状态不可信，也可能本来就缺步。"
+     },
+     {
+      "text": "重连后从第一步开始重发全部棋步",
+      "tier": "good",
+      "why": "能对齐，但每次重连都传整局历史，浪费。"
+     }
+    ],
+    "after": {
+     "eset": {
+      "gw>gs": {
+       "lab": "重连带 lastMoveNumber"
+      }
+     }
+    },
+    "note": "重连带 lastMoveNumber，服务端回 gameState 快照补齐。"
+   }
+  },
+  "chess-05": {
+   "title": "Alice 被同时配进两局",
+   "bad": [
+    "mm"
+   ],
+   "badWhy": "对：匹配逻辑是「先查到 pending → 再标记 matched」，两步之间有空窗。单实例也是多线程/多连接并发处理，Bob 和 Charlie 的请求都在 Alice 被标记前查到了她，建出了两局。",
+   "alt": {
+    "pg": "Postgres 照做了你发的几条独立语句。问题是查、建局、标记没放在一个事务里——逻辑在哪一层？",
+    "alice": "Alice 只是在排队等人。",
+    "bob": "Bob 发请求没错。",
+    "charlie": "Charlie 发请求没错。"
+   },
+   "nodes": [
+    {
+     "id": "bob",
+     "t": "client",
+     "label": "Bob",
+     "sub": "rating 1500",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "charlie",
+     "t": "client",
+     "label": "Charlie",
+     "sub": "rating 1480",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "alice",
+     "t": "client",
+     "label": "Alice",
+     "sub": "pending 等人",
+     "x": 0,
+     "y": 3,
+     "opt": true
+    },
+    {
+     "id": "mm",
+     "t": "api",
+     "label": "匹配服务",
+     "sub": "单实例 · 先查后标记",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "新请求写 pending，再找 ±200 的 pending，找到就建 Game、两边标 matched。",
+      "trap": "查和标记是两条独立语句；两个线程可以同时查到同一个 Alice。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "MatchRequest 表",
+     "x": 2,
+     "y": 3
+    },
+    {
+     "id": "g1",
+     "t": "api",
+     "label": "对局 #1",
+     "sub": "Alice vs Bob",
+     "x": 4,
+     "y": 0
+    },
+    {
+     "id": "g2",
+     "t": "api",
+     "label": "对局 #2",
+     "sub": "Alice vs Charlie",
+     "x": 4,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "bob",
+     "b": "mm",
+     "lab": "同一毫秒"
+    },
+    {
+     "a": "charlie",
+     "b": "mm",
+     "lab": "同一毫秒"
+    },
+    {
+     "a": "alice",
+     "b": "pg",
+     "lab": "pending"
+    },
+    {
+     "a": "mm",
+     "b": "pg",
+     "lab": "两个线程都查到 Alice",
+     "hot": true,
+     "bad": true,
+     "info": "t=0 ms 线程 1 查到 Alice；t=0.3 ms 线程 2 也查到；都还没标记 matched。"
+    },
+    {
+     "a": "mm",
+     "b": "g1",
+     "lab": "建局",
+     "hot": true
+    },
+    {
+     "a": "mm",
+     "b": "g2",
+     "lab": "又建一局",
+     "hot": true,
+     "bad": true
+    }
+   ],
+   "walk": [
+    {
+     "at": "bob",
+     "ms": 0,
+     "note": "Bob 的请求到达，线程 1 处理"
+    },
+    {
+     "at": "charlie",
+     "ms": 0,
+     "note": "同一毫秒 Charlie 的请求到达，线程 2 处理"
+    },
+    {
+     "at": "pg",
+     "ms": 1,
+     "note": "两个线程各自 SELECT，都看到 Alice 是 pending"
+    },
+    {
+     "at": "g1",
+     "ms": 2,
+     "note": "线程 1 建 Alice–Bob"
+    },
+    {
+     "at": "g2",
+     "ms": 0.5,
+     "note": "线程 2 建 Alice–Charlie：Alice 同时在两局里"
+    }
+   ],
+   "after": {
+    "title": "一个事务 + FOR UPDATE SKIP LOCKED",
+    "set": {
+     "mm": {
+      "sub": "一个事务里完成配对",
+      "info": {
+       "why": "BEGIN → FOR UPDATE 锁自己 → 找对手 FOR UPDATE SKIP LOCKED → 建 Game → 两边标 matched → COMMIT。",
+       "trap": "事务中途崩溃整体回滚，两人仍是 pending，可以重试。"
+      }
+     },
+     "pg": {
+      "sub": "行锁 + SKIP LOCKED"
+     },
+     "charlie": {
+      "sub": "跳过已锁的 Alice"
+     }
+    },
+    "drop": [
+     "g2"
+    ],
+    "eset": {
+     "mm>pg": {
+      "lab": "SKIP LOCKED 跳过已锁的人",
+      "bad": false
+     }
+    },
+    "walk": [
+     {
+      "at": "bob",
+      "ms": 0,
+      "note": "线程 1：锁住 Bob 自己的请求"
+     },
+     {
+      "at": "pg",
+      "ms": 1,
+      "note": "找对手时锁住 Alice（FOR UPDATE SKIP LOCKED）"
+     },
+     {
+      "at": "charlie",
+      "ms": 0.3,
+      "note": "线程 2：找对手时 Alice 已被锁，跳过她去找别人，不阻塞"
+     },
+     {
+      "at": "g1",
+      "ms": 2,
+      "note": "线程 1 建 Alice–Bob，两边标 matched，提交"
+     }
+    ],
+    "note": "查对手、建 Game、标 matched 放进一个事务；对手用 FOR UPDATE SKIP LOCKED，并发请求跳过已被占的人而不是等待；不要用全局锁把匹配串行化。"
+   },
+   "follow": {
+    "ask": "找不到对手时事务就结束了，谁来重试？怎么随等待时间放宽 rating 范围？",
+    "over": [
+     "mm"
+    ],
+    "overLab": "没配到",
+    "opts": [
+     {
+      "text": "请求留在 pending；后台 worker 每秒按等待时长扫一遍 pending，范围随等待时间放宽（±200 → ±300 → ±400），客户端照常轮询状态",
+      "tier": "great",
+      "why": "重试和放宽集中在一处做，客户端只需轮询，不会因为重复提交挤爆匹配服务。"
+     },
+     {
+      "text": "让客户端每秒重新 POST 一次匹配请求",
+      "tier": "bad",
+      "why": "8K/s 的匹配量会被重复提交放大，还会留下一堆重复的 pending 行。"
+     },
+     {
+      "text": "找不到就直接返回失败",
+      "tier": "good",
+      "why": "简单，但冷门时段几乎没人能配上。"
+     }
+    ],
+    "after": {
+     "add": [
+      {
+       "id": "rw",
+       "t": "worker",
+       "label": "重试 worker",
+       "sub": "每秒扫 · 范围渐宽",
+       "x": 4,
+       "y": 3,
+       "info": {
+        "why": "按等待时长放宽 rating 范围重新配对，同样用事务 + SKIP LOCKED。"
+       }
+      }
+     ],
+     "addE": [
+      {
+       "a": "rw",
+       "b": "pg",
+       "lab": "扫 pending"
+      }
+     ]
+    },
+    "note": "后台 worker 每秒重扫 pending，按等待时长逐步放宽范围。"
+   }
+  },
+  "chess-06": {
+   "title": "Alice 走了 e2e4",
+   "hint": "服务器要做的事有好几步。问号是「写库」和「推给 Bob」各排第几。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "Alice",
+     "sub": "sendMove e2e4",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gs",
+     "t": "api",
+     "label": "游戏服务器",
+     "sub": "内存棋盘 + 棋钟",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "这一局的权威状态在这台机器内存里。",
+      "trap": "校验放客户端、服务器只转发 = 谁都能发非法棋。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres",
+     "sub": "Moves + Games",
+     "x": 2,
+     "y": 3,
+     "info": {
+      "why": "棋步的持久记录，崩溃后靠它重放。"
+     }
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "Bob",
+     "sub": "等对手的棋",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "gs",
+     "lab": "e2e4 · moveNumber 1",
+     "hot": true
+    },
+    {
+     "a": "gs",
+     "b": "pg",
+     "lab": "写库 · 第 ? 步",
+     "hot": true
+    },
+    {
+     "a": "gs",
+     "b": "b",
+     "lab": "推送 · 第 ? 步",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "先持久化，后推送",
+    "set": {
+     "gs": {
+      "sub": "校验 → 算钟 → 写库 → 改内存 → 推送",
+      "info": {
+       "why": "① 确认 Alice 属于该局且轮到她 ② 校验合法，非法拒绝、棋盘不变 ③ 算双方新棋钟 ④ 事务写 Move + 更新 Game ⑤ 成功后才改内存棋盘 ⑥ moveAck 给 Alice、opponentMove 给 Bob。",
+       "trap": "先推后写、中间崩溃：重放出的局面比玩家看到的少一步，对局分叉。"
+      }
+     }
+    },
+    "eset": {
+     "gs>pg": {
+      "lab": "④ 一个事务写 Move + Game"
+     },
+     "gs>b": {
+      "lab": "⑥ opponentMove"
+     }
+    },
+    "addE": [
+     {
+      "a": "gs",
+      "b": "a",
+      "lab": "⑥ moveAck"
+     }
+    ],
+    "walk": [
+     {
+      "at": "a",
+      "ms": 0,
+      "note": "Alice 发 e2e4"
+     },
+     {
+      "at": "gs",
+      "ms": 15,
+      "note": "到服务器约 15 ms（单程）；校验轮次、合法性、算棋钟约 1 ms"
+     },
+     {
+      "at": "pg",
+      "ms": 5,
+      "note": "一个事务写 Move + 更新 Game 的轮次和剩余时间，约 5 ms"
+     },
+     {
+      "at": "gs",
+      "ms": 0.1,
+      "note": "事务成功后才改内存棋盘"
+     },
+     {
+      "at": "b",
+      "ms": 15,
+      "note": "推给 Bob 约 15 ms；全程约 40 ms，在 200 ms 预算内"
+     }
+    ],
+    "note": "校验 → 算钟 → 事务写库 → 改内存 → 推送。先写库后推送：推出去的棋玩家已经看到，必须先落库；代价是每步多约 5 ms 写库延迟。"
+   },
+   "follow": {
+    "ask": "每步一次写库，50 万局时库每秒要扛多少写入？",
+    "over": [
+     "pg"
+    ],
+    "overLab": "写入",
+    "opts": [
+     {
+      "text": "50 万局 × 约 0.44 步/秒 ≈ 22 万写/秒；单库约 1.2 万写/秒，要按 gameId 分约 19–22 片，每片主备",
+      "tier": "great",
+      "why": "同一局的棋步落在同一片，写能力随片数线性涨；加读副本不增加写能力。"
+     },
+     {
+      "text": "改成先推送、再异步批量写库",
+      "tier": "bad",
+      "why": "吞吐上去了，但崩溃时已推给玩家的棋会丢，对局分叉。"
+     },
+     {
+      "text": "换一台更大的 Postgres",
+      "tier": "good",
+      "why": "能多扛一些，但 22 万写/秒离单机上限差一个数量级。"
+     }
+    ],
+    "after": {
+     "set": {
+      "pg": {
+       "sub": "按 gameId 分片",
+       "n": "×22"
+      }
+     }
+    },
+    "note": "约 22 万写/秒，按 gameId 分约 22 片，每片主备。"
+   }
+  },
+  "chess-07": {
+   "title": "同一局的两个人要落到同一台",
+   "hint": "20 多台游戏服务器，棋盘在内存里。A 和 B 各自建 WebSocket，路由层怎么选机器？",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "玩家 A",
+     "sub": "gameId=g42",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "玩家 B",
+     "sub": "gameId=g42",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "rt",
+     "t": "gw",
+     "label": "WS 路由",
+     "sub": "选哪台 = ?",
+     "x": 1,
+     "y": 1,
+     "info": {
+      "why": "每条 WebSocket 进来要决定连哪台游戏服务器。",
+      "trap": "两人连到不同机器，就没有同一份内存棋盘。"
+     }
+    },
+    {
+     "id": "s1",
+     "t": "api",
+     "label": "游戏服务器 #1",
+     "x": 3,
+     "y": 0,
+     "info": {
+      "why": "内存里放约 2.5 万局的棋盘和棋钟。",
+      "cap": "单台约 5 万连接。"
+     }
+    },
+    {
+     "id": "s2",
+     "t": "api",
+     "label": "游戏服务器 #2",
+     "x": 3,
+     "y": 1
+    },
+    {
+     "id": "s3",
+     "t": "api",
+     "label": "#3 … #20",
+     "sub": "还会加减机器",
+     "x": 3,
+     "y": 2
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "rt",
+     "lab": "连接",
+     "hot": true
+    },
+    {
+     "a": "b",
+     "b": "rt",
+     "lab": "连接",
+     "hot": true
+    },
+    {
+     "a": "rt",
+     "b": "s1",
+     "lab": "?"
+    },
+    {
+     "a": "rt",
+     "b": "s2",
+     "lab": "?",
+     "hot": true
+    },
+    {
+     "a": "rt",
+     "b": "s3",
+     "lab": "?"
+    }
+   ],
+   "after": {
+    "title": "一致性哈希环 + 注册中心",
+    "set": {
+     "rt": {
+      "sub": "哈希环：hash(gameId)",
+      "info": {
+       "why": "服务器和 gameId 哈希到同一个环上，顺时针找第一台：同一 gameId 永远同一台。",
+       "num": "加第 21 台只接管环上一段（约 1/21 的局）；取模的话几乎所有局都改道。",
+       "trap": "哈希只管路由，内存棋盘不会自己搬家。"
+      }
+     },
+     "s3": {
+      "label": "#3 … #21",
+      "sub": "新机器只接一段"
+     }
+    },
+    "eset": {
+     "rt>s2": {
+      "lab": "g42 → #2（A、B 同一台）"
+     }
+    },
+    "add": [
+     {
+      "id": "zk",
+      "t": "nosql",
+      "label": "注册中心",
+      "sub": "心跳 · 服务器列表",
+      "x": 1,
+      "y": 3,
+      "info": {
+       "why": "ZooKeeper 之类，路由器据此建同一个环；心跳断了就摘掉。"
+      }
+     },
+     {
+      "id": "pg",
+      "t": "db",
+      "label": "Moves 表",
+      "sub": "宕机后重放",
+      "x": 4,
+      "y": 3,
+      "info": {
+       "why": "某台宕机，它的局被环上的下一台接管，客户端重连后从 Moves 重放恢复。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "zk",
+      "b": "rt",
+      "lab": "服务器列表"
+     },
+     {
+      "a": "s3",
+      "b": "pg",
+      "lab": "重放恢复"
+     }
+    ],
+    "note": "一致性哈希让同一 gameId 永远落同一台，加减机器只影响环上一段；内存状态不搬家，宕机的局要重连后从 Moves 重放。"
+   },
+   "follow": {
+    "ask": "宕机恢复时，怎么避免老服务器还活着、也在写这一局？",
+    "over": [
+     "pg"
+    ],
+    "overLab": "双写",
+    "opts": [
+     {
+      "text": "每局带一个递增的 epoch（租约号），接管时 +1；写 Moves 用条件 WHERE epoch = 当前值，老服务器的写会被拒，发现后自己下线这一局",
+      "tier": "great",
+      "why": "这就是 fencing token：不靠「确认对方已死」，靠存储层拒绝过期的写。"
+     },
+     {
+      "text": "注册中心心跳断了就认定它死了",
+      "tier": "bad",
+      "why": "网络分区时老服务器可能还活着、还在写，心跳判断不了。"
+     },
+     {
+      "text": "新服务器接管前先等 5 分钟",
+      "tier": "good",
+      "why": "降低概率，但这 5 分钟里这局完全不能下。"
+     }
+    ],
+    "after": {
+     "set": {
+      "pg": {
+       "sub": "写入带 epoch 校验"
+      }
+     }
+    },
+    "note": "每局一个 epoch，写入带条件校验，老服务器的写被存储层拒绝。"
+   }
+  },
+  "chess-08": {
+   "title": "远处的玩家每步被多扣时间",
+   "hint": "两人各 3 分钟。点两条连线看往返延迟差多少。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "玩家 A",
+     "sub": "RTT 30 ms",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "玩家 B",
+     "sub": "RTT 200 ms · 抱怨",
+     "x": 0,
+     "y": 2,
+     "info": {
+      "why": "每步：服务器发出对手的棋 → 到 B 要 100 ms → B 走完 → 回来又 100 ms。",
+      "trap": "这 200 ms B 根本没法行动，却可能被算进他的钟里。"
+     }
+    },
+    {
+     "id": "gs",
+     "t": "api",
+     "label": "游戏服务器",
+     "sub": "棋钟谁说了算？",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "同一局的权威状态在这里。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Games",
+     "sub": "剩余时间",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "gs",
+     "lab": "往返 30 ms",
+     "hot": true
+    },
+    {
+     "a": "b",
+     "b": "gs",
+     "lab": "往返 200 ms",
+     "hot": true,
+     "bad": true,
+     "info": "每步比 A 多 170 ms，40 步约 6.8 秒。"
+    },
+    {
+     "a": "gs",
+     "b": "pg",
+     "lab": "写剩余时间"
+    }
+   ],
+   "after": {
+    "title": "服务端权威计时 + RTT 补偿（设上限）",
+    "set": {
+     "gs": {
+      "sub": "权威计时 · 补回 RTT ≤ 100 ms",
+      "info": {
+       "why": "ping/pong 持续测 RTT，取滚动中位数抗抖动，每步把完整 RTT 还给走子方（来回两段都是死时间）。",
+       "trap": "客户端可以故意拖慢 pong 虚报 RTT，上限把能偷的时间限定住。"
+      }
+     },
+     "b": {
+      "sub": "RTT 200 ms · 补回 100 ms"
+     }
+    },
+    "eset": {
+     "b>gs": {
+      "lab": "ping/pong 测 RTT 中位数",
+      "bad": false
+     }
+    },
+    "add": [
+     {
+      "id": "gs2",
+      "t": "api",
+      "label": "亚洲游戏服务器",
+      "sub": "就近部署",
+      "x": 2,
+      "y": 3,
+      "opt": true,
+      "info": {
+       "why": "把服务器放到玩家所在地区，从源头缩小 RTT。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "b",
+      "b": "gs2",
+      "lab": "就近连",
+      "dash": true
+     }
+    ],
+    "note": "客户端计时可被篡改，棋钟必须服务端权威；用 RTT 中位数补回完整 RTT，并设上限（如 100 ms）防虚报；再就近部署缩小 RTT。"
+   },
+   "follow": {
+    "ask": "补偿上限设 100ms 之后，200ms 的玩家 40 步还剩多少劣势？",
+    "over": [
+     "b"
+    ],
+    "overLab": "劣势",
+    "opts": [
+     {
+      "text": "A 还回 30 ms、净付 0；B 还回 100 ms、仍付 100 ms/步，40 步约 4 秒（不补偿是 6.8 秒）",
+      "tier": "great",
+      "why": "上限之内的不公平留给高延迟玩家，换来作弊者能偷的时间有界。"
+     },
+     {
+      "text": "补偿后两人完全一样，劣势为 0",
+      "tier": "bad",
+      "why": "上限只还 100 ms，B 每步还剩 100 ms 没补。"
+     },
+     {
+      "text": "约 2 秒：只差半个 RTT",
+      "tier": "good",
+      "why": "把 RTT 当成单程算了一半；来回两段都是死时间。"
+     }
+    ],
+    "after": {
+     "set": {
+      "b": {
+       "sub": "40 步仍多付约 4 秒"
+      }
+     }
+    },
+    "note": "上限 100 ms 下 B 每步仍多付 100 ms，40 步约 4 秒，比不补偿的 6.8 秒少约 41%。"
+   }
+  },
+  "chess-09": {
+   "title": "每个人都想看「我排第几」",
+   "hint": "前 50 名很快。点 Players 表看「第几名」为什么慢。",
+   "nodes": [
+    {
+     "id": "p",
+     "t": "client",
+     "label": "玩家",
+     "sub": "我排第几？",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "rk",
+     "t": "api",
+     "label": "排行榜服务",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres Players",
+     "sub": "1000 万行 · btree(rating)",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "rating 的权威来源。",
+      "cap": "数名次约 600 次/s。",
+      "trap": "btree 给的是顺序不是位置：要知道你前面有几个人，得把比你高的索引项一个个数过去。"
+     }
+    },
+    {
+     "id": "ge",
+     "t": "api",
+     "label": "对局结束",
+     "sub": "写新 rating",
+     "x": 2,
+     "y": 3,
+     "info": {
+      "num": "约 4.2K 局/s 结束 → 约 8K 次 rating 更新/s。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "p",
+     "b": "rk",
+     "lab": "名次查询 1 万次/s",
+     "hot": true
+    },
+    {
+     "a": "rk",
+     "b": "pg",
+     "lab": "名次 = ?",
+     "hot": true,
+     "bad": true,
+     "info": "排第 300 万名的人，要数约 300 万个索引项。"
+    },
+    {
+     "a": "ge",
+     "b": "pg",
+     "lab": "8K 更新/s"
+    }
+   ],
+   "after": {
+    "title": "Redis sorted set 做名次索引",
+    "add": [
+     {
+      "id": "zs",
+      "t": "cache",
+      "label": "Redis ZSET",
+      "sub": "ZREVRANK O(log n)",
+      "x": 4,
+      "y": 3,
+      "info": {
+       "why": "playerId 为成员、rating 为分数；ZREVRANK 取精确名次，前 50 用 ZRANGE … REV。",
+       "cap": "单实例约 10 万次/s；1000 万成员只要几 GB，不用跨分片合并名次。",
+       "trap": "派生数据：对局结束后要同步更新，可能短暂落后于 Postgres，失败重试或从 Players 重建。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "rk",
+      "b": "zs",
+      "lab": "ZREVRANK",
+      "hot": true
+     },
+     {
+      "a": "ge",
+      "b": "zs",
+      "lab": "ZADD 8K/s"
+     }
+    ],
+    "eset": {
+     "rk>pg": {
+      "lab": "只读个人资料",
+      "bad": false,
+      "hot": false
+     }
+    },
+    "set": {
+     "pg": {
+      "sub": "rating 权威来源"
+     }
+    },
+    "note": "精确名次用 Redis sorted set（O(log n)），对局结束 ZADD 约 8K/s；Postgres 仍是权威、Redis 可重建。只要近似名次（前 3%）就用分档计数表，省一个组件。"
+   },
+   "follow": {
+    "ask": "两个人 rating 相同，名次怎么定？",
+    "over": [
+     "zs"
+    ],
+    "overLab": "同分",
+    "opts": [
+     {
+      "text": "先跟产品定规则：要么同分同名次（名次 = 分数比我高的人数 + 1，用 ZCOUNT），要么用复合分数 rating + 先达到者优先做 tie-break",
+      "tier": "great",
+      "why": "ZSET 同分时按成员字典序排，结果对用户没有意义；规则要明确并编码进分数。"
+     },
+     {
+      "text": "Redis 自己会排好，不用管",
+      "tier": "bad",
+      "why": "同分按 playerId 字典序，用户会觉得名次是随机的。"
+     },
+     {
+      "text": "同分的随机排",
+      "tier": "good",
+      "why": "能出结果，但每次刷新名次跳来跳去。"
+     }
+    ],
+    "after": {
+     "set": {
+      "zs": {
+       "sub": "复合分数 tie-break"
+      }
+     }
+    },
+    "note": "同分规则由产品定，用 ZCOUNT 算同分同名次，或复合分数打破平局。"
+   }
+  },
+  "chess-10": {
+   "title": "匹配池：Postgres 还是 Redis",
+   "hint": "同事想一开始就上 Redis。先看匹配池每秒要扛多少事务。",
+   "nodes": [
+    {
+     "id": "p",
+     "t": "client",
+     "label": "玩家",
+     "sub": "结束就再来一局",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "mm",
+     "t": "api",
+     "label": "匹配服务",
+     "n": "×6",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres 匹配池",
+     "sub": "FOR UPDATE SKIP LOCKED",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "等待池 + 建 Game 在同一个事务里。",
+      "cap": "单库约 1.5 万事务/s。"
+     }
+    },
+    {
+     "id": "rz",
+     "t": "cache",
+     "label": "Redis ZSET 池？",
+     "sub": "同事的提议",
+     "x": 4,
+     "y": 3,
+     "opt": true,
+     "info": {
+      "why": "分数 = rating，范围查询很快。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "p",
+     "b": "mm",
+     "lab": "? 匹配请求/s",
+     "hot": true
+    },
+    {
+     "a": "mm",
+     "b": "pg",
+     "lab": "配对 + 建局事务",
+     "hot": true
+    },
+    {
+     "a": "mm",
+     "b": "rz",
+     "lab": "?",
+     "dash": true
+    }
+   ],
+   "after": {
+    "title": "先用 Postgres，压测成瓶颈再迁",
+    "eset": {
+     "p>mm": {
+      "lab": "约 8K/s"
+     },
+     "mm>pg": {
+      "lab": "约 8K 事务/s < 1.5 万"
+     },
+     "mm>rz": {
+      "lab": "压测证明是瓶颈再迁"
+     }
+    },
+    "set": {
+     "rz": {
+      "sub": "Lua 原子取对",
+      "info": {
+       "why": "Lua 脚本里：确认自己还在池 → 找对手 → 两人一起 ZREM，原子执行。",
+       "trap": "新故障：Redis 取出一对后、Postgres 建局前崩溃，两个人就丢了；落库时仍要用事务校验两边是 pending。"
+      }
+     },
+     "pg": {
+      "info": {
+       "why": "50 万局 ÷ 120 秒 ≈ 4.2K 局/s 结束，双方再来一局 ≈ 8K 匹配请求/s：短事务 + 索引，单库扛得住。",
+       "cap": "单库约 1.5 万事务/s。"
+      }
+     }
+    },
+    "add": [
+     {
+      "id": "cw",
+      "t": "worker",
+      "label": "补偿任务",
+      "sub": "pending 补回池",
+      "x": 2,
+      "y": 3,
+      "info": {
+       "why": "把 Postgres 里仍 pending、却不在 Redis 池里的请求补回去。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "cw",
+      "b": "rz",
+      "lab": "补回丢失的人",
+      "dash": true
+     }
+    ],
+    "note": "约 8K 匹配请求/s，有索引的短事务 Postgres 扛得住，事务还天然覆盖建局 + 标记；压测成瓶颈再换 Redis（Lua 原子配对 + 后台补偿 + 落库校验）。"
+   },
+   "follow": {
+    "ask": "Lua 脚本里开头为什么要先 ZREM 自己？",
+    "over": [
+     "rz"
+    ],
+    "overLab": "先删己",
+    "opts": [
+     {
+      "text": "ZREM 返回 1 说明自己还在池里、没被别的脚本配走，同时保证不会配到自己；返回 0 说明已被别人取走，直接退出",
+      "tier": "great",
+      "why": "这一步就是原子的「检查自己还在池里」，脚本内后续操作才安全。"
+     },
+     {
+      "text": "为了省内存",
+      "tier": "bad",
+      "why": "和内存无关，是并发正确性。"
+     },
+     {
+      "text": "只是习惯写法，放最后删也一样",
+      "tier": "good",
+      "why": "放最后可能先配到自己，或在自己已被取走时又配一次。"
+     }
+    ],
+    "after": {
+     "set": {
+      "rz": {
+       "sub": "先 ZREM 自己再找对手"
+      }
+     }
+    },
+    "note": "先 ZREM 自己 = 原子地确认自己还在池里，也避免配到自己。"
+   }
+  },
+  "chess-11": {
+   "title": "要几台游戏服务器",
+   "hint": "问号是总连接数、台数、每台局数。别忘了每局两个人。",
+   "nodes": [
+    {
+     "id": "p",
+     "t": "client",
+     "label": "50 万局在线",
+     "sub": "每局 2 人各 1 条 WS",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "gw",
+     "t": "gw",
+     "label": "WS 路由",
+     "sub": "一致性哈希",
+     "x": 1,
+     "y": 1
+    },
+    {
+     "id": "gs",
+     "t": "api",
+     "label": "游戏服务器",
+     "sub": "单台 5 万连接 · 每台 ? 局",
+     "n": "× ?",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "内存里放棋盘和棋钟。",
+      "trap": "棋盘本身很小（几十字节局面 + 棋钟 + 近百步历史），内存不是限制。"
+     }
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Moves",
+     "sub": "按 gameId 分片",
+     "x": 4,
+     "y": 3
+    }
+   ],
+   "edges": [
+    {
+     "a": "p",
+     "b": "gw",
+     "lab": "? 条 WebSocket",
+     "hot": true
+    },
+    {
+     "a": "gw",
+     "b": "gs",
+     "lab": "按 gameId 分",
+     "hot": true
+    },
+    {
+     "a": "gs",
+     "b": "pg",
+     "lab": "每步写库"
+    }
+   ],
+   "after": {
+    "title": "20 台是下限，配 24–25 台",
+    "set": {
+     "gs": {
+      "n": "×24–25",
+      "sub": "下限 20 · 每台 2.5 万局",
+      "info": {
+       "why": "50 万 × 2 = 100 万连接 ÷ 5 万 = 20 台，每台 2.5 万局——刚好装下，没有余量。",
+       "cap": "每台约 2.5 万局 ≈ 1.1 万步/s 的校验和写库，瓶颈是连接数和 CPU，不是内存。",
+       "num": "留 N+1 到 20% 余量 → 24–25 台，挂一台其余能接住。"
+      }
+     }
+    },
+    "eset": {
+     "p>gw": {
+      "lab": "100 万条 WebSocket"
+     }
+    },
+    "note": "50 万 × 2 = 100 万连接 ÷ 5 万 = 20 台（每台 2.5 万局），这是没余量的下限；留余量配 24–25 台。内存放棋盘不是瓶颈，连接数和 CPU 才是。"
+   },
+   "follow": {
+    "ask": "一台挂了，它的 2.5 万局要在多久内恢复，你怎么保证新机器接得住？",
+    "over": [
+     "gs"
+    ],
+    "overLab": "挂一台",
+    "opts": [
+     {
+      "text": "用虚拟节点把每台的局打散到环上多台，挂一台时 2.5 万局分摊给其余 20 多台，每台只多约 1 千局；客户端带抖动重连，从 Moves 重放，目标几十秒内恢复",
+      "tier": "great",
+      "why": "余量 + 打散接管，没有哪台被一次性压上 2.5 万局；抖动避免重连风暴。"
+     },
+     {
+      "text": "全部转给环上顺时针的下一台",
+      "tier": "bad",
+      "why": "那台瞬间要扛双倍：5 万局、10 万连接，超出单台上限，连锁倒下。"
+     },
+     {
+      "text": "等运维拉起一台新机器再恢复",
+      "tier": "good",
+      "why": "最终能恢复，但要几分钟，这期间 2.5 万局都卡着。"
+     }
+    ],
+    "after": {
+     "set": {
+      "gs": {
+       "sub": "虚拟节点打散接管"
+      }
+     }
+    },
+    "note": "虚拟节点打散 + 20% 余量：挂一台，每台只多接约 1 千局，客户端抖动重连后从 Moves 重放。"
+   }
+  },
+  "chess-12": {
+   "title": "每秒多少匹配请求",
+   "hint": "问号是每秒结束几局、每秒多少匹配请求。算完再判断 Postgres 够不够。",
+   "nodes": [
+    {
+     "id": "p",
+     "t": "client",
+     "label": "50 万局在线",
+     "sub": "平均一局 2 分钟",
+     "x": 0,
+     "y": 1
+    },
+    {
+     "id": "ge",
+     "t": "api",
+     "label": "对局结束",
+     "sub": "每秒 ? 局",
+     "x": 1,
+     "y": 0,
+     "info": {
+      "why": "每局结束双方立刻点「找下一局」。"
+     }
+    },
+    {
+     "id": "mm",
+     "t": "api",
+     "label": "匹配服务",
+     "sub": "? 请求/s",
+     "x": 2,
+     "y": 1
+    },
+    {
+     "id": "pg",
+     "t": "db",
+     "label": "Postgres 匹配池",
+     "sub": "单库约 1.5 万事务/s",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "等待池按 rating / 状态建索引，事务很短。"
+     }
+    },
+    {
+     "id": "poll",
+     "t": "client",
+     "label": "状态轮询",
+     "sub": "每几秒一次",
+     "x": 0,
+     "y": 3,
+     "info": {
+      "why": "客户端 GET /matchmaking/:id 等 gameId。",
+      "num": "约 2 万次/s。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "p",
+     "b": "ge",
+     "lab": "50 万 ÷ 120 s"
+    },
+    {
+     "a": "ge",
+     "b": "mm",
+     "lab": "× 2 人",
+     "hot": true
+    },
+    {
+     "a": "mm",
+     "b": "pg",
+     "lab": "? 事务/s",
+     "hot": true
+    },
+    {
+     "a": "poll",
+     "b": "mm",
+     "lab": "约 2 万/s"
+    }
+   ],
+   "after": {
+    "title": "约 8K/s：Postgres 扛得住",
+    "set": {
+     "ge": {
+      "sub": "约 4.2K 局/s"
+     },
+     "mm": {
+      "sub": "约 8K 请求/s"
+     },
+     "pg": {
+      "info": {
+       "why": "约 8K 匹配事务/s，加上轮询被缓存挡掉后剩约 1K，总共约 9K < 1.5 万。",
+       "trap": "不为它先上 Redis，先压测。"
+      }
+     }
+    },
+    "eset": {
+     "mm>pg": {
+      "lab": "约 8K + 1K ≈ 9K/s"
+     },
+     "ge>mm": {
+      "lab": "4.2K × 2 ≈ 8K/s"
+     }
+    },
+    "add": [
+     {
+      "id": "stat",
+      "t": "cache",
+      "label": "Redis 状态缓存",
+      "sub": "命中 95%",
+      "x": 2,
+      "y": 3,
+      "info": {
+       "why": "轮询先读缓存，2 万/s 只剩约 1K 落库。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "poll",
+      "b": "stat",
+      "lab": "先读缓存",
+      "hot": true
+     },
+     {
+      "a": "stat",
+      "b": "pg",
+      "lab": "未命中约 1K/s"
+     }
+    ],
+    "drop": [
+     "poll>mm"
+    ],
+    "note": "50 万 ÷ 120 s ≈ 4.2K 局/s 结束，× 2 人 ≈ 8K 匹配请求/s；轮询用缓存挡掉，库上约 9K/s，单库能扛。同样约 8K 次 rating 更新/s。"
+   },
+   "follow": {
+    "ask": "如果平均一局缩短到 30 秒，你的估算怎么变？",
+    "over": [
+     "pg"
+    ],
+    "overLab": "×4",
+    "opts": [
+     {
+      "text": "50 万 ÷ 30 s ≈ 1.7 万局/s，约 3.3 万匹配请求/s，超过单库约 1.5 万：这时才把等待池迁到 Redis（或按 rating 段分库）",
+      "tier": "great",
+      "why": "数字翻 4 倍越过了单库上限，迁移才有依据。"
+     },
+     {
+      "text": "差不多，还是 8K",
+      "tier": "bad",
+      "why": "局长缩到 1/4，每秒结束的局数就翻 4 倍。"
+     },
+     {
+      "text": "给 Postgres 加两个读副本",
+      "tier": "good",
+      "why": "副本能分轮询读，但匹配是写事务，副本帮不上。"
+     }
+    ],
+    "after": {
+     "set": {
+      "mm": {
+       "sub": "约 3.3 万请求/s"
+      },
+      "pg": {
+       "sub": "超单库上限 → 迁移"
+      }
+     }
+    },
+    "note": "30 秒一局时约 3.3 万匹配/s，超过单库，才需要迁 Redis 池或分库。"
+   }
+  },
+  "chess-13": {
+   "title": "40 步下来，B 多付多少时间",
+   "hint": "问号是三种补偿方式下 B 比 A 多付的总时间。",
+   "nodes": [
+    {
+     "id": "a",
+     "t": "client",
+     "label": "玩家 A",
+     "sub": "RTT 30 ms · 40 步",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "b",
+     "t": "client",
+     "label": "玩家 B",
+     "sub": "RTT 200 ms · 40 步",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "gs",
+     "t": "api",
+     "label": "游戏服务器",
+     "sub": "补偿上限 100 ms/步",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "why": "服务端权威计时，每步把 RTT（完整往返）还给走子方，单步最多还 100 ms。",
+      "trap": "不设上限：客户端拖慢 pong 虚报 RTT 就能偷时间。"
+     }
+    },
+    {
+     "id": "res",
+     "t": "counter",
+     "label": "B 多付",
+     "sub": "? 秒 / 40 步",
+     "x": 4,
+     "y": 1
+    }
+   ],
+   "edges": [
+    {
+     "a": "a",
+     "b": "gs",
+     "lab": "往返 30 ms",
+     "hot": true
+    },
+    {
+     "a": "b",
+     "b": "gs",
+     "lab": "往返 200 ms",
+     "hot": true
+    },
+    {
+     "a": "gs",
+     "b": "res",
+     "lab": "不补偿 ? · 无上限 ? · 上限 ?",
+     "hot": true
+    }
+   ],
+   "after": {
+    "title": "6.8 秒 → 0 → 4 秒",
+    "set": {
+     "res": {
+      "sub": "上限 100 ms：约 4 秒",
+      "info": {
+       "why": "上限是「对慢网玩家公平」和「作弊者能偷多少」之间的取舍：每人每局最多还回 40 × 100 ms = 4 秒。",
+       "num": "不补偿：(200 − 30) × 40 = 6.8 秒；无上限：0；上限 100 ms：A 还 30 付 0，B 还 100 付 100，× 40 = 4 秒。"
+      }
+     }
+    },
+    "eset": {
+     "gs>res": {
+      "lab": "6.8 s · 0 · 4 s"
+     }
+    },
+    "note": "不补偿 170 ms × 40 = 6.8 秒；无上限完整补偿差 0 但可被虚报 RTT 偷时间；上限 100 ms 时 B 仍多付 100 ms × 40 = 4 秒，比 6.8 秒少约 41%。"
+   },
+   "follow": {
+    "ask": "如果作弊者把 RTT 虚报成 100ms，40 步他最多偷多少？",
+    "over": [
+     "gs"
+    ],
+    "overLab": "虚报",
+    "opts": [
+     {
+      "text": "每步多拿 100 − 真实 RTT；真实 30 ms 的话每步偷 70 ms，40 步约 2.8 秒；无论如何每局还回总额不超过 4 秒",
+      "tier": "great",
+      "why": "上限把可偷的时间锁在 4 秒以内；3 分钟的局里约占 2%。"
+     },
+     {
+      "text": "能偷 4 秒，因为上限是 4 秒",
+      "tier": "bad",
+      "why": "4 秒是还回总额；他本来就该拿回真实 RTT 那部分，多偷的只有差值。"
+     },
+     {
+      "text": "偷不到，服务器能识别虚报",
+      "tier": "good",
+      "why": "服务器分不清慢网和故意拖 pong，只能靠上限兜底。"
+     }
+    ],
+    "after": {
+     "set": {
+      "gs": {
+       "sub": "每人每局还回 ≤ 4 秒"
+      }
+     }
+    },
+    "note": "真实 30 ms 的作弊者每步多拿 70 ms，40 步约 2.8 秒，上限保证不超过 4 秒。"
+   }
+  }
+ }
+}

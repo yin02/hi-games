@@ -1,0 +1,306 @@
+{
+ "chapter": "sd__deep-dives__cassandra",
+ "q": {
+  "cass-07": {
+   "title": "用 Cassandra 当任务队列",
+   "hint": "每秒几千个任务，读最早一条、处理完就删。跑了一周越来越慢。",
+   "bad": [
+    "cas"
+   ],
+   "badWhy": "对：Cassandra 的 DELETE 只是写一条 tombstone，要等 compaction 才清。队列模式不停删最旧的、再读最旧的，每次读都要先扫过成千上万条 tombstone，延迟线性变差直到超时；所有任务还压在一个 queue_id 分区上，又热又无限增长。",
+   "alt": {
+    "wk": "worker 的逻辑本身合理，问题在 Cassandra 怎么处理 DELETE。",
+    "pr": "生产者只是在 INSERT，没问题。"
+   },
+   "nodes": [
+    {
+     "id": "pr",
+     "t": "api",
+     "label": "生产者",
+     "sub": "每秒几千个任务",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "wk",
+     "t": "worker",
+     "label": "worker",
+     "sub": "取最早一条 → 删",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "Cassandra",
+     "sub": "分区 = queue_id",
+     "x": 3,
+     "y": 1,
+     "info": {
+      "why": "PRIMARY KEY ((queue_id), created_at)。",
+      "trap": "删除写 tombstone；一个 queue_id 就是一个越来越大的热分区。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "pr",
+     "b": "cas",
+     "lab": "INSERT",
+     "hot": true
+    },
+    {
+     "a": "wk",
+     "b": "cas",
+     "lab": "SELECT 最早 → DELETE",
+     "hot": true,
+     "bad": true,
+     "info": "一周后每次读要扫过大量 tombstone，开始超时。"
+    }
+   ],
+   "walk": [
+    {
+     "at": "wk",
+     "ms": 0,
+     "note": "worker 要最早一条任务"
+    },
+    {
+     "at": "cas",
+     "ms": 800,
+     "note": "先扫过前面几十万条 tombstone 才找到活的那条，约 800 ms 并且越来越慢"
+    },
+    {
+     "at": "wk",
+     "ms": 1,
+     "note": "拿到任务，处理完再 DELETE，又多一条 tombstone"
+    }
+   ],
+   "after": {
+    "title": "换成专门的队列",
+    "add": [
+     {
+      "id": "kf",
+      "t": "queue",
+      "label": "Kafka / SQS",
+      "sub": "按 offset 消费",
+      "x": 2,
+      "y": 1,
+      "info": {
+       "why": "消费只是推进 offset，没有删除，也不用从头扫。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "pr",
+      "b": "kf",
+      "lab": "发任务",
+      "hot": true
+     },
+     {
+      "a": "kf",
+      "b": "wk",
+      "lab": "推进 offset",
+      "hot": true
+     }
+    ],
+    "drop": [
+     "pr>cas",
+     "wk>cas"
+    ],
+    "set": {
+     "cas": {
+      "x": 4,
+      "opt": true,
+      "sub": "非要用：时间桶 + TTL",
+      "info": {
+       "why": "按时间 bucket 分区、整块 TTL 过期而不是逐条删，读从已知位置开始。"
+      }
+     }
+    },
+    "note": "队列别用 Cassandra：换 Kafka/SQS。非要用就按时间分桶 + TTL 整块过期，读从已知位置开始。"
+   },
+   "follow": {
+    "ask": "消息表里用户也会删消息，为什么那里 tombstone 不是大问题？",
+    "over": [
+     "cas"
+    ],
+    "overLab": "消息表",
+    "opts": [
+     {
+      "text": "删消息的比例很低，又分散在按 (channel, 时间桶) 划分的大量分区里；读的是最新的消息而不是最旧的，一般扫不到成片的 tombstone。队列是 100% 删除、而且永远读被删的那一头",
+      "tier": "great",
+      "why": "抓住了删除比例、分布和读取方向三点区别。"
+     },
+     {
+      "text": "消息表也会一样慢，只是还没到",
+      "tier": "bad",
+      "why": "删除比例和读取模式完全不同，不会线性恶化。"
+     },
+     {
+      "text": "因为消息表的 compaction 更频繁",
+      "tier": "good",
+      "why": "compaction 有帮助，但根本原因是删得少、分散、不读旧的。"
+     }
+    ],
+    "after": {
+     "set": {
+      "cas": {
+       "sub": "消息表：少删 · 分散 · 读最新"
+      }
+     }
+    },
+    "note": "消息表删得少、分散，读的是最新数据；队列是全删且读最旧，所以只有队列会被 tombstone 拖垮。"
+   }
+  },
+  "cass-08": {
+   "title": "用 Cassandra 保证用户名不重复",
+   "hint": "先 SELECT（ONE）看名字在不在，不在就 INSERT。两个人同时注册同一个名字。",
+   "bad": [
+    "svc"
+   ],
+   "badWhy": "对：行级原子只保证一次写入不被撕裂，不保证「先读后写」是原子的。两个请求都读到不存在、都 INSERT，按 last write wins 静默覆盖，先注册的人被顶掉且没有报错；ONE 还可能读到落后副本，让这更频繁。",
+   "alt": {
+    "cas": "Cassandra 照它的约定做了：行级原子 + last write wins。错的是把先读后写当成原子。",
+    "ua": "用户只是在注册。",
+    "ub": "用户只是在注册。"
+   },
+   "nodes": [
+    {
+     "id": "ua",
+     "t": "client",
+     "label": "用户 A",
+     "sub": "注册 alice",
+     "x": 0,
+     "y": 0
+    },
+    {
+     "id": "ub",
+     "t": "client",
+     "label": "用户 B",
+     "sub": "注册 alice",
+     "x": 0,
+     "y": 2
+    },
+    {
+     "id": "svc",
+     "t": "api",
+     "label": "注册服务",
+     "sub": "先查（ONE）再插",
+     "x": 2,
+     "y": 1,
+     "info": {
+      "trap": "查和插之间有空档，另一个请求同时通过检查。"
+     }
+    },
+    {
+     "id": "cas",
+     "t": "nosql",
+     "label": "Cassandra",
+     "sub": "users_by_name",
+     "x": 4,
+     "y": 1,
+     "info": {
+      "why": "PRIMARY KEY (username)。",
+      "trap": "冲突按 last write wins 静默覆盖。"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "a": "ua",
+     "b": "svc",
+     "hot": true
+    },
+    {
+     "a": "ub",
+     "b": "svc",
+     "hot": true
+    },
+    {
+     "a": "svc",
+     "b": "cas",
+     "lab": "都读到不存在 → 都 INSERT",
+     "hot": true,
+     "bad": true,
+     "info": "后写的覆盖先写的，没有任何报错。"
+    }
+   ],
+   "after": {
+    "title": "唯一性交给强一致的地方",
+    "add": [
+     {
+      "id": "pg",
+      "t": "db",
+      "label": "Postgres",
+      "sub": "username UNIQUE",
+      "x": 4,
+      "y": 0,
+      "info": {
+       "why": "唯一约束：并发插入只有一个成功，另一个拿到冲突错误。"
+      }
+     }
+    ],
+    "addE": [
+     {
+      "a": "svc",
+      "b": "pg",
+      "lab": "INSERT → 冲突 409",
+      "hot": true
+     }
+    ],
+    "set": {
+     "cas": {
+      "sub": "只存资料 · 不判重",
+      "info": {
+       "why": "或者用 INSERT … IF NOT EXISTS 轻量事务（Paxos），慢很多，只能少量使用。"
+      }
+     },
+     "svc": {
+      "sub": "靠约束判重"
+     }
+    },
+    "eset": {
+     "svc>cas": {
+      "lab": "注册成功后写资料",
+      "bad": false,
+      "hot": false
+     }
+    },
+    "note": "唯一性放进 Postgres 唯一约束，或用 Cassandra 的 IF NOT EXISTS 轻量事务（慢，少量用）；先读后写在 Cassandra 里不是原子的。"
+   },
+   "follow": {
+    "ask": "读写都改 QUORUM 以后，两个并发注册还会撞吗？为什么？",
+    "over": [
+     "cas"
+    ],
+    "overLab": "QUORUM",
+    "opts": [
+     {
+      "text": "还会撞。QUORUM 只保证读能看到已经完成的写；两个请求都在对方写完之前读，都读到不存在，然后都写成功，照样 last write wins。互斥只能靠轻量事务（Paxos）或强一致的库",
+      "tier": "great",
+      "why": "分清了「读到最新」和「操作互斥」是两件事。"
+     },
+     {
+      "text": "不会，QUORUM 就是强一致",
+      "tier": "bad",
+      "why": "它解决的是读到旧副本，不是并发的先读后写。"
+     },
+     {
+      "text": "概率小了很多，可以接受",
+      "tier": "good",
+      "why": "确实少了，但注册唯一性要的是不可能，不是不太可能。"
+     }
+    ],
+    "after": {
+     "set": {
+      "svc": {
+       "sub": "IF NOT EXISTS 或 Postgres"
+      }
+     }
+    },
+    "note": "QUORUM 只管读到最新，不管互斥；唯一性要 LWT 或强一致库。"
+   }
+  }
+ }
+}
