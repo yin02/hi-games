@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>白板线 · 面试闯关</title>
+<title>白板 · HelloInterview · 面试闯关</title>
 <meta name="claude:search" content="系统设计面试的闯关练习游戏：章节画成地铁线路图，每一站是一章，每道题都要写出选择和理由，由 Claude 扮演面试官判分，理由站得住才算过。每天自动排出复习题和新题，记录连续天数和经验值。深蓝夜色地铁风格，带一个会变表情的面试官角色。也叫 system design quiz、面试刷题、间隔复习。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -94,6 +94,7 @@ button:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible
 .how>summary{cursor:pointer;min-height:36px;display:flex;align-items:center;color:var(--dim);font-size:14.5px}
 .how[open]>summary{color:var(--ink);font-weight:700}
 .how ol{margin:6px 0;padding-left:22px;line-height:1.65}.how li{margin:3px 0}
+.how-en{border-top:1px dashed var(--line);margin-top:10px;padding-top:8px}.how-en>b{font-size:14.5px}
 @media(max-width:1179px){#v-daily .pm-wrap>.pm-side{margin:0 18px 40px}}
 .prog{display:flex;align-items:center;gap:12px;margin:4px 0 14px}
 .prog .track{flex:1;height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
@@ -253,7 +254,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 </head>
 <body>
 <claude-header class="top">
-  <a class="logo" href="#" id="home-link"><i></i>白板线</a>
+  <a class="logo" href="#" id="home-link"><i></i>白板 · HelloInterview</a>
   <div class="stats">
     <span class="chip"><b id="s-streak">0</b>天连续</span>
     <span class="chip"><b id="s-xp">0</b>经验</span>
@@ -320,7 +321,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <script src="builder.js?v=figs1"></script>
 <script src="pipeline.js"></script>
 <script src="glossary.js"></script>
-<script src="primer.js?v=1"></script>
+<script src="primer.js?v=2"></script>
 <script src="figs.js?v=11"></script>
 
 <script>
@@ -812,8 +813,9 @@ async function renderDaily(){
 }
 /* 这题怎么拆：把参考答案按句拆成步骤，做题时可展开（会直接看到答案） */
 function howSteps(q){if(!q||!q.answer)return '';
-  const parts=String(q.answer).split(/(?<=[。；;])|(?=[①②③④⑤⑥⑦⑧⑨])/).map(x=>x.trim()).filter(x=>x.length>1);
-  return `<details class="how"><summary>卡住了？看这题怎么一步步算（会直接看到答案）</summary><ol>${parts.map(x=>`<li>${Gloss.link(esc(x))}</li>`).join('')}</ol>${q.must&&q.must.length?`<p class="hint">面试里必须说到：${q.must.map(esc).join('；')}</p>`:''}${q.traps&&q.traps.length?`<p class="hint">常见坑：${q.traps.map(esc).join('；')}</p>`:''}</details>`}
+  const parts=String(q.answer).split(/(?<=[。；;])|(?=[①②③④⑤⑥⑦⑧⑨])/).map(x=>x.trim()).filter(x=>x.length>1);const en=Primer.howEn&&Primer.howEn(q.id);
+  const ul=(a,cls)=>a.map(x=>`<li>${x}</li>`).join('');
+  return `<details class="how"><summary>卡住了？看这题怎么一步步算（会直接看到答案）· Step-by-step</summary><ol>${parts.map(x=>`<li>${Gloss.link(esc(x))}</li>`).join('')}</ol>${q.must&&q.must.length?`<p class="hint">面试里必须说到：${q.must.map(esc).join('；')}</p>`:''}${q.traps&&q.traps.length?`<p class="hint">常见坑：${q.traps.map(esc).join('；')}</p>`:''}${en?`<div class="how-en" lang="en"><b>In English — how you'd say it</b><ol>${ul(en.steps.map(esc))}</ol>${en.must&&en.must.length?`<p class="hint">Must mention: ${en.must.map(esc).join('; ')}</p>`:''}${en.traps&&en.traps.length?`<p class="hint">Common traps: ${en.traps.map(esc).join('; ')}</p>`:''}</div>`:''}</details>`}
 function fmtNum(n){return Math.abs(n)>=1e4?Number(n).toLocaleString('en-US'):String(+Number(n).toPrecision(4))}
 function parseNum(s){s=String(s).trim().replace(/,/g,'').toLowerCase();const m=s.match(/^([\d.]+)\s*(k|m|b|千|万|亿)?/);if(!m)return NaN;const mul={k:1e3,m:1e6,b:1e9,'千':1e3,'万':1e4,'亿':1e8}[m[2]]||1;return parseFloat(m[1])*mul}
 async function guess(){
