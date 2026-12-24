@@ -2527,5 +2527,290 @@
   "zh": "失败即拒绝 / 失败即放行",
   "say": "读 \"fail closed\" / \"fail open\"",
   "plain": "护栏服务挂了怎么办：高风险产品失败即拒绝（或降到保守模型），低风险产品可以放行加告警。"
+ },
+ {
+  "t": "LLM",
+  "m": [
+   "LLM",
+   "大语言模型"
+  ],
+  "full": "Large Language Model",
+  "zh": "大语言模型",
+  "say": "读字母 L-L-M",
+  "plain": "像 ChatGPT、Claude、Llama 这种读文字、吐文字的大模型。按参数量分小 / 中 / 大。"
+ },
+ {
+  "t": "中等模型",
+  "m": [
+   "中等模型",
+   "中型模型"
+  ],
+  "full": "Mid-size model",
+  "zh": "中等规模的模型",
+  "say": "英文常说 \"mid-size model\"",
+  "plain": "一般指 7B–70B 参数这一档（Llama 3 8B / 70B、Qwen 7B–72B）。题里给「单卡每秒 1 万 token」时按 8B–30B 去想。"
+ },
+ {
+  "t": "参数量",
+  "m": [
+   "参数量"
+  ],
+  "full": "Parameter count",
+  "zh": "模型有多少个参数",
+  "say": "读 pa-RAM-eter（帕-瑞-米-特）",
+  "plain": "模型里可学习数字的个数。8B = 80 亿个，每个 FP16 占 2 字节 → 权重 16 GB。"
+ },
+ {
+  "t": "GPU",
+  "m": [
+   "GPU",
+   "显卡"
+  ],
+  "full": "Graphics Processing Unit",
+  "zh": "图形处理器（显卡）",
+  "say": "读字母 G-P-U",
+  "plain": "上万个小核 + 高带宽显存，擅长矩阵乘；模型推理和训练都靠它。CPU 是几十个强核，擅长业务逻辑。"
+ },
+ {
+  "t": "H100",
+  "m": [
+   "H100"
+  ],
+  "full": "NVIDIA H100",
+  "zh": "英伟达 H100 数据中心卡",
+  "say": "读 \"H one hundred\"（H 一百）",
+  "plain": "80 GB 显存、3.35 TB/s 显存带宽、约 990 TFLOPS（BF16）、700 W。一台服务器插 8 张。"
+ },
+ {
+  "t": "显存",
+  "m": [
+   "显存",
+   "HBM",
+   "HBM3"
+  ],
+  "full": "GPU memory (HBM)",
+  "zh": "GPU 上的内存",
+  "say": "HBM 读字母 H-B-M",
+  "plain": "模型权重和 KV cache 都放在这里。H100 有 80 GB；装不下就要多张卡拆着放。"
+ },
+ {
+  "t": "TFLOPS",
+  "m": [
+   "TFLOPS",
+   "PFLOPS"
+  ],
+  "full": "Tera Floating-point Operations Per Second",
+  "zh": "每秒万亿次浮点运算",
+  "say": "读 \"tera-flops\"（泰拉-夫拉普斯）",
+  "plain": "算力单位。1 TFLOPS = 每秒 10¹² 次运算。H100 BF16 约 990 TFLOPS，实际能用到 30–50%。"
+ },
+ {
+  "t": "FLOPs",
+  "m": [
+   "FLOPs"
+  ],
+  "full": "Floating-point operations",
+  "zh": "浮点运算次数",
+  "say": "读 \"flops\"（夫拉普斯）",
+  "plain": "计算量单位（注意不是每秒）。LLM 每处理一个 token 约 2 × 参数量 FLOPs，训练约 6 ×。"
+ },
+ {
+  "t": "MFU",
+  "m": [
+   "MFU"
+  ],
+  "full": "Model FLOPs Utilization",
+  "zh": "算力利用率",
+  "say": "读字母 M-F-U",
+  "plain": "实际用到的算力 ÷ 卡的标称算力，训练一般 30–50%。"
+ },
+ {
+  "t": "token",
+  "m": [
+   "token",
+   "tokens",
+   "Token"
+  ],
+  "full": "Token",
+  "zh": "模型切词的最小单位",
+  "say": "读 TOH-ken（偷-肯）",
+  "plain": "英文约 4 个字母一个 token，中文约 1 个字一个。成本和速度都按 token 算。"
+ },
+ {
+  "t": "prefill",
+  "m": [
+   "prefill"
+  ],
+  "full": "Prefill",
+  "zh": "读输入阶段",
+  "say": "读 PREE-fill（普瑞-菲尔）",
+  "plain": "模型一次性把整段输入读完，算力瓶颈，很快；之后才开始一个个吐字（decode）。"
+ },
+ {
+  "t": "decode",
+  "m": [
+   "decode"
+  ],
+  "full": "Decode",
+  "zh": "逐个吐输出阶段",
+  "say": "读 dee-KODE（迪-扣德）",
+  "plain": "每吐一个 token 都要把全部权重从显存读一遍，显存带宽瓶颈；靠把很多请求凑一批一起吐来提吞吐。"
+ },
+ {
+  "t": "KV cache",
+  "m": [
+   "KV cache",
+   "KV 缓存"
+  ],
+  "full": "Key-Value cache",
+  "zh": "注意力的缓存",
+  "say": "读 \"K-V cache\"（K-V 卡什）",
+  "plain": "模型对读过的每个 token 存一份 K 和 V，后面吐字时复用。上下文越长、并发越多越吃显存：Llama 3 70B 约 320 KB/token。"
+ },
+ {
+  "t": "batching",
+  "m": [
+   "batching",
+   "continuous batching",
+   "连续批处理"
+  ],
+  "full": "Continuous batching",
+  "zh": "把请求凑批一起跑",
+  "say": "读 BATCH-ing（拜奇-英）",
+  "plain": "推理服务把很多用户的请求拼成一批同时 decode，一次读权重服务几十上百个请求，总吞吐翻几十倍。"
+ },
+ {
+  "t": "vLLM",
+  "m": [
+   "vLLM",
+   "SGLang",
+   "TensorRT-LLM"
+  ],
+  "full": "vLLM",
+  "zh": "开源 LLM 推理框架",
+  "say": "读 \"V-L-L-M\"",
+  "plain": "靠连续批处理 + PagedAttention（KV cache 按页分配）把 GPU 喂满的推理服务器；SGLang、TensorRT-LLM 是同类。"
+ },
+ {
+  "t": "FP16",
+  "m": [
+   "FP16",
+   "fp16",
+   "BF16",
+   "bf16"
+  ],
+  "full": "Half-precision float (FP16 / BF16)",
+  "zh": "16 位浮点",
+  "say": "读 \"F-P sixteen\" / \"B-F sixteen\"",
+  "plain": "每个参数 2 字节，推理最常见的精度。BF16 是谷歌改的版本，数值范围更大。"
+ },
+ {
+  "t": "FP8",
+  "m": [
+   "FP8",
+   "fp8",
+   "INT8",
+   "int8"
+  ],
+  "full": "8-bit float",
+  "zh": "8 位浮点",
+  "say": "读 \"F-P eight\"",
+  "plain": "每个参数 1 字节：显存减半、H100 上算力翻倍，质量略降。"
+ },
+ {
+  "t": "量化",
+  "m": [
+   "量化",
+   "quantization",
+   "INT4"
+  ],
+  "full": "Quantization",
+  "zh": "降低数字精度",
+  "say": "quantization 读 kwon-ti-ZAY-shun（宽-提-zei-兴）",
+  "plain": "把 FP16 的权重换成 8 位 / 4 位存，模型变小变快，精度略降。"
+ },
+ {
+  "t": "MoE",
+  "m": [
+   "MoE"
+  ],
+  "full": "Mixture of Experts",
+  "zh": "混合专家模型",
+  "say": "读字母 M-O-E，或读 \"moe\"",
+  "plain": "模型里有很多「专家」，每个 token 只用其中几个：显存按总参数算，算力按激活的那部分算。"
+ },
+ {
+  "t": "NVLink",
+  "m": [
+   "NVLink"
+  ],
+  "full": "NVIDIA NVLink",
+  "zh": "英伟达卡间高速互联",
+  "say": "读 \"N-V link\"",
+  "plain": "同一台机器里 GPU 之间直连，H100 约 900 GB/s；比走 PCIe（约 64 GB/s）快十几倍，所以大模型拆到多卡要在同一台里。"
+ },
+ {
+  "t": "PCIe",
+  "m": [
+   "PCIe"
+  ],
+  "full": "PCI Express",
+  "zh": "主板上的高速插槽总线",
+  "say": "读 \"P-C-I-E\"",
+  "plain": "CPU 和 GPU、网卡、SSD 之间的通道。Gen5 x16 单向约 64 GB/s，比显存慢 50 倍。"
+ },
+ {
+  "t": "RTT",
+  "m": [
+   "RTT",
+   "往返时间"
+  ],
+  "full": "Round-Trip Time",
+  "zh": "往返时间",
+  "say": "读字母 R-T-T",
+  "plain": "发一个包到对面再收到回复的时间：同机房约 0.5 ms，美国到欧洲约 90 ms。"
+ },
+ {
+  "t": "Gbps",
+  "m": [
+   "Gbps",
+   "Mbps"
+  ],
+  "full": "Gigabits per second",
+  "zh": "每秒千兆比特",
+  "say": "读 \"gig-a-bits per second\"（gig 读「吉格」）",
+  "plain": "网速单位，小写 b 是 bit：1 Gbps = 125 MB/s。文件大小用大写 B（byte），差 8 倍。"
+ },
+ {
+  "t": "IOPS",
+  "m": [
+   "IOPS"
+  ],
+  "full": "I/O Operations Per Second",
+  "zh": "每秒读写次数",
+  "say": "读 \"eye-ops\"（爱-奥普斯）",
+  "plain": "磁盘每秒能做多少次随机读写。云盘 gp3 基线 3,000，本地 NVMe 几十万。"
+ },
+ {
+  "t": "利特尔定律",
+  "m": [
+   "利特尔定律",
+   "Little's Law",
+   "Little 定律"
+  ],
+  "full": "Little's Law",
+  "zh": "排队论基本公式",
+  "say": "Little 读 LIT-ul（利-透）",
+  "plain": "同时在系统里的数量 = 到达速率 × 每个待多久。每秒 100 个、每个 2 秒 → 同时 200 个。线程数、连接数、worker 数都靠它算。"
+ },
+ {
+  "t": "水位",
+  "m": [
+   "水位"
+  ],
+  "full": "Utilization headroom",
+  "zh": "日常负载占上限的比例",
+  "say": "utilization 读 yoo-ti-li-ZAY-shun",
+  "plain": "常态别超过 60–70%，留给峰值和挂机；利用率接近 100% 时排队延迟会爆炸（∝ 1/(1−u)）。"
  }
 ]

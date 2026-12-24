@@ -88,6 +88,9 @@ button:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible
 .st-new{color:var(--dim);font-size:13px;white-space:nowrap}
 /* play */
 .play{max-width:820px;margin:0 auto;padding:4px 18px 60px}
+.play:has(.pm-side){max-width:1280px}
+.dl:has(+.pm-side){margin:0;max-width:none}
+@media(max-width:1179px){#v-daily .pm-wrap>.pm-side{margin:0 18px 40px}}
 .prog{display:flex;align-items:center;gap:12px;margin:4px 0 14px}
 .prog .track{flex:1;height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
 .prog .track i{display:block;height:100%;background:var(--red);transition:width .3s}
@@ -286,6 +289,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
     <div class="card"><span class="k">每日估算</span><h3 id="dl-title">今天的数字</h3><p id="dl-sub">给你几条已知条件，猜一个数，4 次机会。</p><button class="go" data-act="daily">去猜 →</button></div>
     <div class="card" style="border-color:#a3e635"><span class="k" style="color:#a3e635">新 · AI 安全线</span><h3>破甲、分级、护栏</h3><p>为什么同一个模型有人处处受限、有人百无禁忌：学习路线、资源清单、讲解视频，下面线路图里有 12 站闯关。</p><a class="go" href="safety.html" style="text-decoration:none">先看路线 →</a> <a href="safety-cards.html" style="margin-left:10px">翻翻卡 →</a></div>
     <div class="card"><span class="k">术语表</span><h3>SLA 怎么读？</h3><p>全称、中文、白话和读法。关卡和题目里带虚线的词点一下也能看。</p><button class="go" data-act="gloss">翻术语 →</button></div>
+    <div class="card"><span class="k">背景小抄</span><h3>H100 多大？一天多少秒？</h3><p>估算题要用的背景数字：GPU、模型大小、延迟、单机能扛多少、积压怎么算。每张有公式和手算例，做题时会自动摆在旁边。</p><button class="go" data-act="primer">翻小抄 →</button></div>
     <div class="card"><span class="k">沙盘</span><h3 id="sb-title">把系统压垮，再修好</h3><p id="sb-sub">加压到目标倍数，看哪个组件变红；改完写理由，面试官认可才算过。</p><button class="go" data-act="sand-next" id="sb-go">进沙盘 →</button></div>
   </div>
   <div class="set">
@@ -306,11 +310,13 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <main id="v-daily" class="hidden"></main>
 <main id="v-build" class="hidden"></main>
 <main id="v-gloss" class="hidden"></main>
+<main id="v-prim" class="hidden"></main>
 <script src="cloudcat.js"></script>
 <script src="sandbox.js"></script>
 <script src="builder.js?v=figs1"></script>
 <script src="pipeline.js"></script>
 <script src="glossary.js"></script>
+<script src="primer.js?v=1"></script>
 <script src="figs.js?v=11"></script>
 
 <script>
@@ -516,18 +522,20 @@ async function renderQ(){
   it.tries=it.tries||0;
   const opts=q.options?shuffle(q.options):null;it.order=it.order||(opts&&opts.map(o=>o.id));
   const ord=it.order?it.order.map(id=>q.options.find(o=>o.id===id)):null;
-  v.innerHTML=`<div class="prog"><button class="back" data-act="quit">✕ 结束</button><div class="track"><i style="width:${run.i/run.queue.length*100}%"></i></div><span class="hint">${run.i+1}/${run.queue.length}</span></div>
+  await Promise.all([Gloss.load(),Primer.load()]);const ptxt=[q.scene,q.ask,...((q.num&&q.num.facts)||[]),(q.num&&q.num.unit)||''].join(' ');const calc=q.kind==='calc';
+  v.innerHTML=`<div class="pm-wrap"><div class="pm-main"><div class="prog"><button class="back" data-act="quit">✕ 结束</button><div class="track"><i style="width:${run.i/run.queue.length*100}%"></i></div><span class="hint">${run.i+1}/${run.queue.length}</span></div>
   <div class="scene"><svg class="sprite" id="boss-play" viewBox="0 0 120 120" aria-hidden="true"></svg>
    <div class="bubble"><span class="where" style="color:${l.c}">${l.name} · ${esc(ch.title_zh)} · ${KIND[q.kind]||''}${q.diff>1?' · '+(q.diff>2?'Staff':'Senior'):''}</span>${sceneHtml(q.scene)}</div></div>
   <div id="fig" hidden></div>
   <div class="ask">${Gloss.link(esc(q.ask))}</div>
+  ${calc?Primer.chips(ptxt):''}
   ${ord?`<div class="opts" role="group">${ord.map((o,i)=>`<button class="opt" data-opt="${esc(o.id)}" aria-pressed="${it.pick===o.id}"><b>${'ABCD'[i]}</b><span>${esc(o.text)}<span class="tier"></span></span></button>`).join('')}</div>`:''}
   <label class="hint" for="ans">${ord?'选完以后写理由：为什么它比另外几个好？':'写下你的回答和理由（中英文都行）'}</label>
   <textarea id="ans" placeholder="${q.kind==='quiz'?'一句话理由就够':q.kind==='calc'?'先复述题目问了哪几件事，再逐条写估算过程：已知 → 假设 → 算出来的数 → 它决定了什么':'像在面试里说出来那样写：选什么、为什么、代价是什么'}">${esc(it.draft||'')}</textarea>
   <div class="acts"><button class="go" id="submit">交给面试官</button>
    <button class="ghost mic hidden" id="mic" type="button">● 说出来</button>
    <button class="ghost" data-act="reveal">看答案（算没过）</button></div>
-  <div id="out"></div>`;
+  <div id="out"></div></div>${Primer.side(ptxt,{open:calc,n:calc?4:3})}</div>`;
   sprite($('boss-play'),'think');
   if(window.Figs)Figs.mount($('fig'),it.key,it.id);
   if(dict)$('mic').classList.remove('hidden');
@@ -776,23 +784,25 @@ async function renderDaily(){
   const v=$('v-daily');show('v-daily');window.scrollTo(0,0);
   const pick=dailyPick();if(!pick){v.innerHTML='<div class="dl"><p>还没有估算题。</p></div>';return}
   const ch=await getCh(pick.key);const q=ch.challenges.find(x=>x.id===pick.id);const N=q.num;
+  await Promise.all([Gloss.load(),Primer.load()]);const ptxt=[q.scene,q.ask,...(N.facts||[]),N.unit].join(' ');
   META.daily=META.daily||{};const D=META.daily[today()]=META.daily[today()]||{key:pick.key,id:pick.id,g:[]};
   const done=D.g.some(x=>x.r==='hit')||D.g.length>=4;
   const row=(x,i)=>{if(!x)return `<div class="g"><b>${i+1}</b><span class="hint">第 ${i+1} 次</span><span></span></div>`;
     const ratio=x.v/N.value;const far=Math.abs(Math.log10(ratio));const w=Math.max(6,100-far*60);
     const txt=x.r==='hit'?'命中':x.r==='hi'?`高了 ${ratio>=1.95?ratio.toFixed(1)+' 倍':Math.round((ratio-1)*100)+'%'}`:`低了 ${ratio<=0.52?(1/ratio).toFixed(1)+' 倍':Math.round((1-ratio)*100)+'%'}`;
     return `<div class="g ${x.r}"><b>${esc(fmtNum(x.v))}</b><div class="bar"><i style="width:${w}%;background:${x.r==='hit'?'var(--ok)':far<0.3?'var(--warn)':'var(--red)'}"></i></div><span>${txt}</span></div>`};
-  v.innerHTML=`<div class="dl"><button class="back" data-act="home">← 线路图</button>
+  v.innerHTML=`<div class="pm-wrap"><div class="dl"><button class="back" data-act="home">← 线路图</button>
    <p class="hint">每日估算 · ${today()} · ${esc(ch.title_zh)}</p><h1>今天的数字</h1>
    <div class="bubble">${sceneHtml(q.scene)}</div>
    <div class="facts">${(N.facts||[]).map(f=>`<span>${esc(f)}</span>`).join('')}</div>
    <p class="hint">${esc(q.ask)}</p>
+   ${Primer.chips(ptxt)}
    <p>这次只猜第一个数：<b>${esc(N.unit||'')}</b>（误差 ±${Math.round((N.tol||0.3)*100)}% 以内算命中，4 次机会，每次告诉你高了还是低了）</p>
    <div class="gs">${[0,1,2,3].map(i=>row(D.g[i],i)).join('')}</div>
    ${done?`<div class="verdict ${D.g.some(x=>x.r==='hit')?'pass':'fail'}"><h3>${D.g.some(x=>x.r==='hit')?'命中':'今天没猜中'} · 答案 ${esc(fmtNum(N.value))} ${esc(N.unit||'')}</h3><p>${esc(q.answer)}</p>
      <div class="acts"><button class="go" data-act="daily-full">把完整题做一遍（要写估算过程）</button></div></div>`:
    `<div class="gin"><input id="dg" inputmode="decimal" placeholder="你的估算" aria-label="你的估算"><span class="hint">${esc(N.unit||'')}</span><button class="go" id="dg-go">猜</button></div>`}
-  </div>`;
+  </div>${Primer.side(ptxt,{always:true})}</div>`;
   const inp=$('dg');if(inp)inp.addEventListener('keydown',e=>{if(e.key==='Enter')guess()});
 }
 function fmtNum(n){return Math.abs(n)>=1e4?Number(n).toLocaleString('en-US'):String(+Number(n).toPrecision(4))}
@@ -820,10 +830,13 @@ function toggleMic(){
 }
 
 /* ---------- views & events ---------- */
+async function renderPrimer(){show('v-prim');window.scrollTo(0,0);const v=$('v-prim');
+  v.innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button><h2 style="margin:10px 0 2px">背景小抄</h2><p class="hint">当小白也能算：每张卡有能直接用的数字、公式、手算一遍、什么时候用。做估算题时相关的卡会自动摆在题目旁边。</p><div id="pm-host"></div></div>`;
+  await Promise.all([Gloss.load(),Primer.load()]);Primer.page($('pm-host'))}
 async function renderGloss(){show('v-gloss');window.scrollTo(0,0);const v=$('v-gloss');
   v.innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button><h2 style="margin:10px 0 2px">术语表</h2><p class="hint">每个词：全称 · 中文 · 怎么读 · 一句话白话。</p><div id="gl-host"></div></div>`;
   await Gloss.load();Gloss.page($('gl-host'))}
-function show(id){for(const v of['v-home','v-station','v-play','v-sand','v-daily','v-build','v-gloss'])$(v).classList.toggle('hidden',v!==id)}
+function show(id){for(const v of['v-home','v-station','v-play','v-sand','v-daily','v-build','v-gloss','v-prim'])$(v).classList.toggle('hidden',v!==id)}
 function route(){
   if(run)return renderQ();
   if(sand)return openSand(sand.key,sand.id);
@@ -851,6 +864,7 @@ document.addEventListener('click',async e=>{
   if(a==='home'){run=null;sand=null;build=null;snap();location.hash='';renderHome()}
   else if(a==='build-list'){renderBuilds()}
   else if(a==='gloss'){renderGloss()}
+  else if(a==='primer'){renderPrimer()}
   else if(a==='play-new'){newPlay('blank')}
   else if(a==='daily'){renderDaily()}
   else if(a==='daily-full'){const p=dailyPick();startRun([{key:p.key,id:p.id}],'每日估算 · 完整题')}
