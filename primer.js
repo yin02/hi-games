@@ -11,7 +11,8 @@ const SPK='<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><p
 const say=t=>AUD.has(akey(t))?`<button type="button" class="pm-say" data-say="${esc(nt(t))}" aria-label="朗读这句英文" title="点一下听">${SPK}</button>`:'';
 const au=new Audio();let cur=null,PK=null;const PC={};
 /* artifact 版：音频打成包（tools/art_audio.py），audio-packs.json = {key: 包名}；网站上没有这个文件，就一句一个 mp3 */
-function src(k){if(!PK)return Promise.resolve('audio/'+k+'.mp3');const n=PK[k];
+const AB=/\.railway\.app$/.test(location.hostname)?'https://yin02.github.io/hi-games/audio/':'audio/';
+function src(k){if(!PK)return Promise.resolve(AB+k+'.mp3');const n=PK[k];
   PC[n]=PC[n]||fetch('audio-packs/'+n+'.json').then(r=>r.json());
   return PC[n].then(d=>{const b=atob(d[k]),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:'audio/mpeg'}))})}
 function stop(){au.pause();if(cur)cur.classList.remove('on');cur=null}
