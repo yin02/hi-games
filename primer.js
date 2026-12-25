@@ -2,20 +2,35 @@
 (()=>{
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const gl=s=>window.Gloss&&Gloss.link?Gloss.link(esc(s)):esc(s);
-let P=null,ld=null,HE={};
+let P=null,ld=null,HE={},AUD=new Set();
+/* 🔊：每句英文一个 mp3（Windows 上本地 IndexTTS2 克隆まい的声音，tools/tts.py 渲）。文件名 = cyrb53("en|原文") 36 进制，跟 tools/tts.py 一致；
+   audio.json 列着已有的，没有音频的句子不出按钮（不用浏览器语音）。 */
+function cyrb53(str,seed=0){let h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;for(let i=0,ch;i<str.length;i++){ch=str.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}h1=Math.imul(h1^(h1>>>16),2246822507);h1^=Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507);h2^=Math.imul(h1^(h1>>>13),3266489909);return 4294967296*(2097151&h2)+(h1>>>0)}
+const nt=t=>String(t||'').replace(/\s+/g,' ').trim(),akey=t=>cyrb53('en|'+nt(t)).toString(36);
+const SPK='<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7l-1.2-1.2a3.3 3.3 0 0 0 0-4.6zM18.6 6a8.6 8.6 0 0 1 0 12l-1.2-1.2a6.9 6.9 0 0 0 0-9.6z" fill="currentColor"/></svg>';
+const say=t=>AUD.has(akey(t))?`<button type="button" class="pm-say" data-say="${esc(nt(t))}" aria-label="朗读这句英文" title="点一下听">${SPK}</button>`:'';
+const au=new Audio();let cur=null,PK=null;const PC={};
+/* artifact 版：音频打成包（tools/art_audio.py），audio-packs.json = {key: 包名}；网站上没有这个文件，就一句一个 mp3 */
+function src(k){if(!PK)return Promise.resolve('audio/'+k+'.mp3');const n=PK[k];
+  PC[n]=PC[n]||fetch('audio-packs/'+n+'.json').then(r=>r.json());
+  return PC[n].then(d=>{const b=atob(d[k]),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:'audio/mpeg'}))})}
+function stop(){au.pause();if(cur)cur.classList.remove('on');cur=null}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-say]');if(!b)return;e.preventDefault();e.stopPropagation();
+  if(cur===b&&!au.paused){stop();return}stop();cur=b;b.classList.add('on');
+  src(akey(b.dataset.say)).then(u=>{if(cur!==b)return;au.src=u;au.onended=au.onerror=()=>{if(cur===b)stop()};return au.play()}).catch(()=>stop())},true);
 const TAG={hard:['硬数字','厂商规格 / 官方限额，可以直接当已知条件用'],rule:['经验值','经验量级，面试时报一个区间、说明是假设就行']};
-const J=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
-function load(){if(P)return Promise.resolve(P);if(!ld)ld=Promise.all([J('data/primer.json'),J('data/primer_en.json'),J('data/how_en.json')]).then(([d,en,he])=>{P=d||[];HE=he||{};
+const J=(u,o)=>fetch(u,o).then(r=>r.ok?r.json():null).catch(()=>null);
+function load(){if(P)return Promise.resolve(P);if(!ld)ld=Promise.all([J('data/primer.json'),J('data/primer_en.json'),J('data/how_en.json'),J('audio.json',{cache:'no-cache'}),J('audio-packs.json',{cache:'no-cache'})]).then(([d,en,he,au,pk])=>{P=d||[];HE=he||{};PK=pk;AUD=new Set(pk?Object.keys(pk):au||[]);
   for(const c of P){c._re=c.kw.map(k=>new RegExp(k,'i'));c.en=(en||{})[c.id]||null}css();return P});return ld}
 const howEn=id=>HE[id]||null;
-const E=s=>s?`<span class="pm-en" lang="en">${esc(s)}</span>`:'';
+const E=(s,t)=>s?`<span class="pm-en" lang="en">${esc(s)}${say(t||s)}</span>`:'';
 const get=id=>P&&P.find(c=>c.id===id);
 function match(text,n){if(!P)return [];n=n||4;
   return P.map(c=>({c,s:c._re.filter(r=>r.test(text)).length*c.w})).filter(x=>x.s>=1).sort((a,b)=>b.s-a.s).slice(0,n).map(x=>x.c)}
 function card(c,open){const e=c.en||{},en=(a,i)=>(e[a]||[])[i];
-  return `<details class="pm-c" data-pmc="${esc(c.id)}"${open?' open':''}><summary><span class="pm-cat">${esc(c.cat)}</span><b>${esc(c.title)}</b>${e.title?`<span class="pm-en pm-ent" lang="en">${esc(e.title)}</span>`:''}</summary>
+  return `<details class="pm-c" data-pmc="${esc(c.id)}"${open?' open':''}><summary><span class="pm-cat">${esc(c.cat)}</span><b>${esc(c.title)}</b>${e.title?`<span class="pm-en pm-ent" lang="en">${esc(e.title)}${say(e.title)}</span>`:''}</summary>
   <p class="pm-one">${gl(c.one)}${E(e.one)}</p>
-  <table class="pm-t">${c.nums.map(([k,v,t],i)=>{const n=en('nums',i)||[];return `<tr><th>${gl(k)}${E(n[0])}</th><td>${gl(v)} <span class="pm-tag ${t}" title="${esc(TAG[t][1])}">${TAG[t][0]}</span>${E(n[1])}</td></tr>`}).join('')}</table>
+  <table class="pm-t">${c.nums.map(([k,v,t],i)=>{const n=en('nums',i)||[];return `<tr><th>${gl(k)}${n[0]?`<span class="pm-en" lang="en">${esc(n[0])}</span>`:''}</th><td>${gl(v)} <span class="pm-tag ${t}" title="${esc(TAG[t][1])}">${TAG[t][0]}</span>${E(n[1],n[0]+': '+n[1])}</td></tr>`}).join('')}</table>
   ${c.how.length?`<div class="pm-h">怎么算 <span class="pm-en" lang="en">How to calculate</span></div><ul class="pm-l">${c.how.map((x,i)=>`<li>${gl(x)}${E(en('how',i))}</li>`).join('')}</ul>`:''}
   ${c.ex.length?`<div class="pm-ex"><div class="pm-h">手算一遍 <span class="pm-en" lang="en">Worked example</span></div><ol class="pm-l">${c.ex.map((x,i)=>`<li>${gl(x)}${E(en('ex',i))}</li>`).join('')}</ol></div>`:''}
   <p class="pm-when"><b>什么时候用：</b>${gl(c.when)}${E(e.when)}</p>
@@ -63,6 +78,9 @@ function css(){if(document.getElementById('pm-css'))return;const s=document.crea
 .pm-c>summary::before{content:'▸';color:var(--dim);transition:transform .15s}.pm-c[open]>summary::before{transform:rotate(90deg)}
 .pm-cat{font-size:11.5px;color:var(--teal);white-space:nowrap}
 .pm-c b{font-size:15px}
+.pm-say{font:inherit;display:inline-flex;align-items:center;justify-content:center;vertical-align:-3px;width:26px;height:26px;margin-left:4px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--teal);cursor:pointer}
+.pm-say:hover{border-color:var(--yel)}.pm-say.on{background:var(--yel);color:#0b1433;border-color:var(--yel)}
+@media(pointer:coarse){.pm-say{width:32px;height:32px}}
 .pm-en{display:block;color:var(--dim);font-size:.9em;line-height:1.45;margin-top:1px;font-weight:400}
 .pm-h .pm-en{display:inline;margin-left:6px}.pm-ent{flex-basis:100%;padding-left:16px}
 .pm-t th .pm-en{white-space:normal;max-width:9em}
@@ -91,5 +109,5 @@ function css(){if(document.getElementById('pm-css'))return;const s=document.crea
 .pmp-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:10px;align-items:start}
 @media(max-width:420px){.pmp-list{grid-template-columns:minmax(0,1fr)}}
 .pmp-list .pm-c{margin:0;font-size:14px;line-height:1.55}`;document.head.appendChild(s)}
-window.Primer={load,match,side,chips,card,page,get,openCard,howEn};
+window.Primer={load,match,side,chips,card,page,get,openCard,howEn,say};
 })();

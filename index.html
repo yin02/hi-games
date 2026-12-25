@@ -321,7 +321,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <script src="builder.js?v=figs1"></script>
 <script src="pipeline.js"></script>
 <script src="glossary.js"></script>
-<script src="primer.js?v=2"></script>
+<script src="primer.js?v=5"></script>
 <script src="figs.js?v=11"></script>
 
 <script>
@@ -815,7 +815,7 @@ async function renderDaily(){
 function howSteps(q){if(!q||!q.answer)return '';
   const parts=String(q.answer).split(/(?<=[。；;])|(?=[①②③④⑤⑥⑦⑧⑨])/).map(x=>x.trim()).filter(x=>x.length>1);const en=Primer.howEn&&Primer.howEn(q.id);
   const ul=(a,cls)=>a.map(x=>`<li>${x}</li>`).join('');
-  return `<details class="how"><summary>卡住了？看这题怎么一步步算（会直接看到答案）· Step-by-step</summary><ol>${parts.map(x=>`<li>${Gloss.link(esc(x))}</li>`).join('')}</ol>${q.must&&q.must.length?`<p class="hint">面试里必须说到：${q.must.map(esc).join('；')}</p>`:''}${q.traps&&q.traps.length?`<p class="hint">常见坑：${q.traps.map(esc).join('；')}</p>`:''}${en?`<div class="how-en" lang="en"><b>In English — how you'd say it</b><ol>${ul(en.steps.map(esc))}</ol>${en.must&&en.must.length?`<p class="hint">Must mention: ${en.must.map(esc).join('; ')}</p>`:''}${en.traps&&en.traps.length?`<p class="hint">Common traps: ${en.traps.map(esc).join('; ')}</p>`:''}</div>`:''}</details>`}
+  return `<details class="how"><summary>卡住了？看这题怎么一步步算（会直接看到答案）· Step-by-step</summary><ol>${parts.map(x=>`<li>${Gloss.link(esc(x))}</li>`).join('')}</ol>${q.must&&q.must.length?`<p class="hint">面试里必须说到：${q.must.map(esc).join('；')}</p>`:''}${q.traps&&q.traps.length?`<p class="hint">常见坑：${q.traps.map(esc).join('；')}</p>`:''}${en?`<div class="how-en" lang="en"><b>In English — how you'd say it</b><ol>${ul(en.steps.map(x=>esc(x)+Primer.say(x)))}</ol>${en.must&&en.must.length?((t)=>`<p class="hint">${esc(t)}${Primer.say(t)}</p>`)('Must mention: '+en.must.join('; ')):''}${en.traps&&en.traps.length?((t)=>`<p class="hint">${esc(t)}${Primer.say(t)}</p>`)('Common traps: '+en.traps.join('; ')):''}</div>`:''}</details>`}
 function fmtNum(n){return Math.abs(n)>=1e4?Number(n).toLocaleString('en-US'):String(+Number(n).toPrecision(4))}
 function parseNum(s){s=String(s).trim().replace(/,/g,'').toLowerCase();const m=s.match(/^([\d.]+)\s*(k|m|b|千|万|亿)?/);if(!m)return NaN;const mul={k:1e3,m:1e6,b:1e9,'千':1e3,'万':1e4,'亿':1e8}[m[2]]||1;return parseFloat(m[1])*mul}
 async function guess(){
