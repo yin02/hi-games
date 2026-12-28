@@ -323,7 +323,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <script src="pipeline.js?v=2"></script>
 <script src="say.js?v=1"></script>
 <script src="glossary.js?v=3"></script>
-<script src="primer.js?v=9"></script>
+<script src="primer.js?v=10"></script>
 <script src="figs.js?v=11"></script>
 
 <script>
@@ -434,7 +434,7 @@ function save(key){
 /* ---------- data ---------- */
 async function getCh(key){
   if(CH[key])return CH[key];
-  const r=await fetch('data/'+key+'.json');if(!r.ok)throw new Error('load '+key);
+  const [r]=await Promise.all([fetch('data/'+key+'.json'),Primer.loadTalk(key)]);if(!r.ok)throw new Error('load '+key);
   return CH[key]=await r.json();
 }
 const st=(key,id)=>(P[key]||{})[id];

@@ -155,8 +155,8 @@
    "hot": {"label": "Nike:0–7", "sub": "8 个子分片", "n": "×8", "info": {"why": "分区键改成 AdId:随机 0–7，3,000/s 摊到 8 个分片，每片约 375/s。", "trap": "要判断哪些广告热门、后缀数要调。"}},
    "fl": {"sub": "去掉后缀再合并"}
   },
-  "eset": {"cp>hot": {"lab": "Nike:rand(8)", "bad": false}, "fl>ol": {"lab": "upsert SUM 合并", "hot": true, "info": "8 个子分片各自算出部分和，写 OLAP 时按 (adId, 分钟) SUM。"}},
-  "note": "只对热门广告把分区键加上 0–7 的随机后缀，分散到 8 个分片；Flink 写 OLAP 时去掉后缀、SUM 合并。普通广告不变。"
+  "eset": {"cp>hot": {"lab": "Nike:rand(8)", "bad": false}, "fl>ol": {"lab": "合并好再覆盖写", "hot": true, "info": "8 个子分片各自算出部分和，Flink 先按 (adId, 分钟) SUM 好，再整行覆盖写 OLAP，重放也不会多算。"}},
+  "note": "只对热门广告把分区键加上 0–7 的随机后缀，分散到 8 个分片；Flink 去掉后缀、SUM 合并好，再覆盖写 OLAP。普通广告不变。"
  },
  "follow": {
   "ask": "怎么在广告刚开始变热的几分钟里就发现它，而不是等分片已经堵了？",

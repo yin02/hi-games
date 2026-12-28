@@ -291,7 +291,7 @@
    "stage": "deep",
    "scene": "候选人的大文件上传：\n1. 客户端把视频（最大 4GB）通过 POST /posts 一次性传给 Post Service\n2. Post Service 收完后写到 S3，再写 Posts 表\n3. 为了省事，上传完成后由客户端发 PATCH 把 Post 状态改成 complete",
    "ask": "指出至少两个坑、各自的后果，以及怎么修。",
-   "answer": "①单个 HTTP 请求的 body 通常受限（< 2GB），4GB 传不上去，失败了还要从头重传；②几 GB 的字节穿过我们自己的服务，占满带宽和内存，Post Service 要为字节而不是业务扩容；③靠客户端上报完成不可靠：App 被杀、网络断了，帖子就永远停在 pending，或者被伪造成 complete。修法：POST /posts 先建元数据（状态 pending）并返回一个限时（如 1 小时）的预签名 URL，客户端用 S3 multipart 分片直传、可并行可断点续传；S3 的上传完成事件触发 Lambda/后台任务把状态改成 complete 并写入 object key。",
+   "answer": "①单个 HTTP 请求的 body 通常受限（< 2GB），4GB 传不上去，失败了还要从头重传；②几 GB 的字节穿过我们自己的服务，占满带宽和内存，Post Service 要为字节而不是业务扩容；③靠客户端上报完成不可靠：App 被杀、网络断了，帖子就永远停在 pending，或者被伪造成 complete。修法：POST /posts 先建元数据（状态 pending）并返回限时（如 1 小时）的预签名 URL，大文件每个分片一个，客户端用 S3 multipart 分片直传、可并行可断点续传；S3 的上传完成事件触发 Lambda/后台任务把状态改成 complete 并写入 object key。",
    "must": [
     "单请求大小限制 / 失败要整段重传 → 改分片（multipart）上传",
     "字节不该穿过应用服务器 → 预签名 URL 直传 S3",

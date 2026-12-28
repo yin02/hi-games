@@ -951,7 +951,7 @@
     "overLab": "太频繁",
     "opts": [
      {
-      "text": "不合理：每个连接合并节流，同一 symbol 每秒最多推 1 次、只推最新价",
+      "text": "不合理：每个连接合并节流，安静时变价立刻推，连着变时同一 symbol 每秒最多推 1 次、只推最新价",
       "tier": "great",
       "why": "人眼看不出每秒 20 次的跳动，行情只关心最新值；节流同时保护服务端和客户端渲染。"
      },
@@ -973,7 +973,7 @@
       }
      }
     },
-    "note": "每连接同一 symbol 每秒最多推 1 次，只推最新价。"
+    "note": "每连接合并节流：安静时立刻推，连着变时同一 symbol 每秒最多 1 次、只推最新价。要跟面试官说清 200 毫秒的要求在这里放宽了。"
    }
   },
   "rh-09": {
@@ -1104,7 +1104,7 @@
       "x": 2,
       "y": 2,
       "info": {
-       "why": "定期扫 pending / pending_cancel 的订单，按 clientOrderId 向交易所反查：已提交就补 externalOrderId，没提交就标 failed。"
+       "why": "定期扫 pending / pending_cancel 的订单，按 clientOrderId 向交易所反查：已提交就补 externalOrderId，连着几次都查不到才标 failed。"
       }
      }
     ],

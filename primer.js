@@ -6,8 +6,11 @@ let P=null,ld=null,HE={},TK={};
 const say=t=>Say.btn(t);   // 发音按钮和播放在 say.js
 const TAG={hard:['硬数字','厂商规格 / 官方限额，可以直接当已知条件用'],rule:['经验值','经验量级，面试时报一个区间、说明是假设就行']};
 const J=(u,o)=>fetch(u,o).then(r=>r.ok?r.json():null).catch(()=>null);
-function load(){if(P)return Promise.resolve(P);if(!ld)ld=Promise.all([J('data/primer.json'),J('data/primer_en.json'),J('data/how_en.json'),Say.load(),J('data/talk.json'),Gloss.load()]).then(([d,en,he,,tk])=>{TK=tk||{};P=d||[];HE=he||{};
+function load(){if(P)return Promise.resolve(P);if(!ld)ld=Promise.all([J('data/primer.json'),J('data/primer_en.json'),J('data/how_en.json'),Say.load(),Gloss.load()]).then(([d,en,he])=>{P=d||[];HE=he||{};
   for(const c of P){c._re=c.kw.map(k=>new RegExp(k,'i'));c.en=(en||{})[c.id]||null}css();return P});return ld}
+/* 面试怎么说：一章一个文件，打开那章才取 */
+let TX=null;const TG={};
+function loadTalk(key){if(!TX)TX=J('data/talk/index.json').then(a=>new Set(a||[]));return TG[key]||(TG[key]=TX.then(s=>s.has(key)?J('data/talk/'+key+'.json'):null).then(t=>{if(t)Object.assign(TK,t);else delete TG[key]}))}
 const howEn=id=>HE[id]||null;
 const E=(s,t)=>s?`<span class="pm-en" lang="en">${esc(s)}${say(t||s)}</span>`:'';
 const get=id=>P&&P.find(c=>c.id===id);
@@ -120,5 +123,5 @@ function css(){if(document.getElementById('pm-css'))return;const s=document.crea
 .pmp-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:10px;align-items:start}
 @media(max-width:420px){.pmp-list{grid-template-columns:minmax(0,1fr)}}
 .pmp-list .pm-c{margin:0;font-size:14px;line-height:1.55}`;document.head.appendChild(s)}
-window.Primer={talk,load,match,side,chips,card,page,get,openCard,howEn,say};
+window.Primer={talk,loadTalk,load,match,side,chips,card,page,get,openCard,howEn,say};
 })();

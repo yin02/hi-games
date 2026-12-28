@@ -5,7 +5,7 @@
  "title": "Google News",
  "title_zh": "新闻聚合",
  "level": "medium",
- "brief": "新闻聚合是典型的读多写少：每小时只有几十上百篇新文章，却有亿级的 feed 请求。这一章要练的是：用数字证明数据库不能在读路径上，用预计算 + CDC 保证新鲜度，再用游标分页和分层采集处理好翻页一致性与时效。",
+ "brief": "新闻聚合是典型的读多写少：每小时只有几千篇新文章，却有亿级的 feed 请求。这一章要练的是：用数字证明数据库不能在读路径上，用预计算 + CDC 保证新鲜度，再用游标分页和分层采集处理好翻页一致性与时效。",
  "challenges": [
   {
    "id": "gn-01",
@@ -42,7 +42,7 @@
     "把 <200ms 延迟和『读缓存/预计算』联系起来"
    ],
    "bonus": [
-    "区分读流量（亿级）和写流量（每小时几十到几百篇）"
+    "区分读流量（亿级）和写流量（每小时几千篇）"
    ],
    "traps": [
     "只写『高可用、高性能、可扩展』这类没有数字的空话",
@@ -57,7 +57,7 @@
    "stage": "entity",
    "scene": "面试官：好，核心实体有哪些？",
    "ask": "列出核心实体，并说明 Publisher 为什么要单独成实体，而不是写成 Article 的一个字段。",
-   "answer": "Article（id、标题、摘要、缩略图 URL、发布时间、publisher id、region、原文 URL）、Publisher（id、名称、站点 URL、RSS feed URL、region）、User（id、region，可以由 IP 推断）。Publisher 单独成实体是因为它携带采集配置：feed URL、优先级、轮询频率、是否支持 webhook，这些是『每个出版商一份』而不是『每篇文章一份』，放进 Article 会重复几亿次且没法按 publisher 调度采集。",
+   "answer": "Article（id、标题、摘要、缩略图 URL、发布时间、publisher id、region、原文 URL）、Publisher（id、名称、站点 URL、RSS feed URL、region）、User（id、region，可以由 IP 推断）。Publisher 单独成实体是因为它携带采集配置：feed URL、优先级、轮询频率、是否支持 webhook，这些是『每个出版商一份』而不是『每篇文章一份』，放进 Article 会重复几千万次且没法按 publisher 调度采集。",
    "must": [
     "Article / Publisher / User 三个实体",
     "Publisher 带采集相关配置（feed URL、优先级），和 Article 是一对多"
@@ -118,7 +118,7 @@
    "id": "gn-06",
    "kind": "pick",
    "stage": "deep",
-   "scene": "面试官：我们现在用 page 和 offset 分页。热点新闻日，每小时有几十上百篇新文章进来，而用户平均要刷 10 分钟。我要你把分页改到『不重复、不漏、查询也快』。",
+   "scene": "面试官：我们现在用 page 和 offset 分页。热点新闻日，每小时有几千篇新文章进来，而用户平均要刷 10 分钟。我要你把分页改到『不重复、不漏、查询也快』。",
    "ask": "选一个方案，并写出它为什么胜过另外几个，以及它的代价是什么。",
    "options": [
     {

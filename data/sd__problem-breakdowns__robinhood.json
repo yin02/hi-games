@@ -235,7 +235,7 @@
    "stage": "deep",
    "scene": "候选人的下单流程：1. Order Service 同步调用交易所下单，拿到 externalOrderId；2. 再往订单库插入一条订单（status=submitted，带 externalOrderId）；3. 返回客户端。撤单流程：先调交易所撤单，成功后更新数据库为 cancelled。",
    "ask": "指出在哪两个时间点崩溃会出问题，后果是什么，怎么改。",
-   "answer": "下单：第 1 步成功、第 2 步前崩溃 → 交易所里有一笔真实订单，我们的库里没有，用户看不到也撤不掉，成交 feed 来了也对不上（孤儿订单）。撤单：交易所撤单成功、写库前崩溃 → 库里仍显示 submitted，用户以为没撤掉。修法：下单前先写 pending 订单（并带 clientOrderId）；调用交易所成功后更新为 submitted；撤单先改成 pending_cancel 再调交易所。再加一个清理任务：扫 pending / pending_cancel 的订单，用 clientOrderId 向交易所反查，已成交就补记 externalOrderId，没提交就标 failed。",
+   "answer": "下单：第 1 步成功、第 2 步前崩溃 → 交易所里有一笔真实订单，我们的库里没有，用户看不到也撤不掉，成交 feed 来了也对不上（孤儿订单）。撤单：交易所撤单成功、写库前崩溃 → 库里仍显示 submitted，用户以为没撤掉。修法：下单前先写 pending 订单（并带 clientOrderId）；调用交易所成功后更新为 submitted；撤单先改成 pending_cancel 再调交易所。再加一个清理任务：扫 pending / pending_cancel 的订单，用 clientOrderId 向交易所反查，已成交就补记 externalOrderId，连着几次都查不到才标 failed。",
    "must": [
     "先调交易所后写库，崩溃会产生孤儿订单",
     "先落 pending / pending_cancel 状态作为意图记录",
@@ -330,7 +330,7 @@
    "stage": "deep",
    "scene": "面试官：AAPL 同时有 100 万人在看，分布在 100 台 Symbol Service 上，每台约 1 万个 SSE 连接。AAPL 开盘时每秒约有 20 次价格变化。单台 Symbol Service 做 SSE 推送大约能承受 2.5 万条/秒。",
    "ask": "先算：①不做任何节流，每台每秒要写多少条 SSE？Redis pub/sub 每秒要发多少条？②这个数字与单机上限比如何？③你会怎么改？",
-   "answer": "每台：1 万连接 × 20 次/秒 = 20 万条/秒，是单机上限 2.5 万的 8 倍，扛不住。Redis pub/sub 这边只需要 20 次/秒 × 100 台 = 2,000 条/秒，很轻——扇出的压力全在 Symbol Service 的最后一跳。改法：对每个连接做合并节流（同一 symbol 每秒最多推 1 次，且只推最新价），每台降到 1 万条/秒，用到 40% 的容量；仍不够就继续加实例，让每台连接数下降。设计含义：pub/sub 不是瓶颈，最后一跳 SSE 写才是；节流既保护服务端也保护客户端渲染。",
+   "answer": "每台：1 万连接 × 20 次/秒 = 20 万条/秒，是单机上限 2.5 万的 8 倍，扛不住。Redis pub/sub 这边只需要 20 次/秒 × 100 台 = 2,000 条/秒，很轻——扇出的压力全在 Symbol Service 的最后一跳。改法：对每个连接做合并节流（安静时第一次变价立刻推，连着变时同一 symbol 每秒最多推 1 次、只推最新价，这时 200ms 的目标要放宽），每台降到 1 万条/秒，用到 40% 的容量；仍不够就继续加实例，让每台连接数下降。设计含义：pub/sub 不是瓶颈，最后一跳 SSE 写才是；节流既保护服务端也保护客户端渲染。",
    "must": [
     "算出每台约 20 万条/秒（1 万 × 20）",
     "对比单机 2.5 万/秒，指出扛不住，并说出 Redis pub/sub 侧只有约 2,000 条/秒",

@@ -73,7 +73,7 @@
    "stage": "api",
    "scene": "面试官：API 写一下。",
    "ask": "写出接口，并说明「保存后自动分享给好友」为什么不需要单独的分享接口，以及列表接口为什么只返回部分字段。",
-   "answer": "POST /activities {type} → Activity；PATCH /activities/:id {state: STARTED|PAUSED|COMPLETE} → Activity；POST /activities/:id/routes {location} → Activity（后面会被本地记录替代）；GET /activities?mode=USER|FRIENDS&page&pageSize → Partial<Activity>[]；GET /activities/:id → Activity。分享是保存的副作用：状态改成 COMPLETE 就对好友可见，复用同一个 PATCH。列表只回距离、用时、日期等摘要，路线几十 KB，点进详情再取。",
+   "answer": "POST /activities {type} → Activity；PATCH /activities/:id {state: STARTED|PAUSED|RESUMED|COMPLETE} → Activity；POST /activities/:id/routes {location} → Activity（后面会被本地记录替代）；GET /activities?mode=USER|FRIENDS&page&pageSize → Partial<Activity>[]；GET /activities/:id → Activity。分享是保存的副作用：状态改成 COMPLETE 就对好友可见，复用同一个 PATCH。列表只回距离、用时、日期等摘要，路线几十 KB，点进详情再取。",
    "must": [
     "创建 / 改状态 / 列表（USER|FRIENDS 分页）/ 详情",
     "分享由 COMPLETE 状态触发，复用 PATCH，不需要单独接口",
@@ -305,7 +305,7 @@
     }
    ],
    "correct": "c",
-   "answer": "用 Redis sorted set：key 形如 leaderboard:run:global、leaderboard:run:USA，活动保存成功后 ZINCRBY 给这个用户加上本次距离，读的时候 ZRANGE 取前 N。按时间范围筛选（比如最近 24 小时）要换一种结构：一个以时间戳为 score 的 sorted set 存活动 id，加一个 hash 存每条活动的用户和距离，查询时 ZRANGEBYSCORE 取范围内的活动再在内存里聚合，结果用短 TTL 缓存。代价：Redis 与主库的一致性要靠重试/对账；筛选维度组合多了内存会膨胀，只常驻热门榜单。",
+   "answer": "用 Redis sorted set：key 形如 leaderboard:run:global、leaderboard:run:USA，活动保存成功后 ZINCRBY 给这个用户加上本次距离，读的时候 ZREVRANGE 取前 N。按时间范围筛选（比如最近 24 小时）要换一种结构：一个以时间戳为 score 的 sorted set 存活动 id，加一个 hash 存每条活动的用户和距离，查询时 ZRANGEBYSCORE 取范围内的活动再在内存里聚合，结果用短 TTL 缓存。代价：Redis 与主库的一致性要靠重试/对账；筛选维度组合多了内存会膨胀，只常驻热门榜单。",
    "must": [
     "活动保存时 ZINCRBY 增量更新，读 Top N，不再现算",
     "按国家筛选：每个国家一个 sorted set，写入时同时更新全局和国家",

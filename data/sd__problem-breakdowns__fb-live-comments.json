@@ -441,7 +441,7 @@
     },
     {
      "id": "c",
-     "text": "评论按 hash(liveVideoId) % N 分到 N 个频道；L7 负载均衡按 liveVideoId 做一致性哈希，让同一直播的观众落在同一批服务器，每台只订阅需要的频道",
+     "text": "评论按 hash(liveVideoId) % N 分到 N 个频道；L7 负载均衡按频道号做一致性哈希，让同一直播的观众落在同一批服务器，每台只订阅需要的频道",
      "tier": "great",
      "why": "订阅范围小、CPU 不浪费，同时频道数有上限"
     },
@@ -453,10 +453,10 @@
     }
    ],
    "correct": "c",
-   "answer": "最好的做法是「分区 pub/sub + 观众同机放置」：用 hash(liveVideoId) % N 把评论流切成有限个频道，再用 L7 负载均衡按 liveVideoId 做一致性哈希，让同一个直播的观众尽量连到同一批服务器；每台服务器只订阅自己用得上的少数频道。朴素的 pub/sub 虽然能工作，但每台服务器都要处理每一条评论，浪费大量 CPU。每个直播一个 Kafka topic 会让 topic 数量爆炸，而且 Kafka 不擅长动态订阅。Redis pub/sub 的 fire-and-forget 在这里可以接受，因为评论已经落库。",
+   "answer": "最好的做法是「分区 pub/sub + 观众同机放置」：用 hash(liveVideoId) % N 把评论流切成有限个频道，再用 L7 负载均衡按频道号做一致性哈希，让同一个频道的观众尽量连到同一批服务器；每台服务器只订阅自己用得上的少数频道。朴素的 pub/sub 虽然能工作，但每台服务器都要处理每一条评论，浪费大量 CPU。每个直播一个 Kafka topic 会让 topic 数量爆炸，而且 Kafka 不擅长动态订阅。Redis pub/sub 的 fire-and-forget 在这里可以接受，因为评论已经落库。",
    "must": [
     "说出朴素 pub/sub 的浪费：每台服务器处理所有评论",
-    "哈希分频道（有限个）+ 按 liveVideoId 一致性哈希路由观众",
+    "哈希分频道（有限个）+ 按频道号一致性哈希路由观众",
     "解释为什么不是每个直播一个 topic"
    ],
    "bonus": [

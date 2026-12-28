@@ -521,7 +521,7 @@
       "id": "rd",
       "t": "cache",
       "label": "Redis ZSET",
-      "sub": "ZRANGE 取前 N",
+      "sub": "ZRANGE REV 前 N",
       "n": "×2",
       "x": 3,
       "y": 0,
@@ -556,7 +556,7 @@
       "lab": "存提交"
      }
     ],
-    "note": "10 万 ÷ 5 秒 = 2 万次/s，每次扫几十万行聚合，单库必挂；改成判题时 ZADD、读时 ZRANGE 取 Top N。"
+    "note": "10 万 ÷ 5 秒 = 2 万次/s，每次扫几十万行聚合，单库必挂；改成判题时 ZADD、读时 ZRANGE … REV 取 Top N。"
    },
    "follow": {
     "ask": "改成 Redis 之后，客户端还是 5 秒轮询一次，为什么这次就没问题了？",
@@ -806,7 +806,7 @@
     }
    ],
    "after": {
-    "title": "判题时 ZADD，读时 ZRANGE",
+    "title": "判题时 ZADD，读时 ZRANGE … REV",
     "add": [
      {
       "id": "rd",
@@ -844,7 +844,7 @@
       "sub": "继续 5 秒轮询"
      }
     },
-    "note": "判题完成就 ZADD，读时 ZRANGE 取 Top N，数据库不参与读；几秒延迟可接受，不必给 10 万人开 WebSocket。"
+    "note": "判题完成就 ZADD，读时 ZRANGE … REV 取 Top N，数据库不参与读；几秒延迟可接受，不必给 10 万人开 WebSocket。"
    },
    "follow": {
     "ask": "两个人题数一样，怎么在一个 score 里表达「用时短的排前面」？",

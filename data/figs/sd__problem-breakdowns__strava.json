@@ -86,7 +86,7 @@
     "eset": {
      "gw>as": {
       "lab": "POST · PATCH /activities",
-      "info": "POST /activities {type} 创建；PATCH /activities/:id {state: STARTED|PAUSED|COMPLETE} 改状态；POST /activities/:id/routes {location} 加点（后面会被本地记录替代）。"
+      "info": "POST /activities {type} 创建；PATCH /activities/:id {state: STARTED|PAUSED|RESUMED|COMPLETE} 改状态；POST /activities/:id/routes {location} 加点（后面会被本地记录替代）。"
      },
      "fr>gw": {
       "lab": "GET /activities?mode=FRIENDS",
@@ -1089,7 +1089,7 @@
       "y": 2,
       "info": {
        "why": "leaderboard:run:global、leaderboard:run:USA。",
-       "cap": "ZINCRBY / ZRANGE 都是 O(log N)，亚毫秒。",
+       "cap": "ZINCRBY / ZREVRANGE 都是 O(log N)，亚毫秒。",
        "trap": "维度组合多了内存膨胀；和主库一致要靠重试/对账。"
       }
      }
@@ -1208,13 +1208,13 @@
     {
      "a": "as",
      "b": "g",
-     "lab": "ZRANGE",
+     "lab": "ZREVRANGE",
      "hot": true
     },
     {
      "a": "as",
      "b": "c",
-     "lab": "ZRANGE"
+     "lab": "ZREVRANGE"
     },
     {
      "a": "g",
