@@ -201,6 +201,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 .dtr{fill:none;stroke:#6b7bd6;stroke-width:2}.der{fill:none;stroke:#e8452c;stroke-width:2.5}.dax{font-size:10px;fill:#8d97c7;text-anchor:middle}
 .lg{display:inline-block;width:12px;height:3px;vertical-align:middle;margin:0 4px 0 8px}.lg.tr{background:#6b7bd6}.lg.er{background:#e8452c}
 .dayh{margin-top:6px}
+.res{color:#e8ecff;border-left:5px solid #e8452c}.res.yes{border-left-color:#5ee0a0}.res.mid{border-left-color:#f7b955}.res h3{margin:0 0 4px;font-size:20px;color:#ff8a78}.res.yes h3{color:#5ee0a0}.res.mid h3{color:#f7b955}.res p{margin:5px 0}.res .kv{color:#c3cbee}
 .sb-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
 .stt{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
 .stt b{display:block;font:800 28px var(--hd)}.stt span{font-size:13px;color:var(--dim)}.stt small{display:block;font-size:12px;color:var(--dim)}
@@ -317,9 +318,9 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <main id="v-gloss" class="hidden"></main>
 <main id="v-prim" class="hidden"></main>
 <script src="cloudcat.js"></script>
-<script src="sandbox.js"></script>
+<script src="sandbox.js?v=4"></script>
 <script src="builder.js?v=figs1"></script>
-<script src="pipeline.js"></script>
+<script src="pipeline.js?v=2"></script>
 <script src="say.js?v=1"></script>
 <script src="glossary.js?v=3"></script>
 <script src="primer.js?v=8"></script>
@@ -514,7 +515,7 @@ async function renderStation(key){
 /* ---------- play ---------- */
 function startRun(queue,label){
   if(!queue.length)return;
-  run={queue,i:0,results:[],label};
+  run={queue,i:0,results:[],label,from:location.hash.slice(1)};nav('play');
   snap();renderQ();
 }
 async function renderQ(){
@@ -675,7 +676,7 @@ function renderSum(){
    <h1>${ok===r.length&&r.length?'全线通过':'到站了'}</h1><p class="hint">${esc(run.label)}</p>
    <div class="big"><div><b>${ok}/${r.length}</b><span>通过</span></div><div><b>${first}</b><span>一次过</span></div><div><b>+${xp}</b><span>经验</span></div><div><b>${META.streak}</b><span>天连续</span></div></div>
    <p>${r.length-ok?`没过的 ${r.length-ok} 道明天会再来。`:'今天的理由都站住了。'}</p>
-   <div class="acts" style="justify-content:center"><button class="go" data-act="home">回线路图</button></div></div>`;
+   <div class="acts" style="justify-content:center">${(run.from||'').startsWith('st--')?`<button class="go" data-act="sum-back" data-to="${esc(run.from)}">回这一站</button><button class="ghost" data-act="home">回线路图</button>`:'<button class="go" data-act="home">回线路图</button>'}</div></div>`;
   sprite($('boss-sum'),ok>=r.length/2?'happy':'stern');
   run=null;snap();
 }
@@ -685,7 +686,7 @@ function flash(msg){const o=$('out');if(!o)return;const p=document.createElement
 let sand=null; // {key,id,S,draft}
 async function openSand(key,id){
   const ch=await getCh(key);const sb=(ch.sandboxes||[]).find(x=>x.id===id);if(!sb)return;
-  sand=sand&&sand.key===key&&sand.id===id?sand:{key,id};
+  sand=sand&&sand.key===key&&sand.id===id?sand:{key,id};nav('sb--'+slug(key)+'--'+id);snap();
   show('v-sand');window.scrollTo(0,0);
   const v=$('v-sand');const l=lineOf(key);
   v.innerHTML=`<div class="wrap"><button class="back" data-act="sand-back">← ${esc(ch.title_zh)}</button> <span class="pill" style="background:${l.c}">沙盘</span></div><div id="sb-host"></div>`;
@@ -728,7 +729,7 @@ function newPlay(k){const t=TPL.find(x=>x.k===k)||TPL[0];const st=playStore();co
 function openPlay(id){
   const st=playStore();const sys=st.systems.find(x=>x.id===id);if(!sys)return renderBuilds();
   const t=TPL.find(x=>x.k===sys.tpl)||TPL[0];
-  build={id:'play:'+id};snap();show('v-build');window.scrollTo(0,0);
+  build={id:'play:'+id};nav('bd--play:'+id);snap();show('v-build');window.scrollTo(0,0);
   $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="build-list">← 搭建</button> <span class="pill" style="background:#7dd3fc;color:#0b1433">自由搭建</span></div><div id="bd-host"></div>`;
   const lvl={id:'play',free:true,title:sys.name,start:{nodes:t.nodes,edges:t.edges},traffic:t.traffic};
   let tm=0;
@@ -739,13 +740,13 @@ function openPlay(id){
     done:()=>{}});
 }
 async function renderBuilds(){
-  const L=await getBuilds();const PL=await getPipes();build={id:null};snap();show('v-build');window.scrollTo(0,0);
+  const L=await getBuilds();const PL=await getPipes();build={id:null};nav('builds');snap();show('v-build');window.scrollTo(0,0);
   const B=META.build||{};const nextI=L.findIndex(l=>!(B[l.id]||{}).ok);
   const mine=playStore().systems;
   $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button>
    <h1 style="margin:10px 0 4px">自由搭建</h1><p class="hint">从一个模板开始，或者从零开始：画布上只有「用户」，调好流量，自己拖组件、连线，压测到崩，再看评级和修法。</p>
    <div class="tpl">${TPL.map(t=>`<button data-tpl="${t.k}"><b>${esc(t.name)}</b><span>${esc(t.desc)}<br>读 ${t.traffic.reads>=1000?t.traffic.reads/1000+'K':t.traffic.reads}/s · 写 ${t.traffic.writes>=1000?t.traffic.writes/1000+'K':t.traffic.writes}/s</span></button>`).join('')}</div>
-   ${mine.length?`<h2 style="margin:6px 0 0">你的系统</h2><div class="mysys">${mine.map(x=>`<div class="it"><button class="op" data-play="${x.id}"><b>${esc(x.name)}</b> <span class="hint">· ${esc((TPL.find(t=>t.k===x.tpl)||TPL[0]).name)} · ${x.S?x.S.nodes.length+' 个组件':'还没动'} · ${esc(x.t||'')}</span></button><button class="del" data-playdel="${x.id}" aria-label="删除 ${esc(x.name)}">删除</button></div>`).join('')}</div>`:''}
+   ${mine.length?`<h2 style="margin:6px 0 0">你的系统</h2><div class="mysys">${mine.map(x=>`<div class="it"><button class="op" data-playsys="${x.id}"><b>${esc(x.name)}</b> <span class="hint">· ${esc((TPL.find(t=>t.k===x.tpl)||TPL[0]).name)} · ${x.S?x.S.nodes.length+' 个组件':'还没动'} · ${esc(x.t||'')}</span></button><button class="del" data-playdel="${x.id}" aria-label="删除 ${esc(x.name)}">删除</button></div>`).join('')}</div>`:''}
    <h1 style="margin:18px 0 4px">场景关卡 · 数据管道</h1><p class="hint">真实数据量的面试场景：10 TB 回填、join 倾斜、OOM、小文件、同步线上库、Kafka 落湖、重建索引、大表分桶 join、GDPR 删除、MAU 去重计数、迟到数据、流式去重状态、Glacier 冷数据回填、Kafka 挂了怎么追平、SCD2 历史维表。搭管道、调配置，按真实吞吐算用时、成本、内存和挂一次要多久；每关都有一步步算的标准答案。</p>
    <div class="sbl">${PL.map((l,i)=>{const r=B[l.id]||{};return `<button data-pipe="${l.id}" style="--c:${r.ok?'var(--ok)':'var(--line)'}"><b style="font:800 22px var(--hd)">${i+1}</b><span><b>${esc(l.title)}</b><br><span class="hint">${esc(l.sub?l.sub:l.mode==='serve'?`推理 p95 ≤ ${l.p95Ms} ms · ${l.serveQPS.toLocaleString('en-US')} QPS · 预算 $${l.budget.toLocaleString('en-US')}/月`:l.mode==='feat'?`新鲜度 ≤ ${l.freshSec} 秒 · p95 ≤ ${l.p95Ms} ms · 预算 $${l.budget.toLocaleString('en-US')}/月 · 平均 ${Object.values(l.ds)[0].eps.toLocaleString('en-US')} 条/秒`:l.mode==='stream'?`新鲜度 ≤ ${l.freshMin} 分钟 · 预算 $${l.budget.toLocaleString('en-US')}/月 · ${Object.values(l.ds).map(d=>d.eps>=1e4?Math.round(d.eps/1e4)+' 万条/秒':d.eps.toLocaleString('en-US')+' 条/秒').join(' + ')}`:`SLA ${l.sla} 小时 · 预算 $${l.budget} · ${l.ds.hist?'20 TB 历史，只补 30 天':l.ds.flog?'样本 0.3 TB + 特征变更日志 1.8 TB':Object.values(l.ds).map(d=>d.tb+' TB').join(' + ')}`)}</span></span><span>${r.ok?`<b style="color:var(--ok)">${esc(r.letter||'过')}</b>`:''}</span></button>`}).join('')}</div>
    <h1 style="margin:18px 0 4px">闯关</h1><p class="hint">每关给你流量、已知条件和组件栏。自己把架构搭出来、跑到目标倍数，再写下为什么这么搭。模拟 B 以上 + 面试官认可理由才算过。</p>
@@ -753,7 +754,7 @@ async function renderBuilds(){
 }
 async function openBuild(id){
   const L=await getBuilds();const lvl=L.find(x=>x.id===id);if(!lvl)return renderBuilds();
-  build=build&&build.id===id?build:{id};snap();show('v-build');window.scrollTo(0,0);
+  build=build&&build.id===id?build:{id};nav('bd--'+id);snap();show('v-build');window.scrollTo(0,0);
   const i=L.indexOf(lvl);
   $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="build-list">← 全部关卡</button> <span class="pill" style="background:#f7e463;color:#0b1433">搭建 ${i+1}/${L.length}</span></div><div id="bd-host"></div>`;
   Builder.render($('bd-host'),lvl,{saved:build.S,draft:build.draft,
@@ -767,7 +768,7 @@ async function openBuild(id){
 }
 async function openPipe(id){
   const L=await getPipes();await Gloss.load();const lvl=L.find(x=>x.id===id);if(!lvl)return renderBuilds();
-  build=build&&build.id==='pipe:'+id?build:{id:'pipe:'+id};snap();show('v-build');window.scrollTo(0,0);
+  build=build&&build.id==='pipe:'+id?build:{id:'pipe:'+id};nav('bd--pipe:'+id);snap();show('v-build');window.scrollTo(0,0);
   const i=L.indexOf(lvl);
   $('v-build').innerHTML=`<div class="wrap"><button class="back" data-act="build-list">← 全部关卡</button> <span class="pill" style="background:#4fc1c6;color:#0b1433">数据场景 ${i+1}/${L.length}</span></div><div id="bd-host"></div>`;
   Pipe.render($('bd-host'),lvl,{saved:build.S,draft:build.draft,
@@ -787,7 +788,7 @@ function dailyPick(){
   return all[h%all.length];
 }
 async function renderDaily(){
-  const v=$('v-daily');show('v-daily');window.scrollTo(0,0);
+  const v=$('v-daily');nav('daily');show('v-daily');window.scrollTo(0,0);
   const pick=dailyPick();if(!pick){v.innerHTML='<div class="dl"><p>还没有估算题。</p></div>';return}
   const ch=await getCh(pick.key);const q=ch.challenges.find(x=>x.id===pick.id);const N=q.num;
   await Promise.all([Gloss.load(),Primer.load()]);const ptxt=[q.scene,q.ask,...(N.facts||[]),N.unit].join(' ');
@@ -842,18 +843,26 @@ function toggleMic(){
 }
 
 /* ---------- views & events ---------- */
-async function renderPrimer(){show('v-prim');window.scrollTo(0,0);const v=$('v-prim');
+async function renderPrimer(){nav('primer');show('v-prim');window.scrollTo(0,0);const v=$('v-prim');
   v.innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button><h2 style="margin:10px 0 2px">背景小抄</h2><p class="hint">当小白也能算：每张卡有能直接用的数字、公式、手算一遍、什么时候用。做估算题时相关的卡会自动摆在题目旁边。</p><div id="pm-host"></div></div>`;
   await Promise.all([Gloss.load(),Primer.load()]);Primer.page($('pm-host'))}
-async function renderGloss(){show('v-gloss');window.scrollTo(0,0);const v=$('v-gloss');
+async function renderGloss(){nav('gloss');show('v-gloss');window.scrollTo(0,0);const v=$('v-gloss');
   v.innerHTML=`<div class="wrap"><button class="back" data-act="home">← 线路图</button><h2 style="margin:10px 0 2px">术语表</h2><p class="hint">每个词：全称 · 中文 · 怎么读 · 一句话白话。</p><div id="gl-host"></div></div>`;
   await Gloss.load();Gloss.page($('gl-host'))}
 function show(id){for(const v of['v-home','v-station','v-play','v-sand','v-daily','v-build','v-gloss','v-prim'])$(v).classList.toggle('hidden',v!==id)}
+/* 每个页面都有自己的 #网址：浏览器后退 / 刷新都回到原来那一页，不会掉回主界面 */
+let parked=null;   // 做到一半按了后退的那组题，按前进还能接着做
+function nav(h){if(location.hash.slice(1)===h)return;try{history.pushState(null,'','#'+h)}catch(e){}}
 function route(){
-  if(run)return renderQ();
-  if(sand)return openSand(sand.key,sand.id);
-  if(build)return build.id?(String(build.id).startsWith('play:')?openPlay(build.id.slice(5)):String(build.id).startsWith('pipe:')?openPipe(build.id.slice(5)):openBuild(build.id)):renderBuilds();
-  const h=location.hash.slice(1);
+  let h=location.hash.slice(1);try{h=decodeURIComponent(h)}catch(e){}
+  if(h==='play'){run=run||parked;parked=null;return run?renderQ():renderHome()}
+  if(run){parked=run;run=null}
+  if(h.startsWith('sb--')){const k=h.lastIndexOf('--');return openSand(unslug(h.slice(4,k)),h.slice(k+2))}
+  if(h==='builds')return renderBuilds();
+  if(h.startsWith('bd--')){const b=h.slice(4);return b.startsWith('play:')?openPlay(b.slice(5)):b.startsWith('pipe:')?openPipe(b.slice(5)):openBuild(b)}
+  if(h==='daily')return renderDaily();
+  if(h==='gloss')return renderGloss();
+  if(h==='primer')return renderPrimer();
   if(h.startsWith('st--'))renderStation(unslug(h.slice(4)));else renderHome();
 }
 document.addEventListener('click',async e=>{
@@ -864,7 +873,7 @@ document.addEventListener('click',async e=>{
   if(t.dataset.build){openBuild(t.dataset.build);return}
   if(t.dataset.pipe){openPipe(t.dataset.pipe);return}
   if(t.dataset.tpl){newPlay(t.dataset.tpl);return}
-  if(t.dataset.play){openPlay(t.dataset.play);return}
+  if(t.dataset.playsys){openPlay(t.dataset.playsys);return}
   if(t.dataset.playdel){const st=playStore();const x=st.systems.find(s=>s.id===t.dataset.playdel);if(x){if(t.dataset.sure){st.systems=st.systems.filter(s=>s!==x);save('play');renderBuilds()}else{t.dataset.sure='1';t.textContent='再点一次删除';t.style.color='var(--red)';t.style.borderColor='var(--red)'}}return}
   if(t.dataset.sb&&$('v-station').contains(t)){openSand(unslug(location.hash.slice(5)),t.dataset.sb);return}
   if(t.id==='dg-go'){guess();return}
@@ -882,7 +891,8 @@ document.addEventListener('click',async e=>{
   else if(a==='daily-full'){const p=dailyPick();startRun([{key:p.key,id:p.id}],'每日估算 · 完整题')}
   else if(a==='sand-next'){const ns=nextSand();if(ns)openSand(ns.c.key,ns.s.id)}
   else if(a==='sand-back'){const k=sand&&sand.key;sand=null;snap();if(k){location.hash='st--'+slug(k);renderStation(k)}else renderHome()}
-  else if(a==='quit'){if(run.results.length)renderSum();else{run=null;snap();route()}}
+  else if(a==='quit'){if(run.results.length)renderSum();else{const f=run.from||'';run=null;snap();if(location.hash.slice(1)===f)route();else location.hash=f}}
+  else if(a==='sum-back'){location.hash=t.dataset.to}
   else if(a==='next')next();
   else if(a==='reveal')reveal();
   else if(a==='selfdone')selfDone();
@@ -894,12 +904,14 @@ document.addEventListener('click',async e=>{
 function confirmQuit(){return true}
 $('set-new').addEventListener('change',e=>{META.newPer=+e.target.value;save('meta');renderHome()});
 $('set-line').addEventListener('change',e=>{META.focus=e.target.value;save('meta');renderHome()});
-addEventListener('hashchange',()=>{if(!run)route()});
+addEventListener('hashchange',route);
 
 /* ---------- hot reload state ---------- */
-function snap(){}
+const NOW='hg-now';
+const packRun=r=>r&&{...r,queue:r.queue.map(x=>({key:x.key,id:x.id,draft:x.draft,pick:x.pick,tries:x.tries,order:x.order,last:x.last,recorded:x.recorded,revealed:x.revealed,pb:x.pb}))};
+function snap(){try{sessionStorage.setItem(NOW,JSON.stringify({sand,build,run:packRun(run)}))}catch(e){}}
 const hot=window.claude?.hot;
-if(hot)hot.snapshot(()=>({sand,build,run:run&&{...run,queue:run.queue.map(x=>({key:x.key,id:x.id,draft:x.draft,pick:x.pick,tries:x.tries,order:x.order,last:x.last,recorded:x.recorded,revealed:x.revealed,pb:x.pb}))}}));
+if(hot)hot.snapshot(()=>({sand,build,run:packRun(run)}));
 
 /* ---------- boot ---------- */
 async function boot(saved){
@@ -907,7 +919,8 @@ async function boot(saved){
   sprite($('boss-home'),'idle');
   try{IDX=await (await fetch('data/index.json')).json()}catch(e){$('today-rows').innerHTML='<div class="row"><span class="k">出错</span><span class="v">线路数据读不到</span><span class="n"></span></div>';return}
   await loadAll();fillSettings();
-  if(saved&&saved.run)run=saved.run;
+  if(!saved||!(saved.run||saved.sand||saved.build)){try{saved=JSON.parse(sessionStorage.getItem(NOW))||{};if(location.hash!=='#play')saved.run=null}catch(e){}}
+  if(saved&&saved.run){run=saved.run;nav('play')}
   if(saved&&saved.sand)sand=saved.sand;
   if(saved&&saved.build)build=saved.build;
   route();

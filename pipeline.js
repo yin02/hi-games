@@ -746,7 +746,7 @@ function render(el,lvl,hooks){
     $('bd-count').textContent=`${S.nodes.length} 个组件 · ${S.edges.length} 条连线`;
   }
   function top(){
-    $('bd-top').innerHTML=`<button class="run${run?' on':''}" data-run="1">${run?'■ 停':STREAM&&!SERVE?'▶ 跑一天':'▶ 跑一遍'}</button>
+    $('bd-top').innerHTML=`<button class="run${run?' on':''}" data-run="1">▶ 跑</button>
      <span class="sep"></span><button data-undo="1" ${hi>0?'':'disabled'} aria-label="撤销">↶</button><button data-redo="1" ${hi<hist.length-1?'':'disabled'} aria-label="重做">↷</button>
      <span class="sep"></span><button data-zoom="out" aria-label="缩小">−</button><span class="zm" id="bd-zoom">${Math.round(view.z*100)}%</span><button data-zoom="in" aria-label="放大">+</button><button data-fit="1">适配</button>
      <span class="sep"></span><button data-connect="1" class="${connect?'on':''}">${connect?(cfrom?'连线：再点目标':'连线：点起点'):'连线模式'}</button>
@@ -871,22 +871,22 @@ function render(el,lvl,hooks){
   /* 动画回放 */
   const CELLS=()=>!R.ok||STREAM?0:R.parts>1?R.parts:100;
   function runPanel(){
-    const p=$('pp-run');if(!R.ok){p.innerHTML=`<h4>回放</h4><p class="hint">把管道接通以后，点「${STREAM&&!SERVE?'▶ 跑一天':'▶ 跑一遍'}」看它怎么跑。</p>`;return}
+    const p=$('pp-run');if(!R.ok){p.innerHTML=`<h4>回放</h4><p class="hint">把管道接通以后，点「▶ 跑」看结果。</p>`;return}
     if(SERVE){p.innerHTML=`<h4>回放 · 一个 p95 请求的调用链（trace）${chaos?' · 流量 ×1.5':''}</h4><div class="pp-tl"><i id="pp-bar"></i><b id="pp-clock">0 ms</b></div>
       <canvas id="pp-c1" height="230" style="width:100%"></canvas><div class="pp-leg"><span><i style="background:#8d97c7"></i>网关</span><span><i style="background:#a3e635"></i>读客户特征</span><span><i style="background:#7dd3fc"></i>读候选特征</span><span><i style="background:#f7b955"></i>模型排队</span><span><i style="background:#c4a5ff"></i>模型打分</span><span><i style="background:#f7e463"></i>${lvl.p95Ms} ms 线</span></div>
-      <div class="pp-ev" id="pp-ev">点「▶ 跑一遍」看一个慢请求（p95）的时间都花在哪。</div>`}
-    else if(FEAT){p.innerHTML=`<h4>回放 · 一天的 CRM 事件（24 小时压成 14 秒）</h4><div class="pp-tl"><i id="pp-bar"></i><b id="pp-clock">00:00</b></div>
+      <div class="pp-ev" id="pp-ev">点「▶ 跑」看一个慢请求（p95）的时间都花在哪。</div>`}
+    else if(FEAT){p.innerHTML=`<h4>回放 · 一天的 CRM 事件</h4><div class="pp-tl"><i id="pp-bar"></i><b id="pp-clock">00:00</b></div>
       <div class="pp-row"><div><canvas id="pp-c1" height="200"></canvas><div class="pp-leg"><span><i style="background:#7dd3fc"></i>进来的事件/秒</span><span><i style="background:#5ee0a0"></i>处理上限</span><span><i style="background:#e8452c"></i>积压</span></div></div>
       <div><canvas id="pp-c2" height="200"></canvas><div class="pp-leg"><span><i style="background:#a3e635"></i>特征新鲜度（秒）</span><span><i style="background:#c4a5ff"></i>推理 p95（ms）</span><span><i style="background:#f7e463"></i>要求线</span></div></div></div>
-      <div class="pp-ev" id="pp-ev">点「▶ 跑一天」。</div>`}
-    else if(STREAM){p.innerHTML=`<h4>回放 · 一天的流量（24 小时压成 14 秒）</h4><div class="pp-tl"><i id="pp-bar"></i><b id="pp-clock">00:00</b></div>
+      <div class="pp-ev" id="pp-ev">点「▶ 跑」。</div>`}
+    else if(STREAM){p.innerHTML=`<h4>回放 · 一天的流量</h4><div class="pp-tl"><i id="pp-bar"></i><b id="pp-clock">00:00</b></div>
       <div class="pp-row"><div><canvas id="pp-c1" height="200"></canvas><div class="pp-leg"><span><i style="background:#7dd3fc"></i>进来的流量</span><span><i style="background:#5ee0a0"></i>消费上限</span><span><i style="background:#e8452c"></i>积压（延迟）</span></div></div>
       <div><canvas id="pp-c2" height="200"></canvas><div class="pp-leg"><span><i style="background:#4fc1c6"></i>当前小时分区里的文件（宽度 = 大小）</span></div></div></div>
-      <div class="pp-ev" id="pp-ev">点「▶ 跑一天」。</div>`}
+      <div class="pp-ev" id="pp-ev">点「▶ 跑」。</div>`}
     else{const nc=CELLS();p.innerHTML=`<h4>回放 · ${R.parts>1?`${nc} 个日期分区`:'整表（每格 1%）'} · ${R.cores} 个核</h4><div class="pp-tl"><i id="pp-bar"></i><em id="pp-sla"></em><b id="pp-clock">0 / SLA ${lvl.sla} 小时</b></div>
       <div class="pp-row"><div><canvas id="pp-c1" height="210"></canvas><div class="pp-leg"><span><i style="background:#2a3874"></i>还没跑</span><span><i style="background:#6b7bd6"></i>算完、还没提交</span><span><i style="background:#5ee0a0"></i>已提交（可查）</span><span><i style="background:#f7b955"></i>写了两遍</span></div></div>
       <div><canvas id="pp-c2" height="210"></canvas><div class="pp-leg"><span><i style="background:#5ee0a0"></i>忙</span><span><i style="background:#f7e463"></i>等写入端</span><span><i style="background:#ff9f5a"></i>热点 task</span><span><i style="background:#e8452c"></i>挂了 / OOM</span></div></div></div>
-      <div class="pp-ev" id="pp-ev">点「▶ 跑一遍」：${R.resume?(R.progressive?'边算边写进线上特征表':'全部写进新版本表，校验完一次切过去'):R.nb>1?`分 ${R.nb} 批，一批提交一批`:'整个作业跑完才一起提交'}。${chaos?'故障演练已打开：跑到 60% 会挂一次。':R.c.spot?'用的是 spot：回放里会被收回一次。':''}</div>`}
+      <div class="pp-ev" id="pp-ev">点「▶ 跑」：${R.resume?(R.progressive?'边算边写进线上特征表':'全部写进新版本表，校验完一次切过去'):R.nb>1?`分 ${R.nb} 批，一批提交一批`:'整个作业跑完才一起提交'}。${chaos?'故障演练已打开：跑到 60% 会挂一次。':R.c.spot?'用的是 spot：回放里会被收回一次。':''}</div>`}
     const s=last&&last.sig===sig()?last:null;if(s)frame(s,s.T);else frame(mkPlan(),0)}
   const sig=()=>JSON.stringify([S.nodes,S.edges,chaos]);
   function mkPlan(){
@@ -960,7 +960,7 @@ function render(el,lvl,hooks){
     // 文字
     const ev=$('pp-ev');ev.className='pp-ev';
     const doneP=Math.round(s.cm*nc);
-    if(t===0&&!run){ev.textContent=`点「▶ 跑一遍」：${R.resume?(R.progressive?'边算边写进线上特征表':'全部写进新版本表，校验完一次切过去'):R.nb>1?`分 ${R.nb} 批，一批提交一批`:'整个作业跑完才一起提交'}。${chaos?'故障演练已打开：跑到 60% 会挂一次。':''}`;return}
+    if(t===0&&!run){ev.textContent=`点「▶ 跑」：${R.resume?(R.progressive?'边算边写进线上特征表':'全部写进新版本表，校验完一次切过去'):R.nb>1?`分 ${R.nb} 批，一批提交一批`:'整个作业跑完才一起提交'}。${chaos?'故障演练已打开：跑到 60% 会挂一次。':''}`;return}
     if(s.ph==='boot'&&R.glc&&R.glc.sec&&t<R.glc.sec)ev.textContent=`等 Glacier ${R.glc.tier==='bulk'?'Bulk':'Standard'} 恢复 ${Math.round(R.glc.tb)} TB（${fmt(R.glc.objs)} 个对象，最长 ${R.glc.tier==='bulk'?48:12} 小时）：已经过了 ${dur(t)}。这段时间还没开机器，只付恢复费`;
     else if(s.ph==='boot')ev.textContent=R.c.type==='py'?'单机脚本开跑。':`申请 ${R.nodes} 台机器、拉起 executor（约 ${dur(R.startup)}）${R.pre-(R.glc?R.glc.sec:0)>30?`；driver 列出 ${fmt(R.files)} 个文件（约 ${dur(R.pre)}）`:''}`;
     else if(s.ph==='run')ev.textContent=`${R.nb>1?`第 ${Math.min(R.nb,Math.floor(s.p*R.nb)+1)}/${R.nb} 批 · `:''}已读 ${size(s.p*R.srcs.reduce((a,x)=>a+x.mb,0))} · 已提交 ${R.parts>1?doneP+'/'+nc+' 个分区':doneP+'%'}${s.re?' · 重跑中':''}${waitF>0.1?` · ${Math.round(waitF*100)}% 的核在等 ES`:''}`;
@@ -985,7 +985,7 @@ function render(el,lvl,hooks){
     for(const x of sp){if(x.a>=now)continue;const w=Math.min(x.l,now-x.a);g.fillStyle=x.col;g.fillRect(X(x.a),26+x.r*38,Math.max(1.5,X(x.a+w)-X(x.a)),18)}
     g.fillStyle='#f7e463';g.fillRect(X(lvl.p95Ms),16,2,H-30);g.fillStyle='#ffffff';g.fillRect(X(now),16,1.5,H-30);
     const ev=$('pp-ev');ev.className='pp-ev';
-    if(f===0&&!run){ev.textContent='点「▶ 跑一遍」看一个慢请求（p95）的时间都花在哪。';return}
+    if(f===0&&!run){ev.textContent='点「▶ 跑」看一个慢请求（p95）的时间都花在哪。';return}
     if(f<1){ev.textContent=now<gw?'请求进网关…':now<m0?(c.item==='seq'?`在一个一个读候选特征（N+1）：每次往返约 ${Q.rm.toFixed(1)} ms`:'在读特征…'):'模型在排队 / 打分…';return}
     const ok=isFinite(Q.p95)&&Q.p95<=lvl.p95Ms;ev.className='pp-ev '+(ok?'ok':'bad');
     ev.textContent=`这个 p95 请求：网关 ${gw} + 读特征 ${Math.round(Q.fetch)} + 模型 ${Math.round(Q.model)}（排队 ${Math.round(Q.model-K.modelCPU)}）= ${isFinite(Q.p95)?Math.round(Q.p95)+' ms':'超时'}${ok?'，在目标内':'，超过 '+lvl.p95Ms+' ms'}`}
@@ -1007,9 +1007,9 @@ function render(el,lvl,hooks){
     q.fillStyle='#f7e463';q.font='11px sans-serif';q.fillText(R.req+' 秒',4,Y2(R.req)-3);q.fillText(lvl.p95Ms+' ms',W2-48,Y2(lvl.p95Ms)-3);
     line(q,X2,Y2,'fr','#a3e635');line(q,X2,Y2,'p95','#c4a5ff');
     const ev=$('pp-ev');ev.className='pp-ev';
-    if(t===0&&!run){ev.textContent='点「▶ 跑一天」。';return}
+    if(t===0&&!run){ev.textContent='点「▶ 跑」。';return}
     if(t>=86399){const wf=Math.max(...P.pts.map(p=>p.fr)),wp=Math.max(...P.pts.map(p=>p.p95));const ok=wf<=R.req&&wp<=lvl.p95Ms&&!R.cor.length;ev.className='pp-ev '+(ok?'ok':'bad');
-      ev.textContent=`一天跑完：最差新鲜度 ${wf>86400?'追不上':dur(wf)}${chaos&&isFinite(R.fresh)&&wf>R.fresh+5?'（10:05 挂机那几分钟）':''} · 最差推理 p95 ${Math.round(wp)} ms${R.cor.length?' · '+R.cor[0].t.split('：')[0]:''}`;return}
+      ev.textContent=`跑完：最差新鲜度 ${wf>86400?'追不上':dur(wf)}${chaos&&isFinite(R.fresh)&&wf>R.fresh+5?'（10:05 挂机那几分钟）':''} · 最差推理 p95 ${Math.round(wp)} ms${R.cor.length?' · '+R.cor[0].t.split('：')[0]:''}`;return}
     if(chaos&&t>=10*3600+300&&t<10*3600+300+R.recover){ev.className='pp-ev bad';ev.textContent=`10:05 群发高峰挂了一台 worker：Dataflow 换机器、从上次保存的状态接着处理，${dur(R.recover)} 内积压 ${fmt(R.peakEv*R.recover)} 条${R.c.dedup?'':'；恢复时重放的那段没去重，会重复计数'}`;return}
     ev.className='pp-ev'+(cur.fr>R.req||cur.p95>lvl.p95Ms?' bad':'');
     ev.textContent=`特征新鲜度 ${cur.fr>86400?'追不上':dur(cur.fr)}${cur.lag>0?` · 积压 ${fmt(cur.lag)} 条`:''} · 推理 p95 ${Math.round(cur.p95)} ms${hh===10?' · 10 点群发邮件，事件 ×5':''}${R.hotOver&&hh>=8?' · 最大客户的特征越来越旧（单 key 串行处理不过来）':''}${R.auto&&run?` · 现在 ${Math.max(1,Math.round(cur.c/R.perW))} 台`:''}`;if(R.hotOver&&hh>=8)ev.className='pp-ev bad'}
@@ -1038,16 +1038,20 @@ function render(el,lvl,hooks){
     if(compacted){const prevMB=R.base*curveAt(hh-1)*3600;const big=Math.ceil(prevMB/512);q.fillStyle='#a9b2d9';q.fillText(`${hh-1}:00 分区已合并：${fmt(R.fpc*(R.ck?3600/R.ck:0))} 个 → ${fmt(big)} 个 512 MB`,6,H/2+40);
       q.fillStyle='#5ee0a0';let bx=6;for(let k=0;k<Math.min(big,40);k++){q.fillRect(bx,H/2+48,14,22);bx+=17;if(bx>W2-20)break}}
     const ev=$('pp-ev');ev.className='pp-ev';
-    if(t===0&&!run){ev.textContent='点「▶ 跑一天」。';return}
+    if(t===0&&!run){ev.textContent='点「▶ 跑」。';return}
     if(R.out){const O=lvl.outage;const lostNow=cur.lost;
-      if(t>=86399){const ok=!R.out.lostH&&P.caught>0&&P.caught-P.oE<=O.catchMin*60&&!R.cor.length;ev.className='pp-ev '+(ok?'ok':'bad');ev.textContent=`一天跑完：10:00 挂了 ${O.hours} 小时，积压 ${size(R.out.backlog)}${lostNow>0?`，其中 ${size(lostNow)} 在恢复前就被 Kafka 删了（永远丢了）`:''}；${P.caught>0?`恢复后 ${dur(P.caught-P.oE)} 追平`:'到半夜还没追平'}（要求 ${O.catchMin} 分钟）`;return}
+      if(t>=86399){const ok=!R.out.lostH&&P.caught>0&&P.caught-P.oE<=O.catchMin*60&&!R.cor.length;ev.className='pp-ev '+(ok?'ok':'bad');ev.textContent=`跑完：10:00 挂了 ${O.hours} 小时，积压 ${size(R.out.backlog)}${lostNow>0?`，其中 ${size(lostNow)} 在恢复前就被 Kafka 删了（永远丢了）`:''}；${P.caught>0?`恢复后 ${dur(P.caught-P.oE)} 追平`:'到半夜还没追平'}（要求 ${O.catchMin} 分钟）`;return}
       if(t>=P.oS&&t<P.oE){ev.className='pp-ev bad';ev.textContent=`10:00 Flink 挂了（${O.hours} 小时才修好）：消息照样进 Kafka，积压 ${size(cur.lag)}${lostNow>0?` · Kafka 只留 ${R.out.keepH} 小时，最早的 ${size(lostNow)} 已经被删了`:''}`;return}
       if(t>=P.oE&&(P.caught<0||t<P.caught)){ev.className='pp-ev'+(t-P.oE>O.catchMin*60?' bad':'');ev.textContent=`${10+O.hours}:00 修好：${R.out.bn>R.c.n?`临时扩到 ${R.out.bn} 台、`:''}${R.out.bpar} 个并行${R.out.bpar<R.out.bcores?`（被 ${R.P} 个分区卡住）`:''} × ${K.streamCore} = ${fmt(R.out.bcap)} MB/s 追积压，还剩 ${size(cur.lag)}，已经追了 ${dur(t-P.oE)}`;return}}
-    if(t>=86399){const worst=Math.max(...P.pts.map(p=>p.fr));const ok=worst<=lvl.freshMin&&!R.cor.length;ev.className='pp-ev '+(ok?'ok':'bad');ev.textContent=`一天跑完：最差新鲜度 ${isFinite(worst)?(worst>=90?dur(worst*60):worst.toFixed(1)+' 分钟'):'无限（从来不提交）'}${R.cor.length?' · '+R.cor[0].t:''} · 一天写了 ${fmt(R.filesHour*24)} 个文件${R.k.compact?'（每小时合并）':''}`;return}
+    if(t>=86399){const worst=Math.max(...P.pts.map(p=>p.fr));const ok=worst<=lvl.freshMin&&!R.cor.length;ev.className='pp-ev '+(ok?'ok':'bad');ev.textContent=`跑完：最差新鲜度 ${isFinite(worst)?(worst>=90?dur(worst*60):worst.toFixed(1)+' 分钟'):'无限（从来不提交）'}${R.cor.length?' · '+R.cor[0].t:''} · 一天写了 ${fmt(R.filesHour*24)} 个文件${R.k.compact?'（每小时合并）':''}`;return}
     if(chaos&&t>=20.5*3600&&t<20.5*3600+R.recover){ev.className='pp-ev bad';ev.textContent=`20:30 一台 TaskManager 挂了：作业从上一个 checkpoint 恢复，${dur(R.recover)} 内不消费，积压 ${size(R.peak*R.recover)}`;return}
     ev.className='pp-ev'+(cur.fr>lvl.freshMin?' bad':'');
     ev.textContent=!R.ck?'checkpoint 关着：一直在读，但从来不提交，湖里查不到任何数据':`延迟 ${isFinite(cur.fr)?cur.fr.toFixed(1)+' 分钟':'∞'}${cur.lag>0?` · 积压 ${size(cur.lag)}`:''} · 每 ${ckName(R.ck)}提交一次，每次 ${fmt(R.fpc)} 个文件`}
-  function startRun(){if(!R.ok)return;const P=mkPlan();run={P,t0:performance.now(),dur:P.serve?5000:P.stream?14000:9000};top();runPanel();frame(P,0)}
+  /* 点「▶ 跑」直接到终点：图是整段跑完的样子，下面一句话说好坏 */
+  function startRun(){if(!R.ok){runPanel();$('pp-run').scrollIntoView({behavior:'smooth',block:'nearest'});return}
+    const P=mkPlan();run=null;last=P;top();runPanel();frame(P,P.T);
+    const ev=$('pp-ev');if(ev){const ok=ev.classList.contains('bad')?false:ev.classList.contains('ok')?true:'SAB'.includes(R.letter);
+      ev.classList.add(ok?'ok':'bad');const b=document.createElement('b');b.textContent=(ok?'✓ 扛住了':'✗ 没扛住')+`（评级 ${R.letter}）　`;ev.prepend(b);ev.scrollIntoView({behavior:'smooth',block:'nearest'})}}
   function stopRun(){if(!run)return;const P=run.P;run=null;last=P;top();frame(P,P.T)}
   function anim(ts){
     if(!el.isConnected){cancelAnimationFrame(raf);return}
