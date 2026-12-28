@@ -320,8 +320,9 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <script src="sandbox.js"></script>
 <script src="builder.js?v=figs1"></script>
 <script src="pipeline.js"></script>
-<script src="glossary.js"></script>
-<script src="primer.js?v=6"></script>
+<script src="say.js?v=1"></script>
+<script src="glossary.js?v=3"></script>
+<script src="primer.js?v=8"></script>
 <script src="figs.js?v=11"></script>
 
 <script>
@@ -540,7 +541,7 @@ async function renderQ(){
   <div class="acts"><button class="go" id="submit">交给面试官</button>
    <button class="ghost mic hidden" id="mic" type="button">● 说出来</button>
    <button class="ghost" data-act="reveal">看答案（算没过）</button></div>
-  <div id="out"></div></div>${Primer.side(ptxt,{open:calc,n:calc?4:3})}</div>`;
+  <div id="out"></div></div>${Primer.side(ptxt,{open:calc,n:calc?4:3,concept:!calc,opts:(q.options||[]).map(o=>o.text).join(' ')})}</div>`;
   sprite($('boss-play'),'think');
   if(window.Figs)Figs.mount($('fig'),it.key,it.id);
   if(dict)$('mic').classList.remove('hidden');
@@ -631,8 +632,8 @@ async function answerPushback(btn){
 }
 function refBlock(q){
   if(window.Figs)setTimeout(()=>Figs.reveal(),0);
-  const opt=q.options&&q.kind==='pick'?`<p><b>各选项：</b></p><ul class="pts">${q.options.map(o=>`<li class="${o.id===q.correct?'h':'w'}">${esc(o.text)}${o.why?' —— '+esc(o.why):''}</li>`).join('')}</ul>`:'';
-  return `<details class="ref" ${q.kind==='quiz'?'':'open'}><summary>参考答案</summary><p>${Gloss.link(esc(q.answer))}</p>${opt}<p class="hint">必须说到：${q.must.map(esc).join('；')}</p>${q.bonus&&q.bonus.length?`<p class="hint">加分：${q.bonus.map(esc).join('；')}</p>`:''}</details>`;
+  const opt=q.options&&q.kind==='pick'?`<p><b>各选项：</b></p><ul class="pts">${q.options.map(o=>`<li class="${o.id===q.correct?'h':'w'}">${Gloss.link(esc(o.text)+(o.why?' —— '+esc(o.why):''))}</li>`).join('')}</ul>`:'';
+  return `<details class="ref" ${q.kind==='quiz'?'':'open'}><summary>参考答案</summary><p>${Gloss.link(esc(q.answer))}</p>${Primer.talk(q.id)}${opt}<p class="hint">必须说到：${q.must.map(esc).join('；')}</p>${q.bonus&&q.bonus.length?`<p class="hint">加分：${q.bonus.map(esc).join('；')}</p>`:''}</details>`;
 }
 function selfCheck(q,it){
   sprite($('boss-play'),'think');

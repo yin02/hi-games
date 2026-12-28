@@ -1,0 +1,89 @@
+{
+ "nete-01": {
+  "zh": [
+   [
+    "① 先看数据长什么样",
+    [
+     "我先不选协议，先看这份数据：一个爱心只有几十字节，量很大，丢几个没人发现，但晚 3 秒才飘出来就没意义了。所以要求是：可以丢，不能晚。",
+     "观众一半在 App，一半在浏览器，两边能用的协议不一样，这会决定方案。"
+    ]
+   ],
+   [
+    "② 算一下，发现真正的难点是扇出",
+    [
+     "假设峰值每秒 30 万个爱心、100 万人在看。逐条转发给每个人 = 30 万 × 100 万 = 每秒 3,000 亿条，用什么协议都做不到。",
+     "所以第一步一定是聚合：服务端每秒数一次「这一秒有多少个爱心、多少个笑脸」，每人每秒只收 1 条汇总。每秒 3,000 亿条降到 100 万条，按每条 100 字节算约 100 MB/s，分到十几台推送机就能扛。"
+    ]
+   ],
+   [
+    "③ 从原理讲 TCP 和 UDP",
+    [
+     "TCP 保证不丢、按顺序。做法是给每个字节编号，收到要确认，没确认就重传。",
+     "代价是：中间丢了一个包，后面的包就算到了，也要压在系统缓冲区里等它补上，这叫队头阻塞。补一次至少多等一个来回，跨地区约 100 毫秒，网络差时更久。为了一个过期的爱心，把新的爱心全卡住，不划算。",
+     "UDP 不建连接、不确认、不重传，头部 8 字节（TCP 至少 20 字节）。丢了就丢了，下一个照样马上到，正好符合「可以丢，不能晚」。"
+    ]
+   ],
+   [
+    "④ 定方案",
+    [
+     "App：点击先在手机上攒 200 毫秒，合成一个 UDP 包发出去（「这个人点了 5 下」）；服务端的汇总也用 UDP 推回来。",
+     "浏览器：网页 JS 不能直接收发 UDP，所以上行用普通 HTTP 批量发，下行用 SSE 每秒推一条汇总。只需要往下推，SSE 比 WebSocket 简单，还会自动重连。",
+     "前端拿到「这一秒 5,000 个爱心」，不要一次全冒出来，在接下来的一秒里均匀飘几十个，看起来就是连续的。",
+     "登录、进直播间、送礼物仍然走 HTTPS，这些丢不起。"
+    ]
+   ],
+   [
+    "⑤ 为什么不选另外三个",
+    [
+     "每次点击一个 HTTP POST：请求头几百字节，数据才几十字节；而且逐条推给所有人，扇出直接爆掉。",
+     "WebRTC 点对点：几十万人互相连，很多人在路由器后面连不上，还得靠服务器中转。它适合几个人的视频通话。",
+     "全部走 WebSocket、保证不丢有序：能跑，而且只有一套代码。问题是为不需要的可靠性付了代价，逐条发也撑不住扇出。"
+    ]
+   ],
+   [
+    "⑥ 主动说代价",
+    [
+     "代价是两条路径要维护，浏览器会晚约 1 秒。有些公司网络会拦 UDP，App 连不通时要退回 SSE 那条路。",
+     "UDP 没有拥塞控制，也没有登录状态，所以客户端要限速，每个包带短期令牌。",
+     "如果团队小，我会先让两端都走「聚合 + SSE」上线，因为聚合已经解决了大头；量出 App 在弱网下确实卡，再给 App 加 UDP。"
+    ]
+   ]
+  ],
+  "en": [
+   "Before I pick a protocol, let me look at the data. A heart is tiny, there are a lot of them, and losing a few is fine, but a late heart is useless.",
+   "So the requirement is: it can be lost, but it can't be late.",
+   "Let me do a quick estimate. Say we have 300 thousand reactions per second and one million viewers.",
+   "If we forward every reaction to every viewer, that's 300 billion messages per second. No protocol can save us there.",
+   "So the first decision is to aggregate. Every second, the server counts the hearts and sends each viewer one small summary.",
+   "Now it's one million messages per second, or about 100 megabytes per second, which a dozen or so push servers can handle.",
+   "Next, the transport. TCP guarantees delivery and order. If one packet is lost, everything behind it has to wait for the resend.",
+   "That's head-of-line blocking. We would be holding back fresh hearts just to recover an old one.",
+   "UDP has no connection, no acknowledgements, and no resends. If a packet is lost, the next one still arrives on time. That fits this data well.",
+   "So on the mobile app, I'd batch taps for about 200 milliseconds and send them in one UDP packet. The summary comes back over UDP too.",
+   "Browsers can't open a raw UDP socket, so on the web I'd send taps in small HTTP batches, and push the summary once per second with server-sent events.",
+   "The client then spreads the hearts over the next second, so the animation still looks smooth.",
+   "I wouldn't use WebRTC peer-to-peer here. It works for small video calls, not for hundreds of thousands of viewers.",
+   "WebSocket everywhere would work, and it's one code path, but we'd pay for ordering and reliability that we don't need.",
+   "The trade-off is two delivery paths, and web users see hearts about one second later. Some networks block UDP, so the app also needs to fall back to the web path.",
+   "If the team is small, I'd ship aggregation with server-sent events for everyone first, and add UDP only if we measure real lag on mobile."
+  ],
+  "follow": [
+   [
+    "评论也能走 UDP 吗？",
+    "不行。评论丢了用户会发现，顺序乱了也看不懂。评论发送走 HTTPS，存库后再用 SSE 或 WebSocket 推，断线后按最后一条的编号补拉。"
+   ],
+   [
+    "聚合的那台机器挂了怎么办？",
+    "爱心丢一两秒没关系，换一台接着数就行，不用做复制。但总点赞数要准的话，另走一条可靠的路：把点击批量写进 Kafka，再慢慢累加。"
+   ],
+   [
+    "一场直播太热，一台聚合不过来？",
+    "先在各台接入机上各自数一遍，每秒把小计交给汇总机。30 万次点击变成几十个小计，一台就够。"
+   ],
+   [
+    "HTTP/3 不是也跑在 UDP 上吗？",
+    "对，它底下的 QUIC 用 UDP，但自己做了重传，每条流内部仍然不丢、有序；好处是一条流丢包不会卡住别的流。所以用 HTTP/3 不等于拿到了「可以丢」的 UDP。新的 WebTransport 能在浏览器里发可丢的数据包，但要考虑浏览器支持，仍要留 SSE 兜底。"
+   ]
+  ]
+ }
+}

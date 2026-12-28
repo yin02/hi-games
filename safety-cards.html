@@ -116,7 +116,8 @@ h1{font-size:clamp(26px,4vw,36px);margin:6px 0 4px}
 <p class="keys"><kbd>空格</kbd> 翻面 · <kbd>1</kbd> 不会 · <kbd>2</kbd> 会了 · <kbd>←</kbd><kbd>→</kbd> 换卡 · 手机上左右滑动换卡</p>
 </div>
 
-<script src="glossary.js"></script>
+<script src="say.js?v=1"></script>
+<script src="glossary.js?v=3"></script>
 <script>
 (()=>{
 const $=id=>document.getElementById(id);
@@ -173,7 +174,7 @@ function draw(){
   const mark=mk==='ok'?'<span class="mark st-ok">✓ 会了</span>':mk==='no'?'<span class="mark st-no">✗ 不会</span>':'';
   if(deck==='t'){
     el.innerHTML=`<div class="meta"><span class="tag st">术语</span><span>在 AI 安全线里出现 ${c.hits} 次</span>${mark}</div>
-      <div class="term"><div class="big">${esc(c.t)}</div>${flipped?`${c.full&&c.full!==c.t?`<div class="full">${esc(c.full)}</div>`:''}${c.zh?`<div class="zh">${esc(c.zh)}</div>`:''}${c.say?`<div class="say">🔊 ${esc(c.say)}</div>`:''}<div class="plain">${esc(c.plain)}</div>`:'<p class="hint">它是什么、怎么读、白话怎么说？点一下翻面</p>'}</div>`;
+      <div class="term"><div class="big">${esc(c.t)}</div>${flipped?`${c.full&&c.full!==c.t?`<div class="full">${esc(c.full)}</div>`:''}${c.zh?`<div class="zh">${esc(c.zh)}</div>`:''}${c.say?Say.line(c.au,c.say,'say'):''}<div class="plain">${esc(c.plain)}</div>`:'<p class="hint">它是什么、怎么读、白话怎么说？点一下翻面</p>'}</div>`;
     return;
   }
   const s=D.stations[c.s-1];

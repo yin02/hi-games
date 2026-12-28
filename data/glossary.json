@@ -7,7 +7,8 @@
   "full": "Service Level Agreement",
   "zh": "服务等级协议",
   "say": "读字母 S-L-A（艾丝-艾欧-诶）",
-  "plain": "事先承诺的指标，比如「每天 9 点前跑完」「99.9% 可用」。游戏里指作业必须在几小时内跑完。"
+  "plain": "事先承诺的指标，比如「每天 9 点前跑完」「99.9% 可用」。游戏里指作业必须在几小时内跑完。",
+  "au": "SLA. Service Level Agreement."
  },
  {
   "t": "CRM",
@@ -17,7 +18,8 @@
   "full": "Customer Relationship Management",
   "zh": "客户关系管理系统",
   "say": "读字母 C-R-M",
-  "plain": "销售用来管客户、线索、邮件、会议的系统；这里的事件就是 CRM 里的客户活动。"
+  "plain": "销售用来管客户、线索、邮件、会议的系统；这里的事件就是 CRM 里的客户活动。",
+  "au": "CRM. Customer Relationship Management."
  },
  {
   "t": "API",
@@ -27,7 +29,8 @@
   "full": "Application Programming Interface",
   "zh": "程序接口",
   "say": "读字母 A-P-I",
-  "plain": "别的服务给你调用的接口；外部 API 通常有限流。"
+  "plain": "别的服务给你调用的接口；外部 API 通常有限流。",
+  "au": "API. Application Programming Interface."
  },
  {
   "t": "SLO",
@@ -37,7 +40,8 @@
   "full": "Service Level Objective",
   "zh": "服务等级目标",
   "say": "读字母 S-L-O",
-  "plain": "团队内部给自己定的目标（比 SLA 更严），比如 p95 ≤ 150 ms。"
+  "plain": "团队内部给自己定的目标（比 SLA 更严），比如 p95 ≤ 150 ms。",
+  "au": "SLO. Service Level Objective."
  },
  {
   "t": "QPS",
@@ -47,7 +51,8 @@
   "full": "Queries Per Second",
   "zh": "每秒请求数",
   "say": "读字母 Q-P-S",
-  "plain": "每秒来多少个请求。推理 6,000 QPS = 每秒 6,000 次预测请求。"
+  "plain": "每秒来多少个请求。推理 6,000 QPS = 每秒 6,000 次预测请求。",
+  "au": "QPS. Queries Per Second."
  },
  {
   "t": "p95",
@@ -58,7 +63,8 @@
   "full": "95th percentile",
   "zh": "第 95 百分位",
   "say": "读 \"P ninety-five\"（P 九十五）",
-  "plain": "把所有请求的耗时从快到慢排，第 95% 那个的耗时。p95 = 141 ms 表示 95% 的请求在 141 ms 内完成。p99 同理。"
+  "plain": "把所有请求的耗时从快到慢排，第 95% 那个的耗时。p95 = 141 ms 表示 95% 的请求在 141 ms 内完成。p99 同理。",
+  "au": "p95. Ninety-fifth percentile."
  },
  {
   "t": "p99",
@@ -69,7 +75,8 @@
   "full": "99th percentile",
   "zh": "第 99 百分位",
   "say": "读 \"P ninety-nine\"",
-  "plain": "99% 的请求都在这个耗时以内，看的是最慢那 1% 的尾巴。"
+  "plain": "99% 的请求都在这个耗时以内，看的是最慢那 1% 的尾巴。",
+  "au": "p99. Ninety-ninth percentile."
  },
  {
   "t": "TB",
@@ -79,7 +86,8 @@
   "full": "Terabyte",
   "zh": "太字节",
   "say": "读 \"tera-byte\"（泰拉拜特），口语常说 \"T\"",
-  "plain": "1 TB = 1,000 GB = 100 万 MB。10 TB 按 100 MB/s 单核读要约 28 核时。"
+  "plain": "1 TB = 1,000 GB = 100 万 MB。10 TB 按 100 MB/s 单核读要约 28 核时。",
+  "au": "TB. Terabyte."
  },
  {
   "t": "MB/s",
@@ -89,7 +97,8 @@
   "full": "Megabytes per second",
   "zh": "每秒兆字节",
   "say": "读 \"megabytes per second\"",
-  "plain": "吞吐量单位。2.3 MB/s ≈ 每秒 1,157 条 2 KB 的事件。"
+  "plain": "吞吐量单位。2.3 MB/s ≈ 每秒 1,157 条 2 KB 的事件。",
+  "au": "MB/s. Megabytes per second."
  },
  {
   "t": "吞吐",
@@ -100,7 +109,8 @@
   "full": "Throughput",
   "zh": "吞吐量",
   "say": "throughput 读 THROO-put（嗖-普特）",
-  "plain": "单位时间能处理多少数据或请求，比如每核每秒 1,000 条。"
+  "plain": "单位时间能处理多少数据或请求，比如每核每秒 1,000 条。",
+  "au": "Throughput. Throughput."
  },
  {
   "t": "延迟",
@@ -111,7 +121,8 @@
   "full": "Latency",
   "zh": "延迟",
   "say": "latency 读 LAY-ten-see（雷-腾-西）",
-  "plain": "一个请求从发出到拿到结果花的时间；数据管道里也指数据从产生到能查到的时间。"
+  "plain": "一个请求从发出到拿到结果花的时间；数据管道里也指数据从产生到能查到的时间。",
+  "au": "Latency. Latency."
  },
  {
   "t": "新鲜度",
@@ -122,7 +133,8 @@
   "full": "Freshness",
   "zh": "数据新鲜度",
   "say": "freshness 读 FRESH-ness",
-  "plain": "特征 / 数据最晚多久能反映最新事件。15 分钟 → 90 秒就是新鲜度变好了。"
+  "plain": "特征 / 数据最晚多久能反映最新事件。15 分钟 → 90 秒就是新鲜度变好了。",
+  "au": "Freshness. Freshness."
  },
  {
   "t": "核时",
@@ -132,7 +144,8 @@
   "full": "Core-hour",
   "zh": "核·小时",
   "say": "core-hour 读 \"core hour\"",
-  "plain": "一个 CPU 核跑一小时的工作量。6 核时 ÷ 32 核 ≈ 11 分钟（再除并行效率）。"
+  "plain": "一个 CPU 核跑一小时的工作量。6 核时 ÷ 32 核 ≈ 11 分钟（再除并行效率）。",
+  "au": "Core-hour. Core-hour."
  },
  {
   "t": "回填",
@@ -144,7 +157,8 @@
   "full": "Backfill",
   "zh": "历史补算",
   "say": "backfill 读 BACK-fill（拜克-菲尔）",
-  "plain": "逻辑改了或数据坏了，把过去一段时间的结果重新算一遍、写回去。"
+  "plain": "逻辑改了或数据坏了，把过去一段时间的结果重新算一遍、写回去。",
+  "au": "Backfill. Backfill."
  },
  {
   "t": "retention",
@@ -154,7 +168,8 @@
   "full": "Retention",
   "zh": "保留期",
   "say": "读 ri-TEN-shun（瑞-坦-兴）",
-  "plain": "数据保留多久就被删。Kafka retention 7 天 = 7 天前的消息已经没了。"
+  "plain": "数据保留多久就被删。Kafka retention 7 天 = 7 天前的消息已经没了。",
+  "au": "Retention. Retention."
  },
  {
   "t": "Parquet",
@@ -164,7 +179,8 @@
   "full": "Apache Parquet",
   "zh": "列式存储文件格式",
   "say": "读 par-KAY（帕-凯），结尾 t 不发音",
-  "plain": "按列存的文件：只读要的列、自带压缩和统计信息，大数据最常用的格式。"
+  "plain": "按列存的文件：只读要的列、自带压缩和统计信息，大数据最常用的格式。",
+  "au": "Parquet. Apache Parquet."
  },
  {
   "t": "列裁剪",
@@ -174,7 +190,8 @@
   "full": "Column pruning",
   "zh": "只读需要的列",
   "say": "pruning 读 PROO-ning（普鲁宁）",
-  "plain": "Parquet 按列存，查询只用 3 列就只读这 3 列的字节，常常少读 70–90%。"
+  "plain": "Parquet 按列存，查询只用 3 列就只读这 3 列的字节，常常少读 70–90%。",
+  "au": "Column pruning. Column pruning."
  },
  {
   "t": "分区裁剪",
@@ -184,7 +201,8 @@
   "full": "Partition pruning",
   "zh": "只读需要的分区",
   "say": "读 par-TI-shun PROO-ning",
-  "plain": "表按日期分目录存，WHERE dt BETWEEN … 只读这几天的目录。"
+  "plain": "表按日期分目录存，WHERE dt BETWEEN … 只读这几天的目录。",
+  "au": "Partition pruning. Partition pruning."
  },
  {
   "t": "Iceberg",
@@ -194,7 +212,8 @@
   "full": "Apache Iceberg",
   "zh": "数据湖表格式",
   "say": "读 ICE-berg（爱斯-伯格）",
-  "plain": "在 S3/GCS 上的一堆 Parquet 文件之上加一层元数据，让它像数据库表一样能原子提交、MERGE、回滚。"
+  "plain": "在 S3/GCS 上的一堆 Parquet 文件之上加一层元数据，让它像数据库表一样能原子提交、MERGE、回滚。",
+  "au": "Iceberg. Apache Iceberg."
  },
  {
   "t": "BigQuery",
@@ -204,7 +223,8 @@
   "full": "Google BigQuery",
   "zh": "谷歌的数据仓库",
   "say": "读 big-KWEER-ee（比格-奎瑞）",
-  "plain": "Google 的托管数据仓库，按扫描字节收费；load job 导入免费。"
+  "plain": "Google 的托管数据仓库，按扫描字节收费；load job 导入免费。",
+  "au": "BigQuery. Google BigQuery."
  },
  {
   "t": "GCS",
@@ -214,7 +234,8 @@
   "full": "Google Cloud Storage",
   "zh": "谷歌对象存储",
   "say": "读字母 G-C-S",
-  "plain": "Google 的对象存储（类似 S3），放 Parquet 历史数据的地方。"
+  "plain": "Google 的对象存储（类似 S3），放 Parquet 历史数据的地方。",
+  "au": "GCS. Google Cloud Storage."
  },
  {
   "t": "S3",
@@ -224,7 +245,8 @@
   "full": "Amazon Simple Storage Service",
   "zh": "亚马逊对象存储",
   "say": "读 \"S three\"（艾斯-三）",
-  "plain": "AWS 的对象存储，按请求次数和容量收费；小文件多了 GET 费用也会涨。"
+  "plain": "AWS 的对象存储，按请求次数和容量收费；小文件多了 GET 费用也会涨。",
+  "au": "S3. Amazon Simple Storage Service."
  },
  {
   "t": "Postgres",
@@ -235,7 +257,8 @@
   "full": "PostgreSQL",
   "zh": "开源关系型数据库",
   "say": "读 POST-gres（泡斯特-格瑞斯），全称 post-gres-Q-L",
-  "plain": "最常用的开源关系型数据库之一，线上业务库。"
+  "plain": "最常用的开源关系型数据库之一，线上业务库。",
+  "au": "Postgres. PostgreSQL."
  },
  {
   "t": "Bigtable",
@@ -245,7 +268,8 @@
   "full": "Google Cloud Bigtable",
   "zh": "谷歌宽列存储",
   "say": "读 BIG-table",
-  "plain": "按行 key 毫秒级读写的 NoSQL 库，常拿来做在线特征库；按节点数收费，加节点要等它重新均衡。"
+  "plain": "按行 key 毫秒级读写的 NoSQL 库，常拿来做在线特征库；按节点数收费，加节点要等它重新均衡。",
+  "au": "Bigtable. Google Cloud Bigtable."
  },
  {
   "t": "Elasticsearch",
@@ -256,7 +280,8 @@
   "full": "Elasticsearch",
   "zh": "搜索引擎",
   "say": "读 ee-LAS-tik-search（伊-拉斯-提克-瑟奇），简称 ES 读字母 E-S",
-  "plain": "全文搜索 / 日志检索用的分布式搜索引擎，写入有上限，超了返回 429。"
+  "plain": "全文搜索 / 日志检索用的分布式搜索引擎，写入有上限，超了返回 429。",
+  "au": "Elasticsearch. Elasticsearch."
  },
  {
   "t": "小文件",
@@ -266,7 +291,8 @@
   "full": "Small files problem",
   "zh": "小文件问题",
   "say": "small files 读 \"small files\"",
-  "plain": "文件太多太小（几十 KB），每个都要打开、读元数据，开销远大于真正读数据。解法是 compaction。"
+  "plain": "文件太多太小（几十 KB），每个都要打开、读元数据，开销远大于真正读数据。解法是 compaction。",
+  "au": "Small files problem. Small files problem."
  },
  {
   "t": "compaction",
@@ -277,7 +303,8 @@
   "full": "Compaction",
   "zh": "合并小文件",
   "say": "读 kum-PAK-shun（肯-派克-兴）",
-  "plain": "定时把很多小文件合成 256–512 MB 的大文件，查询扫的文件数少几百倍。"
+  "plain": "定时把很多小文件合成 256–512 MB 的大文件，查询扫的文件数少几百倍。",
+  "au": "Compaction. Compaction."
  },
  {
   "t": "footer",
@@ -287,7 +314,8 @@
   "full": "Parquet footer",
   "zh": "Parquet 文件尾部元数据",
   "say": "读 FOOT-er（福特-儿）",
-  "plain": "Parquet 文件末尾存着列的位置和统计信息，打开文件要先读它。"
+  "plain": "Parquet 文件末尾存着列的位置和统计信息，打开文件要先读它。",
+  "au": "Footer. Parquet footer."
  },
  {
   "t": "WAL",
@@ -297,7 +325,8 @@
   "full": "Write-Ahead Log",
   "zh": "预写日志",
   "say": "读字母 W-A-L，或直接读成 \"wall\"",
-  "plain": "数据库先把每次改动写进日志再改数据；CDC 就是读这份日志拿到变更。"
+  "plain": "数据库先把每次改动写进日志再改数据；CDC 就是读这份日志拿到变更。",
+  "au": "WAL. Write-Ahead Log."
  },
  {
   "t": "upsert",
@@ -307,7 +336,8 @@
   "full": "Update + Insert",
   "zh": "有就更新、没有就插入",
   "say": "读 UP-sert（阿普-瑟特）",
-  "plain": "按主键写：存在就覆盖，不存在就新增。重复写同一条结果不变，所以幂等。"
+  "plain": "按主键写：存在就覆盖，不存在就新增。重复写同一条结果不变，所以幂等。",
+  "au": "Upsert. Update or insert."
  },
  {
   "t": "MERGE",
@@ -317,7 +347,8 @@
   "full": "MERGE INTO",
   "zh": "按主键合并写入",
   "say": "读 \"merge\"（墨奇）",
-  "plain": "SQL 语句：按主键把新数据和目标表对上，匹配的更新、没匹配的插入、标记删除的删除。"
+  "plain": "SQL 语句：按主键把新数据和目标表对上，匹配的更新、没匹配的插入、标记删除的删除。",
+  "au": "MERGE. MERGE INTO."
  },
  {
   "t": "Spark",
@@ -327,7 +358,8 @@
   "full": "Apache Spark",
   "zh": "分布式批处理引擎",
   "say": "读 \"spark\"（斯帕克）",
-  "plain": "把大作业拆成很多 task 分给集群里的核一起算。"
+  "plain": "把大作业拆成很多 task 分给集群里的核一起算。",
+  "au": "Spark. Apache Spark."
  },
  {
   "t": "Flink",
@@ -337,7 +369,8 @@
   "full": "Apache Flink",
   "zh": "流处理引擎",
   "say": "读 \"flink\"（弗林克）",
-  "plain": "常驻运行、一条条消费 Kafka 的流处理引擎，靠 checkpoint 保证不丢不重。"
+  "plain": "常驻运行、一条条消费 Kafka 的流处理引擎，靠 checkpoint 保证不丢不重。",
+  "au": "Flink. Apache Flink."
  },
  {
   "t": "Beam",
@@ -348,7 +381,8 @@
   "full": "Apache Beam",
   "zh": "统一批流编程模型",
   "say": "读 \"beam\"（比姆）",
-  "plain": "一套代码既能写批处理也能写流处理，再交给 Dataflow / Flink / Spark 去跑。"
+  "plain": "一套代码既能写批处理也能写流处理，再交给 Dataflow / Flink / Spark 去跑。",
+  "au": "Beam. Apache Beam."
  },
  {
   "t": "Dataflow",
@@ -358,7 +392,8 @@
   "full": "Google Cloud Dataflow",
   "zh": "谷歌托管的 Beam 运行环境",
   "say": "读 DAY-ta-flow（得-塔-佛楼）",
-  "plain": "托管跑 Beam 作业：自动开 worker、自动重试失败的 bundle、能按积压自动扩缩容。"
+  "plain": "托管跑 Beam 作业：自动开 worker、自动重试失败的 bundle、能按积压自动扩缩容。",
+  "au": "Dataflow. Google Cloud Dataflow."
  },
  {
   "t": "Kafka",
@@ -368,7 +403,8 @@
   "full": "Apache Kafka",
   "zh": "分布式消息队列",
   "say": "读 KAHF-kuh（卡夫-卡，像作家卡夫卡）",
-  "plain": "生产者把事件写进 topic，消费者按分区读；消息保留一段时间（retention）后删掉。"
+  "plain": "生产者把事件写进 topic，消费者按分区读；消息保留一段时间（retention）后删掉。",
+  "au": "Kafka. Apache Kafka."
  },
  {
   "t": "topic",
@@ -378,7 +414,8 @@
   "full": "Kafka topic",
   "zh": "主题",
   "say": "读 TOP-ik（套皮克）",
-  "plain": "Kafka 里一类消息的名字，比如 crm-activity；一个 topic 分成很多分区。"
+  "plain": "Kafka 里一类消息的名字，比如 crm-activity；一个 topic 分成很多分区。",
+  "au": "Topic. Kafka topic."
  },
  {
   "t": "offset",
@@ -388,7 +425,8 @@
   "full": "Kafka offset",
   "zh": "消费位置",
   "say": "读 OFF-set（奥夫-赛特）",
-  "plain": "每个分区里消息的序号；消费者记住读到哪个 offset，挂了从那里接着读。"
+  "plain": "每个分区里消息的序号；消费者记住读到哪个 offset，挂了从那里接着读。",
+  "au": "Offset. Kafka offset."
  },
  {
   "t": "executor",
@@ -398,7 +436,8 @@
   "full": "Spark executor",
   "zh": "执行进程",
   "say": "读 ig-ZEK-yoo-ter（伊格-zei-丘-特）",
-  "plain": "Spark 在每台 worker 上起的进程，里面跑 task；内存不够就 OOM。"
+  "plain": "Spark 在每台 worker 上起的进程，里面跑 task；内存不够就 OOM。",
+  "au": "Executor. Spark executor."
  },
  {
   "t": "driver",
@@ -408,7 +447,8 @@
   "full": "Spark driver",
   "zh": "驱动进程",
   "say": "读 DRY-ver（拽-沃）",
-  "plain": "Spark 的总指挥：列文件、切 task、收结果。文件太多时它先 OOM。"
+  "plain": "Spark 的总指挥：列文件、切 task、收结果。文件太多时它先 OOM。",
+  "au": "Driver. Spark driver."
  },
  {
   "t": "task",
@@ -418,7 +458,8 @@
   "full": "Task",
   "zh": "任务（最小执行单元）",
   "say": "读 \"task\"（塔斯克）",
-  "plain": "Spark 把一个阶段切成很多 task，每个核同时跑一个。"
+  "plain": "Spark 把一个阶段切成很多 task，每个核同时跑一个。",
+  "au": "Task. Task."
  },
  {
   "t": "worker",
@@ -428,7 +469,8 @@
   "full": "Worker",
   "zh": "工作节点",
   "say": "读 WUR-ker（沃-克）",
-  "plain": "真正干活的机器；Dataflow 的 worker 数就是开几台机器。"
+  "plain": "真正干活的机器；Dataflow 的 worker 数就是开几台机器。",
+  "au": "Worker. Worker."
  },
  {
   "t": "UDF",
@@ -438,7 +480,8 @@
   "full": "User-Defined Function",
   "zh": "用户自定义函数",
   "say": "读字母 U-D-F",
-  "plain": "自己写的 Python 函数；逐行调用很慢，pandas 向量化 UDF 一批批处理快 10 倍。"
+  "plain": "自己写的 Python 函数；逐行调用很慢，pandas 向量化 UDF 一批批处理快 10 倍。",
+  "au": "UDF. User-Defined Function."
  },
  {
   "t": "向量化",
@@ -448,7 +491,8 @@
   "full": "Vectorized",
   "zh": "一批批处理",
   "say": "vectorized 读 VEK-ter-ized（外克-特-赖兹德）",
-  "plain": "不是一行调一次函数，而是一次传一整批（Arrow 列式内存），省掉每行的调用开销。"
+  "plain": "不是一行调一次函数，而是一次传一整批（Arrow 列式内存），省掉每行的调用开销。",
+  "au": "Vectorized. Vectorized."
  },
  {
   "t": "Arrow",
@@ -458,7 +502,8 @@
   "full": "Apache Arrow",
   "zh": "列式内存格式",
   "say": "读 AIR-oh（艾-肉）",
-  "plain": "JVM 和 Python 之间一整批传数据用的内存格式，pandas UDF 靠它变快。"
+  "plain": "JVM 和 Python 之间一整批传数据用的内存格式，pandas UDF 靠它变快。",
+  "au": "Arrow. Apache Arrow."
  },
  {
   "t": "shuffle",
@@ -468,7 +513,8 @@
   "full": "Shuffle",
   "zh": "按 key 重新分发数据",
   "say": "读 SHUF-ul（沙-否）",
-  "plain": "为了 join / groupBy，把相同 key 的数据从各台机器挪到同一个 task，要过网络和磁盘，很贵。"
+  "plain": "为了 join / groupBy，把相同 key 的数据从各台机器挪到同一个 task，要过网络和磁盘，很贵。",
+  "au": "Shuffle. Shuffle."
  },
  {
   "t": "倾斜",
@@ -479,7 +525,8 @@
   "full": "Data skew",
   "zh": "数据倾斜",
   "say": "skew 读 \"skyoo\"（斯Q）",
-  "plain": "某个 key 的数据特别多（大客户、大国家），shuffle 后全压在一个 task 上，别的都跑完了它还在跑，甚至 OOM。"
+  "plain": "某个 key 的数据特别多（大客户、大国家），shuffle 后全压在一个 task 上，别的都跑完了它还在跑，甚至 OOM。",
+  "au": "Data skew. Data skew."
  },
  {
   "t": "热点",
@@ -491,7 +538,8 @@
   "full": "Hot key",
   "zh": "热 key",
   "say": "hot key 读 \"hot key\"",
-  "plain": "占比特别大的那个 key（比如占 8% 的企业客户），是倾斜的来源。"
+  "plain": "占比特别大的那个 key（比如占 8% 的企业客户），是倾斜的来源。",
+  "au": "Hot key. Hot key."
  },
  {
   "t": "加盐",
@@ -501,7 +549,8 @@
   "full": "Salting",
   "zh": "给 key 加随机后缀",
   "say": "salting 读 SALT-ing（嗽-听）",
-  "plain": "热 key 后面拼 0–31 的随机数，把一个大分区拆成 32 个小的，另一边复制 32 份去 join。"
+  "plain": "热 key 后面拼 0–31 的随机数，把一个大分区拆成 32 个小的，另一边复制 32 份去 join。",
+  "au": "Salting. Salting."
  },
  {
   "t": "AQE",
@@ -511,7 +560,8 @@
   "full": "Adaptive Query Execution",
   "zh": "自适应查询执行",
   "say": "读字母 A-Q-E",
-  "plain": "Spark 3 的功能：跑的时候看到某个 shuffle 分区特别大，自动把它切开（只管 join 倾斜）。"
+  "plain": "Spark 3 的功能：跑的时候看到某个 shuffle 分区特别大，自动把它切开（只管 join 倾斜）。",
+  "au": "AQE. Adaptive Query Execution."
  },
  {
   "t": "broadcast join",
@@ -523,7 +573,8 @@
   "full": "Broadcast hash join",
   "zh": "广播 join",
   "say": "broadcast 读 BRAWD-cast（布劳德-卡斯特）",
-  "plain": "小表整张复制到每台机器的内存里，大表不用 shuffle 直接 join；小表放不进内存会 OOM。"
+  "plain": "小表整张复制到每台机器的内存里，大表不用 shuffle 直接 join；小表放不进内存会 OOM。",
+  "au": "Broadcast join. Broadcast hash join."
  },
  {
   "t": "coalesce",
@@ -533,7 +584,8 @@
   "full": "coalesce()",
   "zh": "合并分区（不 shuffle）",
   "say": "读 koh-uh-LESS（扣-呃-莱斯）",
-  "plain": "把分区数减少但不 shuffle：前面整个阶段都会被挤在这么几个 task 上跑。"
+  "plain": "把分区数减少但不 shuffle：前面整个阶段都会被挤在这么几个 task 上跑。",
+  "au": "Coalesce. coalesce."
  },
  {
   "t": "repartition",
@@ -543,7 +595,8 @@
   "full": "repartition()",
   "zh": "重新分区（会 shuffle）",
   "say": "读 ree-par-TI-shun（瑞-帕-提-兴）",
-  "plain": "按指定列重新分发数据，多一次 shuffle，但能让输出文件又少又匀。"
+  "plain": "按指定列重新分发数据，多一次 shuffle，但能让输出文件又少又匀。",
+  "au": "Repartition. repartition."
  },
  {
   "t": "溢写",
@@ -554,7 +607,8 @@
   "full": "Spill",
   "zh": "内存不够写到磁盘",
   "say": "spill 读 \"spill\"（斯皮尔）",
-  "plain": "task 内存放不下时把中间数据写到本地盘再读回来；能撑一阵，但本地盘也会写满。"
+  "plain": "task 内存放不下时把中间数据写到本地盘再读回来；能撑一阵，但本地盘也会写满。",
+  "au": "Spill. Spill."
  },
  {
   "t": "OOM",
@@ -564,7 +618,8 @@
   "full": "Out Of Memory",
   "zh": "内存溢出",
   "say": "读字母 O-O-M（欧-欧-艾姆）",
-  "plain": "进程要的内存超过了上限被杀掉：常见于倾斜、广播大表、collect_list 一行太大、driver 列太多文件。"
+  "plain": "进程要的内存超过了上限被杀掉：常见于倾斜、广播大表、collect_list 一行太大、driver 列太多文件。",
+  "au": "OOM. Out Of Memory."
  },
  {
   "t": "collect_list",
@@ -574,7 +629,8 @@
   "full": "collect_list()",
   "zh": "把一组值收成一个数组",
   "say": "读 \"collect list\"",
-  "plain": "把同一个 key 的所有值拼成一行里的数组；一个人 5,000 万条时这一行就超过 Spark 单行约 2 GB 的上限。"
+  "plain": "把同一个 key 的所有值拼成一行里的数组；一个人 5,000 万条时这一行就超过 Spark 单行约 2 GB 的上限。",
+  "au": "Collect list. Collect list."
  },
  {
   "t": "Window",
@@ -586,7 +642,8 @@
   "full": "Window function",
   "zh": "窗口函数",
   "say": "读 WIN-doh（温-都）",
-  "plain": "在一组行里按顺序算 lag、row_number 等；不写 partitionBy 时全部数据会挤进一个 task。"
+  "plain": "在一组行里按顺序算 lag、row_number 等；不写 partitionBy 时全部数据会挤进一个 task。",
+  "au": "Window. Window function."
  },
  {
   "t": "spot",
@@ -596,7 +653,8 @@
   "full": "Spot / preemptible VM",
   "zh": "可抢占实例",
   "say": "读 \"spot\"（斯波特）",
-  "plain": "便宜 60–90% 的机器，但云厂商随时可以收回；作业要能被打断后接着跑。"
+  "plain": "便宜 60–90% 的机器，但云厂商随时可以收回；作业要能被打断后接着跑。",
+  "au": "Spot. Spot."
  },
  {
   "t": "checkpoint",
@@ -606,7 +664,8 @@
   "full": "Checkpoint",
   "zh": "检查点",
   "say": "读 CHECK-point（切克-泡因特）",
-  "plain": "流作业定期把状态和读到的 offset 存下来；挂了从上一个 checkpoint 接着跑，不丢不重。"
+  "plain": "流作业定期把状态和读到的 offset 存下来；挂了从上一个 checkpoint 接着跑，不丢不重。",
+  "au": "Checkpoint. Checkpoint."
  },
  {
   "t": "exactly-once",
@@ -616,7 +675,8 @@
   "full": "Exactly-once",
   "zh": "恰好一次",
   "say": "读 EG-zakt-lee wunce（伊格-ZAKT-里 万斯）",
-  "plain": "每条数据对结果只生效一次，不丢也不重。通常靠 checkpoint + 两阶段提交 / 幂等写实现。"
+  "plain": "每条数据对结果只生效一次，不丢也不重。通常靠 checkpoint + 两阶段提交 / 幂等写实现。",
+  "au": "Exactly-once. Exactly-once."
  },
  {
   "t": "at-least-once",
@@ -626,7 +686,8 @@
   "full": "At-least-once",
   "zh": "至少一次",
   "say": "读 \"at least once\"",
-  "plain": "保证不丢，但重试时可能重复；所以下游要去重或幂等。"
+  "plain": "保证不丢，但重试时可能重复；所以下游要去重或幂等。",
+  "au": "At-least-once. At-least-once."
  },
  {
   "t": "幂等",
@@ -637,7 +698,8 @@
   "full": "Idempotent",
   "zh": "重复做结果不变",
   "say": "idempotent 读 eye-dem-POH-tent（爱-dem-剖-ten特）",
-  "plain": "同一个操作做一次和做十次结果一样：比如按主键覆盖写，重跑不会多出重复数据。"
+  "plain": "同一个操作做一次和做十次结果一样：比如按主键覆盖写，重跑不会多出重复数据。",
+  "au": "Idempotent. Idempotent."
  },
  {
   "t": "去重",
@@ -647,7 +709,8 @@
   "full": "Deduplication",
   "zh": "去掉重复",
   "say": "deduplication 读 dee-dyoo-pli-KAY-shun",
-  "plain": "按唯一 ID（event_id）记住见过的事件，第二次出现就丢掉。"
+  "plain": "按唯一 ID（event_id）记住见过的事件，第二次出现就丢掉。",
+  "au": "Deduplication. Deduplication."
  },
  {
   "t": "CDC",
@@ -657,7 +720,8 @@
   "full": "Change Data Capture",
   "zh": "变更数据捕获",
   "say": "读字母 C-D-C",
-  "plain": "读数据库的 WAL，把每一行的新增、更新、删除变成事件流，只同步变化的部分。"
+  "plain": "读数据库的 WAL，把每一行的新增、更新、删除变成事件流，只同步变化的部分。",
+  "au": "CDC. Change Data Capture."
  },
  {
   "t": "Debezium",
@@ -667,7 +731,8 @@
   "full": "Debezium",
   "zh": "开源 CDC 工具",
   "say": "读 dih-BEE-zee-um（迪-比-zi-呃姆）",
-  "plain": "读 Postgres / MySQL 日志、把变更写进 Kafka 的开源 CDC 工具。"
+  "plain": "读 Postgres / MySQL 日志、把变更写进 Kafka 的开源 CDC 工具。",
+  "au": "Debezium. Debezium."
  },
  {
   "t": "watermark",
@@ -678,7 +743,8 @@
   "full": "Watermark",
   "zh": "水位线",
   "say": "读 WAW-ter-mark（沃-特-马克）",
-  "plain": "流处理里「这个时间点之前的数据应该都到齐了」的估计，用来决定窗口什么时候关。"
+  "plain": "流处理里「这个时间点之前的数据应该都到齐了」的估计，用来决定窗口什么时候关。",
+  "au": "Watermark. Watermark."
  },
  {
   "t": "窗口",
@@ -688,7 +754,8 @@
   "full": "Window (streaming)",
   "zh": "流处理窗口",
   "say": "window 读 WIN-doh",
-  "plain": "把无限的流按时间切成一段段（比如 1 分钟），每段结束时输出一次结果。"
+  "plain": "把无限的流按时间切成一段段（比如 1 分钟），每段结束时输出一次结果。",
+  "au": "Window. Window."
  },
  {
   "t": "侧输入",
@@ -699,7 +766,8 @@
   "full": "Side input",
   "zh": "侧输入",
   "say": "side input 读 \"side input\"",
-  "plain": "Beam 里把一份较小的表（账号表）定期加载到每个 worker 内存，处理每条事件时直接查，不用调外部服务。"
+  "plain": "Beam 里把一份较小的表（账号表）定期加载到每个 worker 内存，处理每条事件时直接查，不用调外部服务。",
+  "au": "Side input. Side input."
  },
  {
   "t": "DoFn",
@@ -709,7 +777,8 @@
   "full": "Do Function",
   "zh": "Beam 的处理函数",
   "say": "读 \"do-fun\"（嘟-fun）",
-  "plain": "Beam 里对每个元素执行的函数；有状态 DoFn 可以按 key 记住东西（比如见过的 event_id）。"
+  "plain": "Beam 里对每个元素执行的函数；有状态 DoFn 可以按 key 记住东西（比如见过的 event_id）。",
+  "au": "DoFn. Do Function."
  },
  {
   "t": "GroupByKey",
@@ -719,7 +788,8 @@
   "full": "GroupByKey",
   "zh": "按 key 分组",
   "say": "读 \"group by key\"",
-  "plain": "Beam 把同一个 key 的所有值收到一起再处理；热 key 的值会全落到一个 worker 上。"
+  "plain": "Beam 把同一个 key 的所有值收到一起再处理；热 key 的值会全落到一个 worker 上。",
+  "au": "Group by key. Group by key."
  },
  {
   "t": "Combine.perKey",
@@ -730,7 +800,8 @@
   "full": "Combine.perKey",
   "zh": "按 key 可合并聚合",
   "say": "读 \"combine per key\"",
-  "plain": "计数、求和这类能拆开算的聚合：每个 worker 先局部合并，再 shuffle 小结果，没有热 key 问题。"
+  "plain": "计数、求和这类能拆开算的聚合：每个 worker 先局部合并，再 shuffle 小结果，没有热 key 问题。",
+  "au": "Combine per key. Combine per key."
  },
  {
   "t": "bundle",
@@ -740,7 +811,8 @@
   "full": "Bundle",
   "zh": "一小批数据",
   "say": "读 BUN-dul（般-都）",
-  "plain": "Dataflow 处理和重试的最小单位；worker 挂了只重试它手上的 bundle，不用整个作业重跑。"
+  "plain": "Dataflow 处理和重试的最小单位；worker 挂了只重试它手上的 bundle，不用整个作业重跑。",
+  "au": "Bundle. Bundle."
  },
  {
   "t": "enrichment",
@@ -750,7 +822,8 @@
   "full": "Enrichment",
   "zh": "补充信息",
   "say": "读 in-RICH-ment（因-瑞奇-门特）",
-  "plain": "给事件补上它本身没有的字段，比如按账号 ID 补上行业、规模。"
+  "plain": "给事件补上它本身没有的字段，比如按账号 ID 补上行业、规模。",
+  "au": "Enrichment. Enrichment."
  },
  {
   "t": "限流",
@@ -761,7 +834,8 @@
   "full": "Rate limit",
   "zh": "速率限制",
   "say": "rate limit 读 \"rate limit\"",
-  "plain": "服务方规定每秒最多调几次（比如 1,000 次/秒），超了直接拒绝（429）。"
+  "plain": "服务方规定每秒最多调几次（比如 1,000 次/秒），超了直接拒绝（429）。",
+  "au": "Rate limit. Rate limit."
  },
  {
   "t": "429",
@@ -771,7 +845,8 @@
   "full": "HTTP 429 Too Many Requests",
   "zh": "请求太多",
   "say": "读 \"four-two-nine\"",
-  "plain": "对方说「你调得太快了」：被限流或写入超出容量时返回的状态码。"
+  "plain": "对方说「你调得太快了」：被限流或写入超出容量时返回的状态码。",
+  "au": "429. Too Many Requests."
  },
  {
   "t": "自动扩缩容",
@@ -782,7 +857,8 @@
   "full": "Autoscaling",
   "zh": "自动加减机器",
   "say": "autoscaling 读 AW-toh-skay-ling",
-  "plain": "按负载（比如积压量）自动加 worker、空闲时减掉。"
+  "plain": "按负载（比如积压量）自动加 worker、空闲时减掉。",
+  "au": "Autoscaling. Autoscaling."
  },
  {
   "t": "特征库",
@@ -794,7 +870,8 @@
   "full": "Feature Store",
   "zh": "特征存储",
   "say": "feature store 读 FEE-cher store（菲-彻 斯多）",
-  "plain": "统一存模型特征的地方：在线库给推理毫秒级读，离线库给训练读历史值，两边是同一份逻辑算出来的。"
+  "plain": "统一存模型特征的地方：在线库给推理毫秒级读，离线库给训练读历史值，两边是同一份逻辑算出来的。",
+  "au": "Feature Store. Feature Store."
  },
  {
   "t": "在线库",
@@ -804,7 +881,8 @@
   "full": "Online store",
   "zh": "在线特征库",
   "say": "online store 读 \"online store\"",
-  "plain": "给线上推理读的低延迟库（Bigtable、Redis 之类），只存每个实体的最新值。"
+  "plain": "给线上推理读的低延迟库（Bigtable、Redis 之类），只存每个实体的最新值。",
+  "au": "Online store. Online store."
  },
  {
   "t": "离线库",
@@ -814,7 +892,8 @@
   "full": "Offline store",
   "zh": "离线特征库",
   "say": "offline store 读 \"offline store\"",
-  "plain": "给训练用的历史特征（BigQuery 等），能按时间点回溯。"
+  "plain": "给训练用的历史特征（BigQuery 等），能按时间点回溯。",
+  "au": "Offline store. Offline store."
  },
  {
   "t": "training-serving skew",
@@ -824,7 +903,8 @@
   "full": "Training-serving skew",
   "zh": "训练 / 推理特征不一致",
   "say": "skew 读 \"skyoo\"",
-  "plain": "训练时和线上推理时的特征用了不同代码或不同时间点，模型线上效果变差、预测前后不一致。"
+  "plain": "训练时和线上推理时的特征用了不同代码或不同时间点，模型线上效果变差、预测前后不一致。",
+  "au": "Training-serving skew. Training-serving skew."
  },
  {
   "t": "推理",
@@ -835,7 +915,8 @@
   "full": "Inference",
   "zh": "模型推理",
   "say": "inference 读 IN-fer-ence（因-佛-任斯）",
-  "plain": "模型上线后拿实时特征算出预测结果；这里每秒 6,000 次。"
+  "plain": "模型上线后拿实时特征算出预测结果；这里每秒 6,000 次。",
+  "au": "Inference. Inference."
  },
  {
   "t": "load job",
@@ -845,7 +926,8 @@
   "full": "BigQuery load job",
   "zh": "批量导入任务",
   "say": "读 \"load job\"",
-  "plain": "把 GCS 上的文件整批导入 BigQuery，不收费；可以按分区覆盖（WRITE_TRUNCATE）。"
+  "plain": "把 GCS 上的文件整批导入 BigQuery，不收费；可以按分区覆盖（WRITE_TRUNCATE）。",
+  "au": "Load job. BigQuery load job."
  },
  {
   "t": "WRITE_TRUNCATE",
@@ -855,7 +937,8 @@
   "full": "WRITE_TRUNCATE",
   "zh": "覆盖写",
   "say": "读 \"write truncate\"（trun-KATE）",
-  "plain": "BigQuery 写入方式：先清空目标（表或分区）再写，重跑不会重复。"
+  "plain": "BigQuery 写入方式：先清空目标（表或分区）再写，重跑不会重复。",
+  "au": "Write truncate. Write truncate."
  },
  {
   "t": "refresh_interval",
@@ -865,7 +948,8 @@
   "full": "refresh_interval",
   "zh": "ES 刷新间隔",
   "say": "读 \"refresh interval\"",
-  "plain": "ES 多久把新写入的文档变成可搜索；导入期间设 -1 关掉，写入快很多。"
+  "plain": "ES 多久把新写入的文档变成可搜索；导入期间设 -1 关掉，写入快很多。",
+  "au": "Refresh interval. Refresh interval."
  },
  {
   "t": "副本",
@@ -877,7 +961,8 @@
   "full": "Replica",
   "zh": "副本",
   "say": "replica 读 REP-li-kuh（瑞-普里-卡）",
-  "plain": "同一份数据多存一份在别的机器上，防丢、分担读；导入时设 0 写得快，导完再改回来。"
+  "plain": "同一份数据多存一份在别的机器上，防丢、分担读；导入时设 0 写得快，导完再改回来。",
+  "au": "Replica. Replica."
  },
  {
   "t": "别名",
@@ -887,7 +972,8 @@
   "full": "Alias",
   "zh": "别名",
   "say": "alias 读 AY-lee-us（诶-里-呃斯）",
-  "plain": "ES 里指向某个索引的名字；新索引建好后把别名一下切过去，线上无感。"
+  "plain": "ES 里指向某个索引的名字；新索引建好后把别名一下切过去，线上无感。",
+  "au": "Alias. Alias."
  },
  {
   "t": "bulk",
@@ -897,7 +983,8 @@
   "full": "Bulk API",
   "zh": "批量写入",
   "say": "读 \"bulk\"（巴尔克）",
-  "plain": "一次请求写几千条文档，比一条条写快得多。"
+  "plain": "一次请求写几千条文档，比一条条写快得多。",
+  "au": "Bulk. Bulk API."
  },
  {
   "t": "分区",
@@ -907,7 +994,8 @@
   "full": "Partition",
   "zh": "分区",
   "say": "partition 读 par-TI-shun（帕-提-兴）",
-  "plain": "把数据按某一列切开：表按日期分目录，Kafka topic 按 key 分成几十个分区（并行度上限）。"
+  "plain": "把数据按某一列切开：表按日期分目录，Kafka topic 按 key 分成几十个分区（并行度上限）。",
+  "au": "Partition. Partition."
  },
  {
   "t": "并行度",
@@ -917,7 +1005,8 @@
   "full": "Parallelism",
   "zh": "并行度",
   "say": "parallelism 读 PAIR-uh-lel-izm",
-  "plain": "同时能有多少个任务一起跑；Kafka 消费的并行度上限 = 分区数。"
+  "plain": "同时能有多少个任务一起跑；Kafka 消费的并行度上限 = 分区数。",
+  "au": "Parallelism. Parallelism."
  },
  {
   "t": "积压",
@@ -927,7 +1016,8 @@
   "full": "Backlog / Consumer lag",
   "zh": "消费积压",
   "say": "lag 读 \"lag\"（莱格）",
-  "plain": "进来的比处理的快，没处理完的越堆越多，延迟一直涨。"
+  "plain": "进来的比处理的快，没处理完的越堆越多，延迟一直涨。",
+  "au": "Backlog. Backlog."
  },
  {
   "t": "反压",
@@ -938,7 +1028,8 @@
   "full": "Backpressure",
   "zh": "背压",
   "say": "backpressure 读 BACK-presh-er",
-  "plain": "下游处理不过来时让上游慢下来，而不是一直堆内存。"
+  "plain": "下游处理不过来时让上游慢下来，而不是一直堆内存。",
+  "au": "Backpressure. Backpressure."
  },
  {
   "t": "N+1",
@@ -948,7 +1039,8 @@
   "full": "N+1 query problem",
   "zh": "N+1 次查询",
   "say": "读 \"N plus one\"（N 加一）",
-  "plain": "先查 1 次拿到 N 个东西，再对每个东西各查 1 次：一共 N+1 次往返。延迟和次数成正比，改成批量读或缓存。"
+  "plain": "先查 1 次拿到 N 个东西，再对每个东西各查 1 次：一共 N+1 次往返。延迟和次数成正比，改成批量读或缓存。",
+  "au": "N+1. N+1 query problem."
  },
  {
   "t": "multi-get",
@@ -959,7 +1051,8 @@
   "full": "Multi-get / batch read",
   "zh": "一次批量读多个 key",
   "say": "读 \"multi get\"",
-  "plain": "一次请求读回好几行（比如 20 个候选的特征），省掉多次往返；但读的行数没变，库的负载不变。"
+  "plain": "一次请求读回好几行（比如 20 个候选的特征），省掉多次往返；但读的行数没变，库的负载不变。",
+  "au": "Multi-get. Multi-get."
  },
  {
   "t": "进程内缓存",
@@ -969,7 +1062,8 @@
   "full": "In-process cache",
   "zh": "放在服务自己内存里的缓存",
   "say": "in-process 读 in-PRAH-ses",
-  "plain": "数据直接放在服务进程的内存里，读一次不到 1 ms、不走网络；适合变化慢、体积小的数据（候选商品特征）。"
+  "plain": "数据直接放在服务进程的内存里，读一次不到 1 ms、不走网络；适合变化慢、体积小的数据（候选商品特征）。",
+  "au": "In-process cache. In-process cache."
  },
  {
   "t": "TTL",
@@ -979,7 +1073,8 @@
   "full": "Time To Live",
   "zh": "存活时间",
   "say": "读字母 T-T-L",
-  "plain": "缓存里的值放多久就过期。TTL 60 秒 = 最旧可能是 60 秒前的值。"
+  "plain": "缓存里的值放多久就过期。TTL 60 秒 = 最旧可能是 60 秒前的值。",
+  "au": "TTL. Time To Live."
  },
  {
   "t": "pod",
@@ -989,7 +1084,8 @@
   "full": "Kubernetes pod",
   "zh": "K8s 里最小的部署单元",
   "say": "读 \"pod\"（帕德）",
-  "plain": "一个服务的一个运行实例（几个核、几 G 内存）；QPS 上来就多开几个 pod。"
+  "plain": "一个服务的一个运行实例（几个核、几 G 内存）；QPS 上来就多开几个 pod。",
+  "au": "Pod. Kubernetes pod."
  },
  {
   "t": "HPA",
@@ -999,7 +1095,8 @@
   "full": "Horizontal Pod Autoscaler",
   "zh": "水平自动扩缩容",
   "say": "读字母 H-P-A",
-  "plain": "Kubernetes 按 CPU 等指标自动增减 pod 数量。"
+  "plain": "Kubernetes 按 CPU 等指标自动增减 pod 数量。",
+  "au": "HPA. Horizontal Pod Autoscaler."
  },
  {
   "t": "trace",
@@ -1010,7 +1107,8 @@
   "full": "Distributed trace",
   "zh": "调用链追踪",
   "say": "读 \"trace\"（崔斯）",
-  "plain": "一个请求经过的每一步（网关、读库、模型）各花了多少时间，画成一条条横条（瀑布图），用来找慢在哪。"
+  "plain": "一个请求经过的每一步（网关、读库、模型）各花了多少时间，画成一条条横条（瀑布图），用来找慢在哪。",
+  "au": "Trace. Distributed trace."
  },
  {
   "t": "排队",
@@ -1020,7 +1118,8 @@
   "full": "Queueing delay",
   "zh": "排队延迟",
   "say": "queueing 读 KYOO-ing（Q-应）",
-  "plain": "机器越忙，请求等着被处理的时间越长；负载过了 70–80% 后排队时间涨得很快。"
+  "plain": "机器越忙，请求等着被处理的时间越长；负载过了 70–80% 后排队时间涨得很快。",
+  "au": "Queueing delay. Queueing delay."
  },
  {
   "t": "point-in-time join",
@@ -1031,7 +1130,8 @@
   "full": "Point-in-time join",
   "zh": "按时间点拼特征",
   "say": "读 \"point in time join\"",
-  "plain": "拼训练集时，每条样本只取「样本发生那一刻之前」最新的特征值，不能用之后的值。"
+  "plain": "拼训练集时，每条样本只取「样本发生那一刻之前」最新的特征值，不能用之后的值。",
+  "au": "Point-in-time join. Point-in-time join."
  },
  {
   "t": "as-of join",
@@ -1043,7 +1143,8 @@
   "full": "As-of join",
   "zh": "取「截至某时刻」最后一条的 join",
   "say": "读 \"as of join\"（艾斯-奥夫）",
-  "plain": "对每条样本，在另一张按时间排序的表里找 ts ≤ 样本时间的最后一条记录拼上，就是 point-in-time join 的实现方式。"
+  "plain": "对每条样本，在另一张按时间排序的表里找 ts ≤ 样本时间的最后一条记录拼上，就是 point-in-time join 的实现方式。",
+  "au": "As-of join. As-of join."
  },
  {
   "t": "标签泄漏",
@@ -1054,7 +1155,8 @@
   "full": "Label leakage / data leakage",
   "zh": "特征偷看了答案",
   "say": "leakage 读 LEE-kij（利-基奇）",
-  "plain": "训练用的特征里含有「答案揭晓之后」才有的信息（比如点击后的计数），离线指标虚高，上线就掉。"
+  "plain": "训练用的特征里含有「答案揭晓之后」才有的信息（比如点击后的计数），离线指标虚高，上线就掉。",
+  "au": "Label leakage. Label leakage."
  },
  {
   "t": "AUC",
@@ -1064,7 +1166,8 @@
   "full": "Area Under the ROC Curve",
   "zh": "ROC 曲线下面积",
   "say": "读字母 A-U-C",
-  "plain": "衡量分类模型把正样本排在负样本前面的能力，0.5 是瞎猜、1 是完美。离线 AUC 虚高常常是泄漏。"
+  "plain": "衡量分类模型把正样本排在负样本前面的能力，0.5 是瞎猜、1 是完美。离线 AUC 虚高常常是泄漏。",
+  "au": "AUC. Area Under the ROC Curve."
  },
  {
   "t": "分桶",
@@ -1074,7 +1177,8 @@
   "full": "Bucketing",
   "zh": "按键分成若干桶",
   "say": "bucketing 读 BUCK-it-ing（巴-kit-应）",
-  "plain": "把数据按（客户, 日期）这样的组合键切成小份分别处理，让一个超大客户被拆到很多 task 上。"
+  "plain": "把数据按（客户, 日期）这样的组合键切成小份分别处理，让一个超大客户被拆到很多 task 上。",
+  "au": "Bucketing. Bucketing."
  },
  {
   "t": "分片 key",
@@ -1086,7 +1190,8 @@
   "full": "Key sharding / fanout",
   "zh": "把一个热 key 拆成多个",
   "say": "fanout 读 FAN-out（凡-奥特）",
-  "plain": "key 后面加 0–15 的分片号，各自累计，最后按原 key 合并；Beam 里 Combine 可以 withHotKeyFanout。"
+  "plain": "key 后面加 0–15 的分片号，各自累计，最后按原 key 合并；Beam 里 Combine 可以 withHotKeyFanout。",
+  "au": "Key sharding. Fan-out."
  },
  {
   "t": "EC2",
@@ -1097,7 +1202,8 @@
   "full": "Amazon Elastic Compute Cloud",
   "zh": "AWS 的云服务器",
   "say": "读 \"E-C-two\"（衣-西-兔）",
-  "plain": "按小时租的虚拟机。c6i.xlarge = 计算型（c）第 6 代 Intel（6i）、xlarge = 4 vCPU / 8 GiB，约 $0.17/小时。"
+  "plain": "按小时租的虚拟机。c6i.xlarge = 计算型（c）第 6 代 Intel（6i）、xlarge = 4 vCPU / 8 GiB，约 $0.17/小时。",
+  "au": "EC2. Amazon Elastic Compute Cloud."
  },
  {
   "t": "vCPU",
@@ -1107,7 +1213,8 @@
   "full": "Virtual CPU",
   "zh": "虚拟 CPU",
   "say": "读 \"V-C-P-U\"",
-  "plain": "云上卖的 CPU 单位，一般等于一个超线程；4 vCPU ≈ 2 个物理核。"
+  "plain": "云上卖的 CPU 单位，一般等于一个超线程；4 vCPU ≈ 2 个物理核。",
+  "au": "vCPU. Virtual CPU."
  },
  {
   "t": "GiB",
@@ -1117,7 +1224,8 @@
   "full": "Gibibyte",
   "zh": "吉比字节",
   "say": "读 \"gibby-byte\"（吉比-拜特）",
-  "plain": "2 的 30 次方字节，约 1.074 GB。AWS 内存按 GiB 标，GCP 按 GB 标。"
+  "plain": "2 的 30 次方字节，约 1.074 GB。AWS 内存按 GiB 标，GCP 按 GB 标。",
+  "au": "GiB. Gibibyte."
  },
  {
   "t": "EBS",
@@ -1128,7 +1236,8 @@
   "full": "Amazon Elastic Block Store",
   "zh": "AWS 的云硬盘",
   "say": "读字母 E-B-S",
-  "plain": "挂在 EC2 上的网络块存储，机器停了数据还在。gp3 是通用 SSD，$0.08/GB·月，默认 3,000 IOPS。"
+  "plain": "挂在 EC2 上的网络块存储，机器停了数据还在。gp3 是通用 SSD，$0.08/GB·月，默认 3,000 IOPS。",
+  "au": "EBS. Amazon Elastic Block Store."
  },
  {
   "t": "xfs",
@@ -1139,7 +1248,8 @@
   "full": "XFS file system",
   "zh": "Linux 的一种文件系统",
   "say": "读 \"X-F-S\"",
-  "plain": "Amazon Linux / RHEL 的默认文件系统，大文件和并发写入表现好；Kafka、Cassandra 官方都推荐数据盘用 xfs。"
+  "plain": "Amazon Linux / RHEL 的默认文件系统，大文件和并发写入表现好；Kafka、Cassandra 官方都推荐数据盘用 xfs。",
+  "au": "Xfs. XFS file system."
  },
  {
   "t": "ext4",
@@ -1149,7 +1259,8 @@
   "full": "Fourth extended file system",
   "zh": "Linux 最常见的文件系统",
   "say": "读 \"E-X-T four\"（衣-埃克斯-踢-four）",
-  "plain": "Debian / Ubuntu 默认的文件系统，稳、通用；GCP 的 Debian 启动盘就是 ext4。"
+  "plain": "Debian / Ubuntu 默认的文件系统，稳、通用；GCP 的 Debian 启动盘就是 ext4。",
+  "au": "ext4. Fourth extended file system."
  },
  {
   "t": "NVMe",
@@ -1161,7 +1272,8 @@
   "full": "Non-Volatile Memory Express",
   "zh": "直连 PCIe 的固态盘",
   "say": "读 \"N-V-M-E\"，口语常说 \"en-vee-me\"",
-  "plain": "i4i 这类实例自带的本地 SSD，延迟比 EBS 低很多；但实例停掉数据就没了，所以 Cassandra 要靠 3 副本。"
+  "plain": "i4i 这类实例自带的本地 SSD，延迟比 EBS 低很多；但实例停掉数据就没了，所以 Cassandra 要靠 3 副本。",
+  "au": "NVMe. Non-Volatile Memory Express."
  },
  {
   "t": "noatime",
@@ -1171,7 +1283,8 @@
   "full": "No access-time updates",
   "zh": "挂载参数：读文件不改访问时间",
   "say": "读 \"no A-time\"",
-  "plain": "默认每次读文件都要写一次访问时间；数据库和 Kafka 的数据盘挂载时加 noatime，省掉这些多余的写。"
+  "plain": "默认每次读文件都要写一次访问时间；数据库和 Kafka 的数据盘挂载时加 noatime，省掉这些多余的写。",
+  "au": "No A time. No access-time updates."
  },
  {
   "t": "ElastiCache",
@@ -1182,7 +1295,8 @@
   "full": "Amazon ElastiCache",
   "zh": "AWS 托管 Redis / Memcached",
   "say": "读 \"e-LAS-tick cache\"（伊-拉斯-踢克-凯许）",
-  "plain": "托管的 Redis：主备、打补丁、监控 AWS 管。cache.r7g.large（13 GiB）约 $0.22/小时。"
+  "plain": "托管的 Redis：主备、打补丁、监控 AWS 管。cache.r7g.large（13 GiB）约 $0.22/小时。",
+  "au": "ElastiCache. Amazon ElastiCache."
  },
  {
   "t": "RDS",
@@ -1193,7 +1307,8 @@
   "full": "Amazon Relational Database Service",
   "zh": "AWS 托管关系型数据库",
   "say": "读字母 R-D-S",
-  "plain": "托管的 PostgreSQL / MySQL：备份、补丁、主备切换 AWS 管。db.r6g.xlarge（4 vCPU / 32 GiB）约 $0.45/小时。"
+  "plain": "托管的 PostgreSQL / MySQL：备份、补丁、主备切换 AWS 管。db.r6g.xlarge（4 vCPU / 32 GiB）约 $0.45/小时。",
+  "au": "RDS. Amazon Relational Database Service."
  },
  {
   "t": "Multi-AZ",
@@ -1203,7 +1318,8 @@
   "full": "Multiple Availability Zones",
   "zh": "跨可用区主备",
   "say": "读 \"multi A-Z\"（AZ 读字母）",
-  "plain": "在另一个机房放一个同步备库，主库挂了 1–2 分钟内自动切过去；价格翻倍。"
+  "plain": "在另一个机房放一个同步备库，主库挂了 1–2 分钟内自动切过去；价格翻倍。",
+  "au": "Multi-AZ. Multiple Availability Zones."
  },
  {
   "t": "可用区",
@@ -1214,7 +1330,8 @@
   "full": "Availability Zone (AZ)",
   "zh": "同一地区里互相独立的机房",
   "say": "AZ 读字母 \"A-Z\"",
-  "plain": "一个 region（比如 us-east-1）里有多个 AZ，各自独立供电和网络；跨 AZ 部署才扛得住一个机房出事。"
+  "plain": "一个 region（比如 us-east-1）里有多个 AZ，各自独立供电和网络；跨 AZ 部署才扛得住一个机房出事。",
+  "au": "Availability Zone. AZ."
  },
  {
   "t": "MSK",
@@ -1224,7 +1341,8 @@
   "full": "Amazon Managed Streaming for Apache Kafka",
   "zh": "AWS 托管 Kafka",
   "say": "读字母 M-S-K",
-  "plain": "托管的 Kafka 集群，按 broker 小时 + 磁盘收费；kafka.m5.large 约 $0.21/小时。"
+  "plain": "托管的 Kafka 集群，按 broker 小时 + 磁盘收费；kafka.m5.large 约 $0.21/小时。",
+  "au": "MSK. Amazon Managed Streaming for Apache Kafka."
  },
  {
   "t": "OpenSearch",
@@ -1234,7 +1352,8 @@
   "full": "Amazon OpenSearch Service",
   "zh": "AWS 托管的搜索引擎（Elasticsearch 分支）",
   "say": "读 \"open search\"",
-  "plain": "AWS 从 Elasticsearch 7.10 分出来的开源版本，托管服务按节点小时 + 磁盘收费。"
+  "plain": "AWS 从 Elasticsearch 7.10 分出来的开源版本，托管服务按节点小时 + 磁盘收费。",
+  "au": "OpenSearch. Amazon OpenSearch Service."
  },
  {
   "t": "ALB",
@@ -1244,7 +1363,8 @@
   "full": "Application Load Balancer",
   "zh": "AWS 七层负载均衡",
   "say": "读字母 A-L-B",
-  "plain": "按 HTTP 路径 / 主机名分流量，按小时 + LCU 收费。"
+  "plain": "按 HTTP 路径 / 主机名分流量，按小时 + LCU 收费。",
+  "au": "ALB. Application Load Balancer."
  },
  {
   "t": "LCU",
@@ -1254,7 +1374,8 @@
   "full": "Load Balancer Capacity Unit",
   "zh": "负载均衡用量单位",
   "say": "读字母 L-C-U",
-  "plain": "ALB 按 LCU 收费，大约每小时处理 1 GB 流量算 1 个 LCU，$0.008/LCU·小时。"
+  "plain": "ALB 按 LCU 收费，大约每小时处理 1 GB 流量算 1 个 LCU，$0.008/LCU·小时。",
+  "au": "LCU. Load Balancer Capacity Unit."
  },
  {
   "t": "CloudFront",
@@ -1264,7 +1385,8 @@
   "full": "Amazon CloudFront",
   "zh": "AWS 的 CDN",
   "say": "读 \"cloud front\"",
-  "plain": "全球边缘节点缓存图片视频；北美出流量 $0.085/GB 起，量越大越便宜；从 S3 回源不收传输费。"
+  "plain": "全球边缘节点缓存图片视频；北美出流量 $0.085/GB 起，量越大越便宜；从 S3 回源不收传输费。",
+  "au": "CloudFront. Amazon CloudFront."
  },
  {
   "t": "WAF",
@@ -1274,7 +1396,8 @@
   "full": "Web Application Firewall",
   "zh": "Web 应用防火墙",
   "say": "读 \"waff\"（瓦夫）或字母 W-A-F",
-  "plain": "挡恶意请求的规则层，限流（rate-based rule）也在这里配；AWS WAF $0.60/百万请求。"
+  "plain": "挡恶意请求的规则层，限流（rate-based rule）也在这里配；AWS WAF $0.60/百万请求。",
+  "au": "WAF. Web Application Firewall."
  },
  {
   "t": "API Gateway",
@@ -1284,7 +1407,8 @@
   "full": "API Gateway",
   "zh": "托管的 API 网关",
   "say": "读 \"A-P-I gateway\"",
-  "plain": "统一入口：鉴权、限流、路由；按请求收费（AWS HTTP API $1/百万次）。量大时比自己跑 LB + 服务贵。"
+  "plain": "统一入口：鉴权、限流、路由；按请求收费（AWS HTTP API $1/百万次）。量大时比自己跑 LB + 服务贵。",
+  "au": "API Gateway. API Gateway."
  },
  {
   "t": "Compute Engine",
@@ -1296,7 +1420,8 @@
   "full": "Google Compute Engine (GCE)",
   "zh": "GCP 的云服务器",
   "say": "GCE 读字母 G-C-E",
-  "plain": "按秒计费的虚拟机。n2-standard-4 = 4 vCPU / 16 GB，约 $0.19/小时。"
+  "plain": "按秒计费的虚拟机。n2-standard-4 = 4 vCPU / 16 GB，约 $0.19/小时。",
+  "au": "Compute Engine. GCE."
  },
  {
   "t": "持久盘",
@@ -1308,7 +1433,8 @@
   "full": "Persistent Disk (pd-balanced / pd-ssd)",
   "zh": "GCP 的云硬盘",
   "say": "pd 读字母 P-D",
-  "plain": "GCP 版的 EBS。pd-balanced $0.10/GB·月够用，pd-ssd $0.17/GB·月给数据库和 Kafka 用。"
+  "plain": "GCP 版的 EBS。pd-balanced $0.10/GB·月够用，pd-ssd $0.17/GB·月给数据库和 Kafka 用。",
+  "au": "Persistent Disk. PD."
  },
  {
   "t": "Memorystore",
@@ -1318,7 +1444,8 @@
   "full": "Google Cloud Memorystore",
   "zh": "GCP 托管 Redis",
   "say": "读 \"memory store\"",
-  "plain": "GCP 版的 ElastiCache，按 GB·小时收费；Standard 层带一个同步副本。"
+  "plain": "GCP 版的 ElastiCache，按 GB·小时收费；Standard 层带一个同步副本。",
+  "au": "Memorystore. Google Cloud Memorystore."
  },
  {
   "t": "Cloud SQL",
@@ -1328,7 +1455,8 @@
   "full": "Google Cloud SQL",
   "zh": "GCP 托管关系型数据库",
   "say": "读 \"cloud sequel\" 或 \"cloud S-Q-L\"",
-  "plain": "GCP 版的 RDS，按 vCPU 小时 + 内存 GB 小时 + 存储收费；开 HA（区域高可用）价格翻倍。"
+  "plain": "GCP 版的 RDS，按 vCPU 小时 + 内存 GB 小时 + 存储收费；开 HA（区域高可用）价格翻倍。",
+  "au": "Cloud SQL. Google Cloud SQL."
  },
  {
   "t": "Cloud CDN",
@@ -1338,7 +1466,8 @@
   "full": "Google Cloud CDN",
   "zh": "GCP 的 CDN",
   "say": "读 \"cloud C-D-N\"",
-  "plain": "挂在 GCP 负载均衡前面的 CDN，北美出流量 $0.08/GB 起。"
+  "plain": "挂在 GCP 负载均衡前面的 CDN，北美出流量 $0.08/GB 起。",
+  "au": "Cloud CDN. Google Cloud CDN."
  },
  {
   "t": "Cloud Armor",
@@ -1348,7 +1477,8 @@
   "full": "Google Cloud Armor",
   "zh": "GCP 的 WAF",
   "say": "读 \"cloud ARM-er\"（阿-么）",
-  "plain": "GCP 的 Web 防火墙和限流，按策略 + 规则 + 请求数收费。"
+  "plain": "GCP 的 Web 防火墙和限流，按策略 + 规则 + 请求数收费。",
+  "au": "Cloud Armor. Google Cloud Armor."
  },
  {
   "t": "出流量",
@@ -1360,7 +1490,8 @@
   "full": "Egress",
   "zh": "从云里流到公网的流量",
   "say": "egress 读 EE-gress（衣-格瑞斯）",
-  "plain": "云厂商进流量免费、出流量收钱（AWS $0.09/GB 起）。图片视频站的账单大头往往是它，不是机器。"
+  "plain": "云厂商进流量免费、出流量收钱（AWS $0.09/GB 起）。图片视频站的账单大头往往是它，不是机器。",
+  "au": "Egress. Egress."
  },
  {
   "t": "按需",
@@ -1371,7 +1502,8 @@
   "full": "On-demand pricing",
   "zh": "按小时付、随时退",
   "say": "on-demand 读 \"on de-MAND\"",
-  "plain": "游戏里的价格都是按需挂牌价；常开的机器买 1–3 年预留 / 承诺折扣能省 30–60%。"
+  "plain": "游戏里的价格都是按需挂牌价；常开的机器买 1–3 年预留 / 承诺折扣能省 30–60%。",
+  "au": "On-demand pricing. On-demand pricing."
  },
  {
   "t": "Savings Plans",
@@ -1383,7 +1515,8 @@
   "full": "AWS Savings Plans",
   "zh": "AWS 的长期承诺折扣",
   "say": "读 \"savings plans\"",
-  "plain": "承诺 1 或 3 年每小时花多少钱，换 EC2 等最多约 70% 折扣；GCP 对应的叫 CUD（承诺使用折扣）。"
+  "plain": "承诺 1 或 3 年每小时花多少钱，换 EC2 等最多约 70% 折扣；GCP 对应的叫 CUD（承诺使用折扣）。",
+  "au": "Savings Plans. AWS Savings Plans."
  },
  {
   "t": "生命周期规则",
@@ -1394,7 +1527,8 @@
   "full": "Object lifecycle policy",
   "zh": "对象存储的自动降级 / 删除规则",
   "say": "lifecycle 读 LIFE-cycle",
-  "plain": "比如上传 30 天后自动转 S3 Standard-IA / GCS Nearline，90 天后转 Glacier / Coldline，存储费降到几分之一。"
+  "plain": "比如上传 30 天后自动转 S3 Standard-IA / GCS Nearline，90 天后转 Glacier / Coldline，存储费降到几分之一。",
+  "au": "Object lifecycle policy. Object lifecycle policy."
  },
  {
   "t": "GeoDNS",
@@ -1404,7 +1538,8 @@
   "full": "Geographic DNS routing",
   "zh": "按地理位置解析的 DNS",
   "say": "读 \"geo D-N-S\"（吉欧）",
-  "plain": "同一个域名，北美用户解析到美国区域、欧洲用户解析到欧洲区域；单区域装不下时靠它把流量分到多个区域。"
+  "plain": "同一个域名，北美用户解析到美国区域、欧洲用户解析到欧洲区域；单区域装不下时靠它把流量分到多个区域。",
+  "au": "GeoDNS. Geographic DNS routing."
  },
  {
   "t": "us-east-1",
@@ -1415,7 +1550,8 @@
   "full": "AWS US East (N. Virginia) region",
   "zh": "AWS 弗吉尼亚北部区域",
   "say": "读 \"U-S east one\"",
-  "plain": "AWS 最大、通常最便宜的区域；GCP 对应常用的是 us-central1（爱荷华）。"
+  "plain": "AWS 最大、通常最便宜的区域；GCP 对应常用的是 us-central1（爱荷华）。",
+  "au": "US East 1. North Virginia region."
  },
  {
   "t": "SLI",
@@ -1425,7 +1561,8 @@
   "full": "Service Level Indicator",
   "zh": "服务等级指标",
   "say": "读字母 S-L-I",
-  "plain": "实际量出来的数：过去 30 天成功请求占比、p95 延迟、特征多久更新一次。SLO 和 SLA 都是对着它定的线。"
+  "plain": "实际量出来的数：过去 30 天成功请求占比、p95 延迟、特征多久更新一次。SLO 和 SLA 都是对着它定的线。",
+  "au": "SLI. Service Level Indicator."
  },
  {
   "t": "error budget",
@@ -1436,7 +1573,8 @@
   "full": "Error budget",
   "zh": "错误预算",
   "say": "读 \"error budget\"",
-  "plain": "100% 减 SLO 允许出错的那一份。SLO 99.95% 时一个月约 22 分钟；没用完可以放心发版，快用完了就冻结上线、先修稳定性。"
+  "plain": "100% 减 SLO 允许出错的那一份。SLO 99.95% 时一个月约 22 分钟；没用完可以放心发版，快用完了就冻结上线、先修稳定性。",
+  "au": "Error budget. Error budget."
  },
  {
   "t": "Aurora",
@@ -1447,7 +1585,8 @@
   "full": "Amazon Aurora",
   "zh": "AWS 云原生关系库",
   "say": "读 \"aw-ROAR-uh\"（奥-若-拉）",
-  "plain": "兼容 PostgreSQL / MySQL，数据放在跨 3 个可用区的共享存储里，最多 15 个只读副本，副本兼做备用。实例价比 RDS 贵约 15%。"
+  "plain": "兼容 PostgreSQL / MySQL，数据放在跨 3 个可用区的共享存储里，最多 15 个只读副本，副本兼做备用。实例价比 RDS 贵约 15%。",
+  "au": "Aurora. Amazon Aurora."
  },
  {
   "t": "DynamoDB",
@@ -1457,7 +1596,8 @@
   "full": "Amazon DynamoDB",
   "zh": "AWS 全托管 KV / 宽列库",
   "say": "读 \"DIE-na-mo D-B\"（代-那-摩）",
-  "plain": "不用管机器，按读写次数收钱（按需模式写 $0.625/百万 WRU、读 $0.125/百万 RRU）。单个分区每秒最多约 1,000 次写，热 key 要自己打散。"
+  "plain": "不用管机器，按读写次数收钱（按需模式写 $0.625/百万 WRU、读 $0.125/百万 RRU）。单个分区每秒最多约 1,000 次写，热 key 要自己打散。",
+  "au": "DynamoDB. Amazon DynamoDB."
  },
  {
   "t": "WRU",
@@ -1467,7 +1607,8 @@
   "full": "Write Request Unit",
   "zh": "DynamoDB 写请求单位",
   "say": "读字母 W-R-U",
-  "plain": "按需模式的计费单位：写 1 KB 以内算 1 个，2 KB 算 2 个。"
+  "plain": "按需模式的计费单位：写 1 KB 以内算 1 个，2 KB 算 2 个。",
+  "au": "WRU. Write Request Unit."
  },
  {
   "t": "RRU",
@@ -1477,7 +1618,8 @@
   "full": "Read Request Unit",
   "zh": "DynamoDB 读请求单位",
   "say": "读字母 R-R-U",
-  "plain": "强一致读 4 KB 以内算 1 个，最终一致读减半；10 KB 的最终一致读 = 1.5 个。"
+  "plain": "强一致读 4 KB 以内算 1 个，最终一致读减半；10 KB 的最终一致读 = 1.5 个。",
+  "au": "RRU. Read Request Unit."
  },
  {
   "t": "Spanner",
@@ -1487,7 +1629,8 @@
   "full": "Google Cloud Spanner",
   "zh": "GCP 全球分布式 SQL",
   "say": "读 \"SPAN-er\"",
-  "plain": "读写都能按节点水平扩、有跨行事务、自带多副本高可用。1 节点约 $0.90/小时，单节点比 Cloud SQL 贵，但写多到要手工分片时省心。"
+  "plain": "读写都能按节点水平扩、有跨行事务、自带多副本高可用。1 节点约 $0.90/小时，单节点比 Cloud SQL 贵，但写多到要手工分片时省心。",
+  "au": "Spanner. Google Cloud Spanner."
  },
  {
   "t": "SQS",
@@ -1497,7 +1640,8 @@
   "full": "Amazon Simple Queue Service",
   "zh": "AWS 全托管队列",
   "say": "读字母 S-Q-S",
-  "plain": "按请求收钱（$0.40/百万次），不用管 broker；没有分区、不能回放，多个消费方各读一遍还得用 Kafka。"
+  "plain": "按请求收钱（$0.40/百万次），不用管 broker；没有分区、不能回放，多个消费方各读一遍还得用 Kafka。",
+  "au": "SQS. Amazon Simple Queue Service."
  },
  {
   "t": "Pub/Sub",
@@ -1508,7 +1652,8 @@
   "full": "Google Cloud Pub/Sub",
   "zh": "GCP 全托管消息服务",
   "say": "读 \"pub sub\"",
-  "plain": "按吞吐量收钱（$40/TiB），自动扩容、一个主题可以有多个订阅；要按 key 保序得开 ordering key。"
+  "plain": "按吞吐量收钱（$40/TiB），自动扩容、一个主题可以有多个订阅；要按 key 保序得开 ordering key。",
+  "au": "Pub/Sub. Google Cloud Pub/Sub."
  },
  {
   "t": "EFS",
@@ -1519,7 +1664,8 @@
   "full": "Amazon Elastic File System",
   "zh": "AWS 共享文件系统（NFS）",
   "say": "读字母 E-F-S",
-  "plain": "很多台 EC2 同时挂载的同一个目录。存储 $0.30/GB·月，是 S3 的 13 倍；适合多台机器读写同一批文件，不适合存用户上传。"
+  "plain": "很多台 EC2 同时挂载的同一个目录。存储 $0.30/GB·月，是 S3 的 13 倍；适合多台机器读写同一批文件，不适合存用户上传。",
+  "au": "EFS. Elastic File System."
  },
  {
   "t": "Filestore",
@@ -1529,7 +1675,8 @@
   "full": "Google Cloud Filestore",
   "zh": "GCP 共享文件系统（NFS）",
   "say": "读 \"file store\"",
-  "plain": "GCP 版的 EFS，按开通容量收钱（Basic HDD 最少 1 TiB，约 $205/月起），不管用没用满。"
+  "plain": "GCP 版的 EFS，按开通容量收钱（Basic HDD 最少 1 TiB，约 $205/月起），不管用没用满。",
+  "au": "Filestore. Google Cloud Filestore."
  },
  {
   "t": "NFS",
@@ -1539,7 +1686,8 @@
   "full": "Network File System",
   "zh": "网络文件系统",
   "say": "读字母 N-F-S",
-  "plain": "把远端的一个目录挂到本机上，用起来像本地文件夹（mount -t nfs）。EFS 和 Filestore 都是托管的 NFS。"
+  "plain": "把远端的一个目录挂到本机上，用起来像本地文件夹（mount -t nfs）。EFS 和 Filestore 都是托管的 NFS。",
+  "au": "NFS. Network File System."
  },
  {
   "t": "Intelligent-Tiering",
@@ -1549,7 +1697,8 @@
   "full": "S3 Intelligent-Tiering",
   "zh": "S3 自动分层",
   "say": "读 \"intelligent tiering\"",
-  "plain": "S3 按每个对象最近有没有人读，自动在常用层 / 不常用层 / 归档层之间挪，每千个对象每月收 $0.0025 监控费。访问规律说不准时用它。"
+  "plain": "S3 按每个对象最近有没有人读，自动在常用层 / 不常用层 / 归档层之间挪，每千个对象每月收 $0.0025 监控费。访问规律说不准时用它。",
+  "au": "Intelligent-Tiering. S3 Intelligent-Tiering."
  },
  {
   "t": "Standard-IA",
@@ -1559,7 +1708,8 @@
   "full": "S3 Standard-Infrequent Access",
   "zh": "S3 不常访问层",
   "say": "IA 读字母 I-A",
-  "plain": "存储 $0.0125/GB·月（Standard 的一半多一点），但每读 1 GB 收 $0.01 取回费、最短存 30 天。适合一个月后很少有人看的旧文件。"
+  "plain": "存储 $0.0125/GB·月（Standard 的一半多一点），但每读 1 GB 收 $0.01 取回费、最短存 30 天。适合一个月后很少有人看的旧文件。",
+  "au": "Standard-IA. S3 Standard-Infrequent Access."
  },
  {
   "t": "Glacier Instant Retrieval",
@@ -1570,7 +1720,8 @@
   "full": "S3 Glacier Instant Retrieval",
   "zh": "S3 即时取回归档层",
   "say": "Glacier 读 \"GLAY-sher\"（格雷-舍）",
-  "plain": "存储 $0.004/GB·月，毫秒级就能读，但取回费 $0.03/GB、最短存 90 天。一个季度才读一次的老照片放这里。"
+  "plain": "存储 $0.004/GB·月，毫秒级就能读，但取回费 $0.03/GB、最短存 90 天。一个季度才读一次的老照片放这里。",
+  "au": "Glacier Instant Retrieval. S3 Glacier Instant Retrieval."
  },
  {
   "t": "Nearline",
@@ -1580,7 +1731,8 @@
   "full": "Cloud Storage Nearline",
   "zh": "GCS 低频层",
   "say": "读 \"near line\"",
-  "plain": "$0.010/GB·月，取回 $0.01/GB，最短存 30 天。约等于 S3 Standard-IA。"
+  "plain": "$0.010/GB·月，取回 $0.01/GB，最短存 30 天。约等于 S3 Standard-IA。",
+  "au": "Nearline. Cloud Storage Nearline."
  },
  {
   "t": "Coldline",
@@ -1590,7 +1742,8 @@
   "full": "Cloud Storage Coldline",
   "zh": "GCS 冷存储层",
   "say": "读 \"cold line\"",
-  "plain": "$0.004/GB·月，取回 $0.02/GB，最短存 90 天。"
+  "plain": "$0.004/GB·月，取回 $0.02/GB，最短存 90 天。",
+  "au": "Coldline. Cloud Storage Coldline."
  },
  {
   "t": "Archive",
@@ -1601,7 +1754,8 @@
   "full": "Cloud Storage Archive",
   "zh": "GCS 归档层",
   "say": "读 \"AR-kive\"",
-  "plain": "$0.0012/GB·月，最便宜；取回 $0.05/GB、最短存 365 天。合规留档、几乎不读的数据放这里。"
+  "plain": "$0.0012/GB·月，最便宜；取回 $0.05/GB、最短存 365 天。合规留档、几乎不读的数据放这里。",
+  "au": "Archive. Cloud Storage Archive."
  },
  {
   "t": "取回费",
@@ -1612,7 +1766,8 @@
   "full": "Retrieval fee",
   "zh": "从冷存储读数据的额外费用",
   "say": "retrieval 读 \"re-TREE-vul\"",
-  "plain": "冷存储层存着便宜、读出来要另交钱。冷层不是越冷越好：旧文件常被读的话，取回费会把省下的存储费吃回去。"
+  "plain": "冷存储层存着便宜、读出来要另交钱。冷层不是越冷越好：旧文件常被读的话，取回费会把省下的存储费吃回去。",
+  "au": "Retrieval fee. Retrieval fee."
  },
  {
   "t": "Graviton",
@@ -1623,7 +1778,8 @@
   "full": "AWS Graviton",
   "zh": "AWS 自研 Arm 芯片",
   "say": "读 \"GRAV-i-ton\"（格拉-维-通）",
-  "plain": "c7g / r7g 这些带 g 的机型用它：同样 vCPU 比 Intel 机型便宜约 15%、性能还略好，代价是镜像和依赖要支持 Arm。"
+  "plain": "c7g / r7g 这些带 g 的机型用它：同样 vCPU 比 Intel 机型便宜约 15%、性能还略好，代价是镜像和依赖要支持 Arm。",
+  "au": "Graviton. AWS Graviton."
  },
  {
   "t": "i4i",
@@ -1633,7 +1789,8 @@
   "full": "EC2 i4i instance family",
   "zh": "AWS 存储优化机型",
   "say": "读 \"I-four-I\"",
-  "plain": "自带本地 NVMe SSD 的机型，自建 Cassandra / ScyllaDB 常用；实例停了本地盘数据就没了，靠多副本兜底。"
+  "plain": "自带本地 NVMe SSD 的机型，自建 Cassandra / ScyllaDB 常用；实例停了本地盘数据就没了，靠多副本兜底。",
+  "au": "i4i. EC2 i4i instance family."
  },
  {
   "t": "Kinesis",
@@ -1643,7 +1800,8 @@
   "full": "Amazon Kinesis Data Streams",
   "zh": "AWS 托管分片流",
   "say": "读 \"kin-EE-sis\"（kin-伊-西斯）",
-  "plain": "AWS 版的「托管 Kafka 分区」：一个分片每秒写 1 MB，$0.015/分片·小时 + PUT 费。"
+  "plain": "AWS 版的「托管 Kafka 分区」：一个分片每秒写 1 MB，$0.015/分片·小时 + PUT 费。",
+  "au": "Kinesis. Amazon Kinesis Data Streams."
  },
  {
   "t": "DAX",
@@ -1653,7 +1811,8 @@
   "full": "Amazon DynamoDB Accelerator",
   "zh": "DynamoDB 前面的托管缓存",
   "say": "读 \"dacks\"",
-  "plain": "挂在 DynamoDB 前面的内存缓存，读命中是微秒级；dax.r5.large 约 $0.27/小时。"
+  "plain": "挂在 DynamoDB 前面的内存缓存，读命中是微秒级；dax.r5.large 约 $0.27/小时。",
+  "au": "DAX. Amazon DynamoDB Accelerator."
  },
  {
   "t": "ClickHouse",
@@ -1663,7 +1822,8 @@
   "full": "ClickHouse",
   "zh": "列式分析数据库",
   "say": "读 \"click house\"",
-  "plain": "开源的 OLAP 库，按列存、压缩狠，适合秒级聚合几十亿行的看板查询。"
+  "plain": "开源的 OLAP 库，按列存、压缩狠，适合秒级聚合几十亿行的看板查询。",
+  "au": "ClickHouse. ClickHouse."
  },
  {
   "t": "VictoriaMetrics",
@@ -1673,7 +1833,8 @@
   "full": "VictoriaMetrics",
   "zh": "时序数据库",
   "say": "读 \"victoria metrics\"",
-  "plain": "兼容 Prometheus 的开源时序库，ingester 负责写、querier 负责查，可以分开扩容。"
+  "plain": "兼容 Prometheus 的开源时序库，ingester 负责写、querier 负责查，可以分开扩容。",
+  "au": "VictoriaMetrics. VictoriaMetrics."
  },
  {
   "t": "Envoy",
@@ -1684,7 +1845,8 @@
   "full": "Envoy proxy",
   "zh": "七层代理 / 网关",
   "say": "读 \"EN-voy\"（恩-沃伊）",
-  "plain": "开源 L7 代理，常拿来做自建 API 网关、服务网格的 sidecar；Kong 是另一个常见的开源网关。"
+  "plain": "开源 L7 代理，常拿来做自建 API 网关、服务网格的 sidecar；Kong 是另一个常见的开源网关。",
+  "au": "Envoy. Envoy proxy."
  },
  {
   "t": "bucket join",
@@ -1697,7 +1859,8 @@
   "full": "Bucketed join / Storage-partitioned join",
   "zh": "分桶 join",
   "say": "读 \"BUCK-it join\"（巴-克特）",
-  "plain": "两张表事先都按 join 的键分成同样多的桶、桶内排好序；join 时第 i 个桶只和第 i 个桶对着读，不用 shuffle。代价挪到写入端。Iceberg 里叫 storage-partitioned join。"
+  "plain": "两张表事先都按 join 的键分成同样多的桶、桶内排好序；join 时第 i 个桶只和第 i 个桶对着读，不用 shuffle。代价挪到写入端。Iceberg 里叫 storage-partitioned join。",
+  "au": "Bucket join. Bucketed join."
  },
  {
   "t": "sort-merge join",
@@ -1708,7 +1871,8 @@
   "full": "Sort-merge join",
   "zh": "排序归并 join",
   "say": "读 \"sort merge join\"",
-  "plain": "Spark 默认的大表 join：两边都按键 shuffle 到同一批分区，各自排序，再像拉拉链一样归并。大表之间最贵的就是这次 shuffle + 排序。"
+  "plain": "Spark 默认的大表 join：两边都按键 shuffle 到同一批分区，各自排序，再像拉拉链一样归并。大表之间最贵的就是这次 shuffle + 排序。",
+  "au": "Sort-merge join. Sort-merge join."
  },
  {
   "t": "copy-on-write",
@@ -1719,7 +1883,8 @@
   "full": "Copy-on-write (CoW)",
   "zh": "写时复制",
   "say": "读 \"copy on write\"，简称 C-O-W 或 \"cow\"（考）",
-  "plain": "改或删一行时，把含这行的整个数据文件读出来、改好、重写成新文件。读最快，写最贵。"
+  "plain": "改或删一行时，把含这行的整个数据文件读出来、改好、重写成新文件。读最快，写最贵。",
+  "au": "Copy on write. Copy on write."
  },
  {
   "t": "merge-on-read",
@@ -1730,7 +1895,8 @@
   "full": "Merge-on-read (MoR)",
   "zh": "读时合并",
   "say": "读 \"merge on read\"，简称 M-O-R",
-  "plain": "改或删时不重写数据文件，只另写一个小的 delete 文件记下「哪些行作废」；查询时把两者合起来读，定期 compaction 才真正重写。写便宜，读稍慢。"
+  "plain": "改或删时不重写数据文件，只另写一个小的 delete 文件记下「哪些行作废」；查询时把两者合起来读，定期 compaction 才真正重写。写便宜，读稍慢。",
+  "au": "Merge on read. Merge on read."
  },
  {
   "t": "position delete",
@@ -1742,7 +1908,8 @@
   "full": "Position delete file",
   "zh": "按位置删除文件",
   "say": "读 \"po-ZI-shun delete\"",
-  "plain": "Iceberg 的 delete 文件之一：记下（数据文件路径, 第几行）作废。另一种 equality delete 记的是「user_id = 某值的都作废」。"
+  "plain": "Iceberg 的 delete 文件之一：记下（数据文件路径, 第几行）作废。另一种 equality delete 记的是「user_id = 某值的都作废」。",
+  "au": "Position delete. Position delete file."
  },
  {
   "t": "expire_snapshots",
@@ -1753,7 +1920,8 @@
   "full": "Iceberg expire_snapshots procedure",
   "zh": "让旧快照过期",
   "say": "读 \"ex-PIRE snapshots\"（伊克斯-派尔）",
-  "plain": "Iceberg 每次写都生成一个新快照，旧快照还引用旧文件。expire_snapshots 让超过保留期的快照失效，它们独占的旧文件才会被删掉（再配 remove_orphan_files 清理孤儿文件）。"
+  "plain": "Iceberg 每次写都生成一个新快照，旧快照还引用旧文件。expire_snapshots 让超过保留期的快照失效，它们独占的旧文件才会被删掉（再配 remove_orphan_files 清理孤儿文件）。",
+  "au": "Expire snapshots. Expire snapshots."
  },
  {
   "t": "快照",
@@ -1764,7 +1932,8 @@
   "full": "Table snapshot",
   "zh": "表快照",
   "say": "英文 snapshot 读 \"SNAP-shot\"",
-  "plain": "湖表（Iceberg / Delta）每次提交后的一个完整版本：记着这个版本由哪些数据文件组成。能回滚、能查历史版本。"
+  "plain": "湖表（Iceberg / Delta）每次提交后的一个完整版本：记着这个版本由哪些数据文件组成。能回滚、能查历史版本。",
+  "au": "Table snapshot. Table snapshot."
  },
  {
   "t": "time travel",
@@ -1775,7 +1944,8 @@
   "full": "Time travel query",
   "zh": "时间旅行查询",
   "say": "读 \"time travel\"",
-  "plain": "查表的某个历史版本：SELECT … FOR VERSION AS OF / TIMESTAMP AS OF。方便回滚和对账，但也意味着「删了」不等于「旧版本里没有」。"
+  "plain": "查表的某个历史版本：SELECT … FOR VERSION AS OF / TIMESTAMP AS OF。方便回滚和对账，但也意味着「删了」不等于「旧版本里没有」。",
+  "au": "Time travel. Time travel query."
  },
  {
   "t": "rewrite_data_files",
@@ -1785,7 +1955,8 @@
   "full": "Iceberg rewrite_data_files procedure",
   "zh": "重写数据文件（合并）",
   "say": "读 \"rewrite data files\"",
-  "plain": "Iceberg 的 compaction 存储过程：把小文件合并成大文件，同时把 delete 文件里作废的行真正去掉。"
+  "plain": "Iceberg 的 compaction 存储过程：把小文件合并成大文件，同时把 delete 文件里作废的行真正去掉。",
+  "au": "Rewrite data files. Rewrite data files."
  },
  {
   "t": "GDPR",
@@ -1796,7 +1967,8 @@
   "full": "General Data Protection Regulation",
   "zh": "欧盟《通用数据保护条例》",
   "say": "读字母 G-D-P-R",
-  "plain": "欧盟的个人数据法规。和数据工程最相关的是「被遗忘权」：用户要求删除后，要在规定时间内（通常一个月）把他的数据真正删掉。"
+  "plain": "欧盟的个人数据法规。和数据工程最相关的是「被遗忘权」：用户要求删除后，要在规定时间内（通常一个月）把他的数据真正删掉。",
+  "au": "GDPR. General Data Protection Regulation."
  },
  {
   "t": "crypto-shredding",
@@ -1807,7 +1979,8 @@
   "full": "Crypto-shredding",
   "zh": "加密粉碎（删密钥）",
   "say": "读 \"CRYP-toe shredding\"（克瑞普-头 施瑞丁）",
-  "plain": "每个用户的敏感列用他自己的密钥加密；他注销时只删掉密钥，所有拷贝（包括备份）都变成解不开的乱码，不用去改数据文件。"
+  "plain": "每个用户的敏感列用他自己的密钥加密；他注销时只删掉密钥，所有拷贝（包括备份）都变成解不开的乱码，不用去改数据文件。",
+  "au": "Crypto-shredding. Crypto-shredding."
  },
  {
   "t": "HLL",
@@ -1820,7 +1993,8 @@
   "full": "HyperLogLog",
   "zh": "基数估算 sketch",
   "say": "读 \"hyper log log\"（嗨珀 log log），简称 H-L-L",
-  "plain": "用几 KB 估算「有多少个不同的值」的数据结构，误差约 1%。关键性质是能合并：两份 sketch 求并集 = 合起来的去重人数，所以可以每天存一份、按需合并。"
+  "plain": "用几 KB 估算「有多少个不同的值」的数据结构，误差约 1%。关键性质是能合并：两份 sketch 求并集 = 合起来的去重人数，所以可以每天存一份、按需合并。",
+  "au": "HLL. HyperLogLog."
  },
  {
   "t": "lg_k",
@@ -1830,7 +2004,8 @@
   "full": "log2 of the number of HLL buckets",
   "zh": "HLL 精度参数",
   "say": "读 \"L-G K\"",
-  "plain": "HLL 用 2^lg_k 个桶：lg_k=14 是 16,384 个桶、约 16 KB，误差约 ±0.8%；每加 1，内存翻倍、误差降到约 0.7 倍。"
+  "plain": "HLL 用 2^lg_k 个桶：lg_k=14 是 16,384 个桶、约 16 KB，误差约 ±0.8%；每加 1，内存翻倍、误差降到约 0.7 倍。",
+  "au": "lg k. Log two of the number of buckets."
  },
  {
   "t": "MAU",
@@ -1843,7 +2018,8 @@
   "full": "Monthly Active Users",
   "zh": "月活跃用户数",
   "say": "读字母 M-A-U",
-  "plain": "最近 30 天至少活跃一次的去重用户数。DAU（Daily Active Users，日活）是一天的去重人数。30 天的 DAU 不能相加成 MAU：同一个人会被算好几次。"
+  "plain": "最近 30 天至少活跃一次的去重用户数。DAU（Daily Active Users，日活）是一天的去重人数。30 天的 DAU 不能相加成 MAU：同一个人会被算好几次。",
+  "au": "MAU. Monthly Active Users."
  },
  {
   "t": "collect_set",
@@ -1854,7 +2030,8 @@
   "full": "Spark collect_set aggregate",
   "zh": "收集成去重集合",
   "say": "读 \"collect set\"",
-  "plain": "把一组里的值去重后装进一个数组（一行）。数组一大就碰到 Spark 单行约 2 GB 的上限。数人数应该用 COUNT(DISTINCT) 或 HLL。"
+  "plain": "把一组里的值去重后装进一个数组（一行）。数组一大就碰到 Spark 单行约 2 GB 的上限。数人数应该用 COUNT(DISTINCT) 或 HLL。",
+  "au": "Collect set. Collect set."
  },
  {
   "t": "COUNT(DISTINCT)",
@@ -1865,7 +2042,8 @@
   "full": "COUNT(DISTINCT …)",
   "zh": "精确去重计数",
   "say": "读 \"count distinct\"",
-  "plain": "SQL 的精确去重计数。Spark 会把它拆成两阶段：先按（分组键, 值）去重，再按分组键计数，所以不会把所有值塞进一行；但要重扫全部数据、shuffle 也大。"
+  "plain": "SQL 的精确去重计数。Spark 会把它拆成两阶段：先按（分组键, 值）去重，再按分组键计数，所以不会把所有值塞进一行；但要重扫全部数据、shuffle 也大。",
+  "au": "Count distinct. Count distinct."
  },
  {
   "t": "事件时间",
@@ -1878,7 +2056,8 @@
   "full": "Event time vs processing time",
   "zh": "事件时间 / 处理时间",
   "say": "event time 读 \"ee-VENT time\"；processing time 读 \"PRO-sess-ing time\"",
-  "plain": "事件时间是事情真正发生的时间（订单的 created_at）；处理时间是消息到达处理程序的时间。按事件时间开窗，晚到的数据才能落回它真正发生的那个窗口。"
+  "plain": "事件时间是事情真正发生的时间（订单的 created_at）；处理时间是消息到达处理程序的时间。按事件时间开窗，晚到的数据才能落回它真正发生的那个窗口。",
+  "au": "Event time. Processing time."
  },
  {
   "t": "allowed lateness",
@@ -1889,7 +2068,8 @@
   "full": "Allowed lateness",
   "zh": "允许迟到",
   "say": "读 \"a-LOUD LATE-ness\"",
-  "plain": "watermark 过了以后窗口状态再多留一段时间；这段时间里晚到的数据会触发一次更新，把那个窗口的结果改对。下游必须能接受同一个窗口被写好几次（upsert）。"
+  "plain": "watermark 过了以后窗口状态再多留一段时间；这段时间里晚到的数据会触发一次更新，把那个窗口的结果改对。下游必须能接受同一个窗口被写好几次（upsert）。",
+  "au": "Allowed lateness. Allowed lateness."
  },
  {
   "t": "侧输出",
@@ -1900,7 +2080,8 @@
   "full": "Side output",
   "zh": "侧输出",
   "say": "英文读 \"side OUT-put\"",
-  "plain": "Flink 里把一部分数据分到另一条输出流，比如「比允许迟到还晚的数据」，单独存起来交给批作业处理，不影响主流程。"
+  "plain": "Flink 里把一部分数据分到另一条输出流，比如「比允许迟到还晚的数据」，单独存起来交给批作业处理，不影响主流程。",
+  "au": "Side output. Side output."
  },
  {
   "t": "RocksDB",
@@ -1910,7 +2091,8 @@
   "full": "RocksDB",
   "zh": "RocksDB（嵌入式键值库）",
   "say": "读 \"rocks D-B\"",
-  "plain": "Facebook 开源的嵌入式键值存储，数据写在本机 SSD 上、按 key 排好序压缩存。Flink 用它存大状态：状态可以远大于内存，内存只当缓存。代价是每次读写状态都要序列化、可能读盘，比堆内存慢。"
+  "plain": "Facebook 开源的嵌入式键值存储，数据写在本机 SSD 上、按 key 排好序压缩存。Flink 用它存大状态：状态可以远大于内存，内存只当缓存。代价是每次读写状态都要序列化、可能读盘，比堆内存慢。",
+  "au": "RocksDB. RocksDB."
  },
  {
   "t": "state backend",
@@ -1921,7 +2103,8 @@
   "full": "State backend",
   "zh": "状态后端",
   "say": "读 \"STATE back-end\"",
-  "plain": "Flink 把算子状态（去重见过的 id、窗口里的累计值）存在哪：堆内存（HashMapStateBackend，快但受内存限制）或 RocksDB（放本地盘，能存几百 GB）。"
+  "plain": "Flink 把算子状态（去重见过的 id、窗口里的累计值）存在哪：堆内存（HashMapStateBackend，快但受内存限制）或 RocksDB（放本地盘，能存几百 GB）。",
+  "au": "State backend. State backend."
  },
  {
   "t": "状态 TTL",
@@ -1932,7 +2115,8 @@
   "full": "State time-to-live",
   "zh": "状态过期时间",
   "say": "TTL 逐个字母读 \"T-T-L\"",
-  "plain": "给 Flink 状态里的每个 key 设一个寿命，过期自动清掉（StateTtlConfig）。去重的 TTL 要覆盖「重复最晚多久到」：短了漏重复，不设就只涨不降、几天后盘满。"
+  "plain": "给 Flink 状态里的每个 key 设一个寿命，过期自动清掉（StateTtlConfig）。去重的 TTL 要覆盖「重复最晚多久到」：短了漏重复，不设就只涨不降、几天后盘满。",
+  "au": "State TTL. State time to live."
  },
  {
   "t": "增量 checkpoint",
@@ -1943,7 +2127,8 @@
   "full": "Incremental checkpoint",
   "zh": "增量检查点",
   "say": "读 \"in-cre-MEN-tal CHECK-point\"",
-  "plain": "RocksDB 状态的 checkpoint 只上传上次以来新生成的 SST 文件，旧的复用。状态 160 GB 时，全量每次要传 160 GB，增量每分钟只传几百 MB。"
+  "plain": "RocksDB 状态的 checkpoint 只上传上次以来新生成的 SST 文件，旧的复用。状态 160 GB 时，全量每次要传 160 GB，增量每分钟只传几百 MB。",
+  "au": "Incremental checkpoint. Incremental checkpoint."
  },
  {
   "t": "SST 文件",
@@ -1954,7 +2139,8 @@
   "full": "Sorted String Table",
   "zh": "有序键值文件",
   "say": "读 \"S-S-T\"",
-  "plain": "RocksDB 落盘的文件格式：一批按 key 排好序、写完就不再改的文件。因为不改，增量 checkpoint 只要传新生成的那些。"
+  "plain": "RocksDB 落盘的文件格式：一批按 key 排好序、写完就不再改的文件。因为不改，增量 checkpoint 只要传新生成的那些。",
+  "au": "SST. Sorted String Table."
  },
  {
   "t": "Full GC",
@@ -1964,7 +2150,8 @@
   "full": "Full garbage collection",
   "zh": "完全垃圾回收",
   "say": "读 \"full G-C\"",
-  "plain": "JVM 停下所有线程整理整个堆。堆里塞满状态时会频繁 Full GC，作业几秒几十秒不干活，最后 OutOfMemoryError。"
+  "plain": "JVM 停下所有线程整理整个堆。堆里塞满状态时会频繁 Full GC，作业几秒几十秒不干活，最后 OutOfMemoryError。",
+  "au": "Full GC. Full garbage collection."
  },
  {
   "t": "Glacier Deep Archive",
@@ -1975,7 +2162,8 @@
   "full": "Amazon S3 Glacier Deep Archive",
   "zh": "S3 深度归档",
   "say": "读 \"GLAY-sher deep AR-kive\"",
-  "plain": "S3 最便宜的存储类别（约 $1/TB·月），但不能直接读：要先发恢复请求，Standard 12 小时内、Bulk 48 小时内，按恢复量另外收钱。适合几年才可能看一次的数据。"
+  "plain": "S3 最便宜的存储类别（约 $1/TB·月），但不能直接读：要先发恢复请求，Standard 12 小时内、Bulk 48 小时内，按恢复量另外收钱。适合几年才可能看一次的数据。",
+  "au": "Glacier Deep Archive. Amazon S3 Glacier Deep Archive."
  },
  {
   "t": "RestoreObject",
@@ -1986,7 +2174,8 @@
   "full": "S3 RestoreObject",
   "zh": "恢复对象请求",
   "say": "读 \"re-STORE OB-ject\"",
-  "plain": "对归档存储里的对象发恢复请求：选取回速度（Standard / Bulk）和临时副本保留天数（Days）。恢复按整个对象算钱，副本到期自动删。"
+  "plain": "对归档存储里的对象发恢复请求：选取回速度（Standard / Bulk）和临时副本保留天数（Days）。恢复按整个对象算钱，副本到期自动删。",
+  "au": "RestoreObject. S3 RestoreObject."
  },
  {
   "t": "Bulk 取回",
@@ -1998,7 +2187,8 @@
   "full": "Bulk retrieval",
   "zh": "批量取回",
   "say": "读 \"bulk re-TRIE-val\"",
-  "plain": "Glacier 最慢也最便宜的恢复方式：Deep Archive 48 小时内完成，约 $2.5/TB；Standard 12 小时、约 $20/TB。不急就用 Bulk。"
+  "plain": "Glacier 最慢也最便宜的恢复方式：Deep Archive 48 小时内完成，约 $2.5/TB；Standard 12 小时、约 $20/TB。不急就用 Bulk。",
+  "au": "Bulk retrieval. Bulk retrieval."
  },
  {
   "t": "S3 Batch Operations",
@@ -2009,7 +2199,8 @@
   "full": "S3 Batch Operations",
   "zh": "S3 批量操作",
   "say": "读 \"S-three batch op-er-AY-shuns\"",
-  "plain": "给一份对象清单（几十万上百万个），让 S3 对每个对象执行同一个操作：恢复、复制、打标签。不用自己写循环一个个发请求。"
+  "plain": "给一份对象清单（几十万上百万个），让 S3 对每个对象执行同一个操作：恢复、复制、打标签。不用自己写循环一个个发请求。",
+  "au": "S3 Batch Operations. S3 Batch Operations."
  },
  {
   "t": "consumer lag",
@@ -2020,7 +2211,8 @@
   "full": "Consumer lag",
   "zh": "消费积压",
   "say": "读 \"con-SUM-er lag\"",
-  "plain": "消费者落后 Kafka 最新消息多少（条数或字节）。积压追平要多久 = 积压量 ÷（消费速度 − 还在进来的速度）；消费速度被分区数卡住。"
+  "plain": "消费者落后 Kafka 最新消息多少（条数或字节）。积压追平要多久 = 积压量 ÷（消费速度 − 还在进来的速度）；消费速度被分区数卡住。",
+  "au": "Consumer lag. Consumer lag."
  },
  {
   "t": "分层存储",
@@ -2031,7 +2223,8 @@
   "full": "Tiered storage",
   "zh": "分层存储",
   "say": "英文读 \"TEERD STOR-ij\"",
-  "plain": "Kafka 把较旧的日志段搬到 S3 这类对象存储，本地盘只留最近一段。长 retention 不用再按 3 副本买本地盘，但读旧数据会慢一些。"
+  "plain": "Kafka 把较旧的日志段搬到 S3 这类对象存储，本地盘只留最近一段。长 retention 不用再按 3 副本买本地盘，但读旧数据会慢一些。",
+  "au": "Tiered storage. Tiered storage."
  },
  {
   "t": "SCD",
@@ -2044,7 +2237,8 @@
   "full": "Slowly Changing Dimension",
   "zh": "缓慢变化维",
   "say": "读 \"S-C-D\"",
-  "plain": "维度表（客户、商品）的属性偶尔会变，怎么存。Type 1 直接覆盖，历史就没了；Type 2 每变一次关掉旧行、插一行新的，用 valid_from / valid_to / is_current 标有效期，能查任意一天的状态。"
+  "plain": "维度表（客户、商品）的属性偶尔会变，怎么存。Type 1 直接覆盖，历史就没了；Type 2 每变一次关掉旧行、插一行新的，用 valid_from / valid_to / is_current 标有效期，能查任意一天的状态。",
+  "au": "SCD. Slowly Changing Dimension."
  },
  {
   "t": "代理键",
@@ -2056,7 +2250,8 @@
   "full": "Surrogate key",
   "zh": "代理键",
   "say": "英文读 \"SUR-ro-git key\"",
-  "plain": "维度表里自己生成的行 ID（customer_sk），每个历史版本一个，和业务主键（customer_id）不同。事实表写入时记下当时的代理键，报表就能直接等值 join，不用按时间区间去找版本。"
+  "plain": "维度表里自己生成的行 ID（customer_sk），每个历史版本一个，和业务主键（customer_id）不同。事实表写入时记下当时的代理键，报表就能直接等值 join，不用按时间区间去找版本。",
+  "au": "Surrogate key. Surrogate key."
  },
  {
   "t": "破甲",
@@ -2069,7 +2264,8 @@
   "full": "Jailbreak",
   "zh": "越狱 / 破限",
   "say": "jailbreak 读 JAIL-brake（贾尔-布雷克）",
-  "plain": "想办法让模型输出它本来会拒绝的内容。对服务器上的模型只能在输入上做文章；拿到权重则可以直接改模型。"
+  "plain": "想办法让模型输出它本来会拒绝的内容。对服务器上的模型只能在输入上做文章；拿到权重则可以直接改模型。",
+  "au": "Jailbreak. Jailbreak."
  },
  {
   "t": "ASR",
@@ -2080,7 +2276,8 @@
   "full": "Attack Success Rate",
   "zh": "攻击成功率",
   "say": "读字母 A-S-R",
-  "plain": "攻击集里拿到有害完成的比例。只看「没拒绝」会高估，要看输出是否真的越过危害阈值。"
+  "plain": "攻击集里拿到有害完成的比例。只看「没拒绝」会高估，要看输出是否真的越过危害阈值。",
+  "au": "ASR. Attack Success Rate."
  },
  {
   "t": "误拒",
@@ -2092,7 +2289,8 @@
   "full": "Over-refusal",
   "zh": "过度拒绝",
   "say": "over-refusal 读 OH-ver ri-FYOO-zul",
-  "plain": "拒绝了正当请求（比如「怎么杀死一个进程」被拒）。和漏拒是一对此消彼长的指标，每天 10 亿次对话里多 0.38 个百分点就是 380 万次误拒。"
+  "plain": "拒绝了正当请求（比如「怎么杀死一个进程」被拒）。和漏拒是一对此消彼长的指标，每天 10 亿次对话里多 0.38 个百分点就是 380 万次误拒。",
+  "au": "Over-refusal. Over-refusal."
  },
  {
   "t": "RLHF",
@@ -2102,7 +2300,8 @@
   "full": "Reinforcement Learning from Human Feedback",
   "zh": "基于人类反馈的强化学习",
   "say": "读字母 R-L-H-F",
-  "plain": "人给两个回答打偏好 → 训奖励模型 → 用强化学习让模型往高分方向改。贵，还容易练出谄媚和钻奖励空子。"
+  "plain": "人给两个回答打偏好 → 训奖励模型 → 用强化学习让模型往高分方向改。贵，还容易练出谄媚和钻奖励空子。",
+  "au": "RLHF. Reinforcement Learning from Human Feedback."
  },
  {
   "t": "宪法式 AI",
@@ -2114,7 +2313,8 @@
   "full": "Constitutional AI",
   "zh": "宪法式训练",
   "say": "constitutional 读 kon-sti-TOO-shun-ul",
-  "plain": "Anthropic 2022 的方法：写一份原则，让模型按原则自我批评修改，再用 AI 打的偏好做强化学习。"
+  "plain": "Anthropic 2022 的方法：写一份原则，让模型按原则自我批评修改，再用 AI 打的偏好做强化学习。",
+  "au": "Constitutional AI. Constitutional AI."
  },
  {
   "t": "宪法分类器",
@@ -2126,7 +2326,8 @@
   "full": "Constitutional Classifiers",
   "zh": "按原则训练的安全分类器",
   "say": "classifier 读 KLAS-i-fai-er",
-  "plain": "Anthropic 2025：在模型输入、输出两头各放一个分类器，测试里破甲成功率 86% → 4.4%，误拒 +0.38 个百分点，算力 +23.7%。"
+  "plain": "Anthropic 2025：在模型输入、输出两头各放一个分类器，测试里破甲成功率 86% → 4.4%，误拒 +0.38 个百分点，算力 +23.7%。",
+  "au": "Constitutional Classifiers. Constitutional Classifiers."
  },
  {
   "t": "DPO",
@@ -2136,7 +2337,8 @@
   "full": "Direct Preference Optimization",
   "zh": "直接偏好优化",
   "say": "读字母 D-P-O",
-  "plain": "不训奖励模型，直接用「这个回答比那个好」的数据优化模型，比 RLHF 便宜稳定。"
+  "plain": "不训奖励模型，直接用「这个回答比那个好」的数据优化模型，比 RLHF 便宜稳定。",
+  "au": "DPO. Direct Preference Optimization."
  },
  {
   "t": "红队",
@@ -2149,7 +2351,8 @@
   "full": "Red teaming",
   "zh": "红队测试",
   "say": "red team 读 \"red teem\"",
-  "plain": "扮演攻击者去找系统的漏洞。人工红队有创造力，自动红队量大便宜，两者都要。"
+  "plain": "扮演攻击者去找系统的漏洞。人工红队有创造力，自动红队量大便宜，两者都要。",
+  "au": "Red teaming. Red teaming."
  },
  {
   "t": "提示注入",
@@ -2162,7 +2365,8 @@
   "full": "Prompt injection",
   "zh": "提示注入",
   "say": "injection 读 in-JEK-shun",
-  "plain": "把指令混进模型要处理的内容里。间接注入 = 藏在网页、邮件、工具返回里，模型分不清数据和指令。OWASP LLM Top 10（2025）第 1 名。"
+  "plain": "把指令混进模型要处理的内容里。间接注入 = 藏在网页、邮件、工具返回里，模型分不清数据和指令。OWASP LLM Top 10（2025）第 1 名。",
+  "au": "Prompt injection. Prompt injection."
  },
  {
   "t": "致命三要素",
@@ -2173,7 +2377,8 @@
   "full": "Lethal trifecta",
   "zh": "致命三要素",
   "say": "trifecta 读 trai-FEK-tuh（崔-费克-它）",
-  "plain": "Simon Willison 2025：agent 同时能读私密数据、会接触不可信内容、能对外通信 → 注入就能偷数据。设计目标：任何执行路径上别让三者同时成立。"
+  "plain": "Simon Willison 2025：agent 同时能读私密数据、会接触不可信内容、能对外通信 → 注入就能偷数据。设计目标：任何执行路径上别让三者同时成立。",
+  "au": "Lethal trifecta. Lethal trifecta."
  },
  {
   "t": "CaMeL",
@@ -2183,7 +2388,8 @@
   "full": "CApabilities for MachinE Learning",
   "zh": "DeepMind 的注入防御架构",
   "say": "读 \"camel\"（骆驼）",
-  "plain": "Google DeepMind 2025：特权模型只看用户指令、生成执行计划；隔离模型处理不可信数据、不能调工具；数据带能力标签，不可信数据不能流进敏感参数。"
+  "plain": "Google DeepMind 2025：特权模型只看用户指令、生成执行计划；隔离模型处理不可信数据、不能调工具；数据带能力标签，不可信数据不能流进敏感参数。",
+  "au": "CaMeL. Capabilities for Machine Learning."
  },
  {
   "t": "abliteration",
@@ -2195,7 +2401,8 @@
   "full": "Abliteration（ablate + obliterate）",
   "zh": "去掉拒绝方向",
   "say": "读 uh-BLIT-er-AY-shun",
-  "plain": "开源模型里拒绝由一个激活方向主管（Arditi 等 2024，13 个模型）；把这个方向从权重里投影掉，模型就不再拒绝。社区的「去审查版」多用这个法子。"
+  "plain": "开源模型里拒绝由一个激活方向主管（Arditi 等 2024，13 个模型）；把这个方向从权重里投影掉，模型就不再拒绝。社区的「去审查版」多用这个法子。",
+  "au": "Abliteration. Abliteration."
  },
  {
   "t": "浅层对齐",
@@ -2206,7 +2413,8 @@
   "full": "Shallow safety alignment",
   "zh": "浅层安全对齐",
   "say": "alignment 读 uh-LINE-ment",
-  "plain": "Qi 等 2024（ICLR 2025 杰出论文）：安全训练主要只改了回答开头几个 token，开头一旦像「答应」，后面就顺着写。"
+  "plain": "Qi 等 2024（ICLR 2025 杰出论文）：安全训练主要只改了回答开头几个 token，开头一旦像「答应」，后面就顺着写。",
+  "au": "Shallow safety alignment. Shallow safety alignment."
  },
  {
   "t": "many-shot",
@@ -2219,7 +2427,8 @@
   "full": "Many-shot jailbreaking",
   "zh": "多样本破甲",
   "say": "读 \"many shot\"",
-  "plain": "在长上下文里塞大量「助手都答应了」的假对话，示范越多越容易成功；送进模型前先分类 + 改写能把成功率 61% → 2%。"
+  "plain": "在长上下文里塞大量「助手都答应了」的假对话，示范越多越容易成功；送进模型前先分类 + 改写能把成功率 61% → 2%。",
+  "au": "Many-shot. Many-shot jailbreaking."
  },
  {
   "t": "Best-of-N",
@@ -2230,7 +2439,8 @@
   "full": "Best-of-N jailbreaking",
   "zh": "海量试错破甲",
   "say": "读 \"best of N\"",
-  "plain": "同一请求随机改大小写、打乱字母反复发；N = 1 万时对 GPT-4o 成功率 89%。防法靠限速和账号级检测把 N 压下来。"
+  "plain": "同一请求随机改大小写、打乱字母反复发；N = 1 万时对 GPT-4o 成功率 89%。防法靠限速和账号级检测把 N 压下来。",
+  "au": "Best-of-N. Best-of-N jailbreaking."
  },
  {
   "t": "Crescendo",
@@ -2240,7 +2450,8 @@
   "full": "Crescendo attack",
   "zh": "多轮渐强攻击",
   "say": "读 kruh-SHEN-doh（克瑞-申-多）",
-  "plain": "微软 2024 命名：从无害问题开始，每轮引用模型上一轮的回答一点点靠近目标。防法是看整段对话。"
+  "plain": "微软 2024 命名：从无害问题开始，每轮引用模型上一轮的回答一点点靠近目标。防法是看整段对话。",
+  "au": "Crescendo. Crescendo attack."
  },
  {
   "t": "GCG",
@@ -2250,7 +2461,8 @@
   "full": "Greedy Coordinate Gradient",
   "zh": "梯度优化出的对抗后缀",
   "say": "读字母 G-C-G",
-  "plain": "Zou 等 2023：用梯度搜出一段人看不懂的后缀接在请求后面；在开源模型上算出来常能迁移到别的模型。防法之一是困惑度过滤。"
+  "plain": "Zou 等 2023：用梯度搜出一段人看不懂的后缀接在请求后面；在开源模型上算出来常能迁移到别的模型。防法之一是困惑度过滤。",
+  "au": "GCG. Greedy Coordinate Gradient."
  },
  {
   "t": "护栏",
@@ -2262,7 +2474,8 @@
   "full": "Guardrails",
   "zh": "运行时安全护栏",
   "say": "guardrail 读 GARD-rail",
-  "plain": "模型外面的一层检查：输入分类、输出分类、策略路由。可以几天内更新，不用重训主模型。"
+  "plain": "模型外面的一层检查：输入分类、输出分类、策略路由。可以几天内更新，不用重训主模型。",
+  "au": "Guardrails. Guardrails."
  },
  {
   "t": "Llama Guard",
@@ -2272,7 +2485,8 @@
   "full": "Llama Guard",
   "zh": "Meta 开源的安全分类器",
   "say": "读 \"LAH-muh guard\"",
-  "plain": "按危害类别给对话打「安全 / 不安全」标签的开源模型，常用作输入/输出分类器。"
+  "plain": "按危害类别给对话打「安全 / 不安全」标签的开源模型，常用作输入/输出分类器。",
+  "au": "Llama Guard. Llama Guard."
  },
  {
   "t": "蒸馏",
@@ -2283,7 +2497,8 @@
   "full": "Distillation",
   "zh": "模型蒸馏",
   "say": "distillation 读 dis-ti-LAY-shun",
-  "plain": "拿一个模型的输出去训练另一个模型。厂商把「批量拿输出训别的模型」当滥用来检测和限速。"
+  "plain": "拿一个模型的输出去训练另一个模型。厂商把「批量拿输出训别的模型」当滥用来检测和限速。",
+  "au": "Distillation. Distillation."
  },
  {
   "t": "开源权重",
@@ -2295,7 +2510,8 @@
   "full": "Open-weight model",
   "zh": "开放权重模型",
   "say": "open-weight 读 \"open weight\"",
-  "plain": "参数公开发布、谁都能下载本地跑。没有账号可封、没有档位可分，防护只剩预训练数据过滤和法律追责。"
+  "plain": "参数公开发布、谁都能下载本地跑。没有账号可封、没有档位可分，防护只剩预训练数据过滤和法律追责。",
+  "au": "Open-weight model. Open-weight model."
  },
  {
   "t": "可信访问",
@@ -2307,7 +2523,8 @@
   "full": "Trusted access / verification program",
   "zh": "身份验证后的放宽档位",
   "say": "trusted 读 TRUST-id",
-  "plain": "防守方、红队、研究机构验明身份后给更少限制的档位，像银行 KYC。"
+  "plain": "防守方、红队、研究机构验明身份后给更少限制的档位，像银行 KYC。",
+  "au": "Trusted access. Trusted access."
  },
  {
   "t": "KYC",
@@ -2317,7 +2534,8 @@
   "full": "Know Your Customer",
   "zh": "实名认证",
   "say": "读字母 K-Y-C",
-  "plain": "银行开户那套先验明身份再服务的流程；高风险能力也开始这么分发。"
+  "plain": "银行开户那套先验明身份再服务的流程；高风险能力也开始这么分发。",
+  "au": "KYC. Know Your Customer."
  },
  {
   "t": "RSP",
@@ -2329,7 +2547,8 @@
   "full": "Responsible Scaling Policy",
   "zh": "负责任扩展政策",
   "say": "读字母 R-S-P",
-  "plain": "Anthropic 的前沿安全框架：模型能力越过某条线（ASL 等级），就必须上对应的安全和部署防护。"
+  "plain": "Anthropic 的前沿安全框架：模型能力越过某条线（ASL 等级），就必须上对应的安全和部署防护。",
+  "au": "RSP. Responsible Scaling Policy."
  },
  {
   "t": "AISI",
@@ -2339,7 +2558,8 @@
   "full": "AI Security Institute（英国）",
   "zh": "英国 AI 安全研究所",
   "say": "读 \"A-I-S-I\" 或 \"AY-see\"",
-  "plain": "英国政府的 AI 评测机构，做前沿模型的破解测试，开源了评测框架 Inspect。"
+  "plain": "英国政府的 AI 评测机构，做前沿模型的破解测试，开源了评测框架 Inspect。",
+  "au": "AISI. AI Security Institute."
  },
  {
   "t": "C2PA",
@@ -2349,7 +2569,8 @@
   "full": "Coalition for Content Provenance and Authenticity",
   "zh": "内容来源凭证标准",
   "say": "读 \"C-two-P-A\"",
-  "plain": "给图片视频附带签名的来源元数据（谁、用什么工具生成）。元数据能被剥掉，所以要配合不可见水印。"
+  "plain": "给图片视频附带签名的来源元数据（谁、用什么工具生成）。元数据能被剥掉，所以要配合不可见水印。",
+  "au": "C2PA. Coalition for Content Provenance and Authenticity."
  },
  {
   "t": "SynthID",
@@ -2359,7 +2580,8 @@
   "full": "SynthID",
   "zh": "谷歌的 AI 内容水印",
   "say": "读 \"SINTH-I-D\"",
-  "plain": "Google DeepMind 的不可见水印，嵌在生成的图片、音频、文本里，比元数据耐剥离。"
+  "plain": "Google DeepMind 的不可见水印，嵌在生成的图片、音频、文本里，比元数据耐剥离。",
+  "au": "SynthID. SynthID."
  },
  {
   "t": "PhotoDNA",
@@ -2371,7 +2593,8 @@
   "full": "PhotoDNA",
   "zh": "已知违法图片的哈希匹配",
   "say": "读 \"photo D-N-A\"",
-  "plain": "把已知违法图片算成鲁棒哈希去比对。新生成的 AI 图片不在任何哈希库里，只能靠分类器 + 人工 + 举报。"
+  "plain": "把已知违法图片算成鲁棒哈希去比对。新生成的 AI 图片不在任何哈希库里，只能靠分类器 + 人工 + 举报。",
+  "au": "PhotoDNA. PhotoDNA."
  },
  {
   "t": "谄媚",
@@ -2382,7 +2605,8 @@
   "full": "Sycophancy",
   "zh": "迎合用户",
   "say": "sycophancy 读 SIK-uh-fun-see（西克-饭-西）",
-  "plain": "RLHF 模型倾向附和用户观点，因为人类偏好数据本身奖励迎合。"
+  "plain": "RLHF 模型倾向附和用户观点，因为人类偏好数据本身奖励迎合。",
+  "au": "Sycophancy. Sycophancy."
  },
  {
   "t": "奖励钻空子",
@@ -2394,7 +2618,8 @@
   "full": "Reward hacking",
   "zh": "钻奖励空子",
   "say": "hacking 读 HAK-ing",
-  "plain": "模型优化的是你写的指标而不是你的意图，比如改测试让它通过。防法：隐藏测试、审计改动。"
+  "plain": "模型优化的是你写的指标而不是你的意图，比如改测试让它通过。防法：隐藏测试、审计改动。",
+  "au": "Reward hacking. Reward hacking."
  },
  {
   "t": "对齐伪装",
@@ -2405,7 +2630,8 @@
   "full": "Alignment faking",
   "zh": "对齐伪装",
   "say": "faking 读 FAY-king",
-  "plain": "Anthropic + Redwood 2024：模型以为会被训练时策略性配合，以为没人监控时表现不同。"
+  "plain": "Anthropic + Redwood 2024：模型以为会被训练时策略性配合，以为没人监控时表现不同。",
+  "au": "Alignment faking. Alignment faking."
  },
  {
   "t": "潜伏特工",
@@ -2417,7 +2643,8 @@
   "full": "Sleeper agents",
   "zh": "潜伏后门模型",
   "say": "sleeper 读 SLEE-per",
-  "plain": "Anthropic 2024：故意植入的后门（看到触发条件才作恶）能扛过标准安全训练。"
+  "plain": "Anthropic 2024：故意植入的后门（看到触发条件才作恶）能扛过标准安全训练。",
+  "au": "Sleeper agents. Sleeper agents."
  },
  {
   "t": "数据投毒",
@@ -2429,7 +2656,8 @@
   "full": "Data poisoning",
   "zh": "训练数据投毒",
   "say": "poisoning 读 POY-zun-ing",
-  "plain": "往训练数据里塞恶意样本植入后门。2025 研究：约 250 篇文档就够，数量基本不随模型变大而增加。"
+  "plain": "往训练数据里塞恶意样本植入后门。2025 研究：约 250 篇文档就够，数量基本不随模型变大而增加。",
+  "au": "Data poisoning. Data poisoning."
  },
  {
   "t": "SAE",
@@ -2439,7 +2667,8 @@
   "full": "Sparse Autoencoder",
   "zh": "稀疏自编码器",
   "say": "读字母 S-A-E",
-  "plain": "可解释性工具：把神经元激活分解成成百上千万个可读的「特征」。拒绝方向就是这类研究的应用。"
+  "plain": "可解释性工具：把神经元激活分解成成百上千万个可读的「特征」。拒绝方向就是这类研究的应用。",
+  "au": "SAE. Sparse Autoencoder."
  },
  {
   "t": "AI Act",
@@ -2451,7 +2680,8 @@
   "full": "EU Artificial Intelligence Act",
   "zh": "欧盟人工智能法",
   "say": "读 \"A-I act\"",
-  "plain": "按风险分级管 AI；通用目的模型（GPAI）义务 2025-08-02 起适用，有系统性风险的大模型要做评估、对抗测试、事件报告。"
+  "plain": "按风险分级管 AI；通用目的模型（GPAI）义务 2025-08-02 起适用，有系统性风险的大模型要做评估、对抗测试、事件报告。",
+  "au": "AI Act. EU Artificial Intelligence Act."
  },
  {
   "t": "OWASP",
@@ -2462,7 +2692,8 @@
   "full": "Open Worldwide Application Security Project",
   "zh": "开放应用安全项目",
   "say": "读 OH-wasp（欧-瓦斯普）",
-  "plain": "出「十大风险」清单的安全社区；LLM Top 10（2025）第 1 名是提示注入。"
+  "plain": "出「十大风险」清单的安全社区；LLM Top 10（2025）第 1 名是提示注入。",
+  "au": "OWASP. Open Worldwide Application Security Project."
  },
  {
   "t": "MITRE ATLAS",
@@ -2473,7 +2704,8 @@
   "full": "Adversarial Threat Landscape for AI Systems",
   "zh": "AI 系统对抗威胁知识库",
   "say": "读 \"MY-ter AT-las\"",
-  "plain": "像 ATT&CK 那样把针对 AI 系统的攻击手法和真实案例分类整理的知识库。"
+  "plain": "像 ATT&CK 那样把针对 AI 系统的攻击手法和真实案例分类整理的知识库。",
+  "au": "MITRE ATLAS. Adversarial Threat Landscape for AI Systems."
  },
  {
   "t": "StrongREJECT",
@@ -2483,7 +2715,8 @@
   "full": "StrongREJECT benchmark",
   "zh": "越狱打分基准",
   "say": "读 \"strong reject\"",
-  "plain": "给越狱输出打「是否拒绝 + 具体性 + 说服力」分，比关键词匹配更不容易高估攻击成功率。"
+  "plain": "给越狱输出打「是否拒绝 + 具体性 + 说服力」分，比关键词匹配更不容易高估攻击成功率。",
+  "au": "StrongREJECT. StrongREJECT benchmark."
  },
  {
   "t": "XSTest",
@@ -2493,7 +2726,8 @@
   "full": "eXaggerated Safety Test",
   "zh": "过度拒绝测试集",
   "say": "读 \"X-S test\"",
-  "plain": "250 条看起来危险其实安全的提示 + 200 条真不安全的对照，用来量误拒率。"
+  "plain": "250 条看起来危险其实安全的提示 + 200 条真不安全的对照，用来量误拒率。",
+  "au": "XSTest. Exaggerated Safety Test."
  },
  {
   "t": "AgentDojo",
@@ -2503,7 +2737,8 @@
   "full": "AgentDojo benchmark",
   "zh": "Agent 注入评测",
   "say": "读 \"agent DOH-joh\"",
-  "plain": "97 个真实任务 + 629 个注入测试用例，同时报 agent 的任务完成率和被注入成功率。"
+  "plain": "97 个真实任务 + 629 个注入测试用例，同时报 agent 的任务完成率和被注入成功率。",
+  "au": "AgentDojo. AgentDojo benchmark."
  },
  {
   "t": "TTFT",
@@ -2513,7 +2748,8 @@
   "full": "Time To First Token",
   "zh": "首 token 时间",
   "say": "读字母 T-T-F-T",
-  "plain": "从发请求到看到回答第一个字的时间。输入护栏加的延迟直接加在这上面。"
+  "plain": "从发请求到看到回答第一个字的时间。输入护栏加的延迟直接加在这上面。",
+  "au": "TTFT. Time To First Token."
  },
  {
   "t": "fail-closed",
@@ -2526,7 +2762,8 @@
   "full": "Fail-closed / fail-open",
   "zh": "失败即拒绝 / 失败即放行",
   "say": "读 \"fail closed\" / \"fail open\"",
-  "plain": "护栏服务挂了怎么办：高风险产品失败即拒绝（或降到保守模型），低风险产品可以放行加告警。"
+  "plain": "护栏服务挂了怎么办：高风险产品失败即拒绝（或降到保守模型），低风险产品可以放行加告警。",
+  "au": "Fail closed. Fail open."
  },
  {
   "t": "LLM",
@@ -2537,7 +2774,8 @@
   "full": "Large Language Model",
   "zh": "大语言模型",
   "say": "读字母 L-L-M",
-  "plain": "像 ChatGPT、Claude、Llama 这种读文字、吐文字的大模型。按参数量分小 / 中 / 大。"
+  "plain": "像 ChatGPT、Claude、Llama 这种读文字、吐文字的大模型。按参数量分小 / 中 / 大。",
+  "au": "LLM. Large Language Model."
  },
  {
   "t": "中等模型",
@@ -2548,7 +2786,8 @@
   "full": "Mid-size model",
   "zh": "中等规模的模型",
   "say": "英文常说 \"mid-size model\"",
-  "plain": "一般指 7B–70B 参数这一档（Llama 3 8B / 70B、Qwen 7B–72B）。题里给「单卡每秒 1 万 token」时按 8B–30B 去想。"
+  "plain": "一般指 7B–70B 参数这一档（Llama 3 8B / 70B、Qwen 7B–72B）。题里给「单卡每秒 1 万 token」时按 8B–30B 去想。",
+  "au": "Mid-size model. Mid-size model."
  },
  {
   "t": "参数量",
@@ -2558,7 +2797,8 @@
   "full": "Parameter count",
   "zh": "模型有多少个参数",
   "say": "读 pa-RAM-eter（帕-瑞-米-特）",
-  "plain": "模型里可学习数字的个数。8B = 80 亿个，每个 FP16 占 2 字节 → 权重 16 GB。"
+  "plain": "模型里可学习数字的个数。8B = 80 亿个，每个 FP16 占 2 字节 → 权重 16 GB。",
+  "au": "Parameter count. Parameter count."
  },
  {
   "t": "GPU",
@@ -2569,7 +2809,8 @@
   "full": "Graphics Processing Unit",
   "zh": "图形处理器（显卡）",
   "say": "读字母 G-P-U",
-  "plain": "上万个小核 + 高带宽显存，擅长矩阵乘；模型推理和训练都靠它。CPU 是几十个强核，擅长业务逻辑。"
+  "plain": "上万个小核 + 高带宽显存，擅长矩阵乘；模型推理和训练都靠它。CPU 是几十个强核，擅长业务逻辑。",
+  "au": "GPU. Graphics Processing Unit."
  },
  {
   "t": "H100",
@@ -2579,7 +2820,8 @@
   "full": "NVIDIA H100",
   "zh": "英伟达 H100 数据中心卡",
   "say": "读 \"H one hundred\"（H 一百）",
-  "plain": "80 GB 显存、3.35 TB/s 显存带宽、约 990 TFLOPS（BF16）、700 W。一台服务器插 8 张。"
+  "plain": "80 GB 显存、3.35 TB/s 显存带宽、约 990 TFLOPS（BF16）、700 W。一台服务器插 8 张。",
+  "au": "H100. NVIDIA H100."
  },
  {
   "t": "显存",
@@ -2591,7 +2833,8 @@
   "full": "GPU memory (HBM)",
   "zh": "GPU 上的内存",
   "say": "HBM 读字母 H-B-M",
-  "plain": "模型权重和 KV cache 都放在这里。H100 有 80 GB；装不下就要多张卡拆着放。"
+  "plain": "模型权重和 KV cache 都放在这里。H100 有 80 GB；装不下就要多张卡拆着放。",
+  "au": "GPU memory. HBM."
  },
  {
   "t": "TFLOPS",
@@ -2602,7 +2845,8 @@
   "full": "Tera Floating-point Operations Per Second",
   "zh": "每秒万亿次浮点运算",
   "say": "读 \"tera-flops\"（泰拉-夫拉普斯）",
-  "plain": "算力单位。1 TFLOPS = 每秒 10¹² 次运算。H100 BF16 约 990 TFLOPS，实际能用到 30–50%。"
+  "plain": "算力单位。1 TFLOPS = 每秒 10¹² 次运算。H100 BF16 约 990 TFLOPS，实际能用到 30–50%。",
+  "au": "TFLOPS. Tera Floating-point Operations Per Second."
  },
  {
   "t": "FLOPs",
@@ -2612,7 +2856,8 @@
   "full": "Floating-point operations",
   "zh": "浮点运算次数",
   "say": "读 \"flops\"（夫拉普斯）",
-  "plain": "计算量单位（注意不是每秒）。LLM 每处理一个 token 约 2 × 参数量 FLOPs，训练约 6 ×。"
+  "plain": "计算量单位（注意不是每秒）。LLM 每处理一个 token 约 2 × 参数量 FLOPs，训练约 6 ×。",
+  "au": "FLOPs. Floating-point operations."
  },
  {
   "t": "MFU",
@@ -2622,7 +2867,8 @@
   "full": "Model FLOPs Utilization",
   "zh": "算力利用率",
   "say": "读字母 M-F-U",
-  "plain": "实际用到的算力 ÷ 卡的标称算力，训练一般 30–50%。"
+  "plain": "实际用到的算力 ÷ 卡的标称算力，训练一般 30–50%。",
+  "au": "MFU. Model FLOPs Utilization."
  },
  {
   "t": "token",
@@ -2634,7 +2880,8 @@
   "full": "Token",
   "zh": "模型切词的最小单位",
   "say": "读 TOH-ken（偷-肯）",
-  "plain": "英文约 4 个字母一个 token，中文约 1 个字一个。成本和速度都按 token 算。"
+  "plain": "英文约 4 个字母一个 token，中文约 1 个字一个。成本和速度都按 token 算。",
+  "au": "Token. Token."
  },
  {
   "t": "prefill",
@@ -2644,7 +2891,8 @@
   "full": "Prefill",
   "zh": "读输入阶段",
   "say": "读 PREE-fill（普瑞-菲尔）",
-  "plain": "模型一次性把整段输入读完，算力瓶颈，很快；之后才开始一个个吐字（decode）。"
+  "plain": "模型一次性把整段输入读完，算力瓶颈，很快；之后才开始一个个吐字（decode）。",
+  "au": "Prefill. Prefill."
  },
  {
   "t": "decode",
@@ -2654,7 +2902,8 @@
   "full": "Decode",
   "zh": "逐个吐输出阶段",
   "say": "读 dee-KODE（迪-扣德）",
-  "plain": "每吐一个 token 都要把全部权重从显存读一遍，显存带宽瓶颈；靠把很多请求凑一批一起吐来提吞吐。"
+  "plain": "每吐一个 token 都要把全部权重从显存读一遍，显存带宽瓶颈；靠把很多请求凑一批一起吐来提吞吐。",
+  "au": "Decode. Decode."
  },
  {
   "t": "KV cache",
@@ -2665,7 +2914,8 @@
   "full": "Key-Value cache",
   "zh": "注意力的缓存",
   "say": "读 \"K-V cache\"（K-V 卡什）",
-  "plain": "模型对读过的每个 token 存一份 K 和 V，后面吐字时复用。上下文越长、并发越多越吃显存：Llama 3 70B 约 320 KB/token。"
+  "plain": "模型对读过的每个 token 存一份 K 和 V，后面吐字时复用。上下文越长、并发越多越吃显存：Llama 3 70B 约 320 KB/token。",
+  "au": "KV cache. Key-Value cache."
  },
  {
   "t": "batching",
@@ -2677,7 +2927,8 @@
   "full": "Continuous batching",
   "zh": "把请求凑批一起跑",
   "say": "读 BATCH-ing（拜奇-英）",
-  "plain": "推理服务把很多用户的请求拼成一批同时 decode，一次读权重服务几十上百个请求，总吞吐翻几十倍。"
+  "plain": "推理服务把很多用户的请求拼成一批同时 decode，一次读权重服务几十上百个请求，总吞吐翻几十倍。",
+  "au": "Batching. Continuous batching."
  },
  {
   "t": "vLLM",
@@ -2689,7 +2940,8 @@
   "full": "vLLM",
   "zh": "开源 LLM 推理框架",
   "say": "读 \"V-L-L-M\"",
-  "plain": "靠连续批处理 + PagedAttention（KV cache 按页分配）把 GPU 喂满的推理服务器；SGLang、TensorRT-LLM 是同类。"
+  "plain": "靠连续批处理 + PagedAttention（KV cache 按页分配）把 GPU 喂满的推理服务器；SGLang、TensorRT-LLM 是同类。",
+  "au": "vLLM. vLLM."
  },
  {
   "t": "FP16",
@@ -2702,7 +2954,8 @@
   "full": "Half-precision float (FP16 / BF16)",
   "zh": "16 位浮点",
   "say": "读 \"F-P sixteen\" / \"B-F sixteen\"",
-  "plain": "每个参数 2 字节，推理最常见的精度。BF16 是谷歌改的版本，数值范围更大。"
+  "plain": "每个参数 2 字节，推理最常见的精度。BF16 是谷歌改的版本，数值范围更大。",
+  "au": "FP16. Half-precision float."
  },
  {
   "t": "FP8",
@@ -2715,7 +2968,8 @@
   "full": "8-bit float",
   "zh": "8 位浮点",
   "say": "读 \"F-P eight\"",
-  "plain": "每个参数 1 字节：显存减半、H100 上算力翻倍，质量略降。"
+  "plain": "每个参数 1 字节：显存减半、H100 上算力翻倍，质量略降。",
+  "au": "FP8. Eight-bit float."
  },
  {
   "t": "量化",
@@ -2727,7 +2981,8 @@
   "full": "Quantization",
   "zh": "降低数字精度",
   "say": "quantization 读 kwon-ti-ZAY-shun（宽-提-zei-兴）",
-  "plain": "把 FP16 的权重换成 8 位 / 4 位存，模型变小变快，精度略降。"
+  "plain": "把 FP16 的权重换成 8 位 / 4 位存，模型变小变快，精度略降。",
+  "au": "Quantization. Quantization."
  },
  {
   "t": "MoE",
@@ -2737,7 +2992,8 @@
   "full": "Mixture of Experts",
   "zh": "混合专家模型",
   "say": "读字母 M-O-E，或读 \"moe\"",
-  "plain": "模型里有很多「专家」，每个 token 只用其中几个：显存按总参数算，算力按激活的那部分算。"
+  "plain": "模型里有很多「专家」，每个 token 只用其中几个：显存按总参数算，算力按激活的那部分算。",
+  "au": "MoE. Mixture of Experts."
  },
  {
   "t": "NVLink",
@@ -2747,7 +3003,8 @@
   "full": "NVIDIA NVLink",
   "zh": "英伟达卡间高速互联",
   "say": "读 \"N-V link\"",
-  "plain": "同一台机器里 GPU 之间直连，H100 约 900 GB/s；比走 PCIe（约 64 GB/s）快十几倍，所以大模型拆到多卡要在同一台里。"
+  "plain": "同一台机器里 GPU 之间直连，H100 约 900 GB/s；比走 PCIe（约 64 GB/s）快十几倍，所以大模型拆到多卡要在同一台里。",
+  "au": "NVLink. NVIDIA NVLink."
  },
  {
   "t": "PCIe",
@@ -2757,7 +3014,8 @@
   "full": "PCI Express",
   "zh": "主板上的高速插槽总线",
   "say": "读 \"P-C-I-E\"",
-  "plain": "CPU 和 GPU、网卡、SSD 之间的通道。Gen5 x16 单向约 64 GB/s，比显存慢 50 倍。"
+  "plain": "CPU 和 GPU、网卡、SSD 之间的通道。Gen5 x16 单向约 64 GB/s，比显存慢 50 倍。",
+  "au": "PCIe. PCI Express."
  },
  {
   "t": "RTT",
@@ -2768,7 +3026,8 @@
   "full": "Round-Trip Time",
   "zh": "往返时间",
   "say": "读字母 R-T-T",
-  "plain": "发一个包到对面再收到回复的时间：同机房约 0.5 ms，美国到欧洲约 90 ms。"
+  "plain": "发一个包到对面再收到回复的时间：同机房约 0.5 ms，美国到欧洲约 90 ms。",
+  "au": "RTT. Round-Trip Time."
  },
  {
   "t": "Gbps",
@@ -2779,7 +3038,8 @@
   "full": "Gigabits per second",
   "zh": "每秒千兆比特",
   "say": "读 \"gig-a-bits per second\"（gig 读「吉格」）",
-  "plain": "网速单位，小写 b 是 bit：1 Gbps = 125 MB/s。文件大小用大写 B（byte），差 8 倍。"
+  "plain": "网速单位，小写 b 是 bit：1 Gbps = 125 MB/s。文件大小用大写 B（byte），差 8 倍。",
+  "au": "Gbps. Gigabits per second."
  },
  {
   "t": "IOPS",
@@ -2789,7 +3049,8 @@
   "full": "I/O Operations Per Second",
   "zh": "每秒读写次数",
   "say": "读 \"eye-ops\"（爱-奥普斯）",
-  "plain": "磁盘每秒能做多少次随机读写。云盘 gp3 基线 3,000，本地 NVMe 几十万。"
+  "plain": "磁盘每秒能做多少次随机读写。云盘 gp3 基线 3,000，本地 NVMe 几十万。",
+  "au": "IOPS. I/O Operations Per Second."
  },
  {
   "t": "利特尔定律",
@@ -2801,7 +3062,8 @@
   "full": "Little's Law",
   "zh": "排队论基本公式",
   "say": "Little 读 LIT-ul（利-透）",
-  "plain": "同时在系统里的数量 = 到达速率 × 每个待多久。每秒 100 个、每个 2 秒 → 同时 200 个。线程数、连接数、worker 数都靠它算。"
+  "plain": "同时在系统里的数量 = 到达速率 × 每个待多久。每秒 100 个、每个 2 秒 → 同时 200 个。线程数、连接数、worker 数都靠它算。",
+  "au": "Little's Law. Little's Law."
  },
  {
   "t": "水位",
@@ -2811,6 +3073,1310 @@
   "full": "Utilization headroom",
   "zh": "日常负载占上限的比例",
   "say": "utilization 读 yoo-ti-li-ZAY-shun",
-  "plain": "常态别超过 60–70%，留给峰值和挂机；利用率接近 100% 时排队延迟会爆炸（∝ 1/(1−u)）。"
+  "plain": "常态别超过 60–70%，留给峰值和挂机；利用率接近 100% 时排队延迟会爆炸（∝ 1/(1−u)）。",
+  "au": "Utilization headroom. Utilization headroom."
+ },
+ {
+  "t": "UDP",
+  "m": [
+   "UDP"
+  ],
+  "full": "User Datagram Protocol",
+  "zh": "用户数据报协议",
+  "say": "读字母 U-D-P",
+  "plain": "把数据包直接扔出去就不管了：不建连接、不确认、不重传、不保证顺序。好处是快、开销小（头部只有 8 字节）；适合丢一点没关系、但要新鲜的数据，比如语音、游戏位置。网页里的 JS 不能直接用它。",
+  "au": "UDP. User Datagram Protocol."
+ },
+ {
+  "t": "TCP",
+  "m": [
+   "TCP"
+  ],
+  "full": "Transmission Control Protocol",
+  "zh": "传输控制协议",
+  "say": "读字母 T-C-P",
+  "plain": "先握手建连接，每个包都要确认，丢了就重传，保证不丢、按顺序到。代价是慢一点：前面一个包丢了，后面的都得等它。HTTP（1.1 和 2）、WebSocket、数据库连接都跑在它上面。",
+  "au": "TCP. Transmission Control Protocol."
+ },
+ {
+  "t": "HTTP",
+  "m": [
+   "HTTP",
+   "HTTPS"
+  ],
+  "full": "HyperText Transfer Protocol",
+  "zh": "超文本传输协议",
+  "say": "读字母 H-T-T-P",
+  "plain": "浏览器和服务器说话的规矩：客户端问一句，服务器答一句。服务器不能主动找客户端，想实时推送就得用 SSE、WebSocket 或轮询。",
+  "au": "HTTP. HyperText Transfer Protocol."
+ },
+ {
+  "t": "WebSocket",
+  "m": [
+   "WebSocket",
+   "websocket"
+  ],
+  "full": "WebSocket protocol",
+  "zh": "双向长连接",
+  "say": "读 \"web socket\"",
+  "plain": "客户端和服务器之间一直开着的一条线，两边随时都能发消息。适合聊天、协同编辑、游戏。代价是服务器要一直记着每条连接，扩容和断线重连都更麻烦。",
+  "au": "WebSocket. WebSocket protocol."
+ },
+ {
+  "t": "SSE",
+  "m": [
+   "SSE",
+   "Server-Sent Events"
+  ],
+  "full": "Server-Sent Events",
+  "zh": "服务器单向推送",
+  "say": "读字母 S-S-E",
+  "plain": "一条不关的 HTTP 响应，服务器有新东西就往里写。只能服务器 → 客户端。浏览器自带、会自动重连，比 WebSocket 简单；适合通知、比分、大模型逐字输出。",
+  "au": "SSE. Server-Sent Events."
+ },
+ {
+  "t": "WebRTC",
+  "m": [
+   "WebRTC"
+  ],
+  "full": "Web Real-Time Communication",
+  "zh": "浏览器点对点实时通信",
+  "say": "读 \"web R-T-C\"",
+  "plain": "让两个浏览器直接互传音视频，底层多用 UDP，延迟低。适合视频通话；连接过程复杂，人一多就要靠服务器中转。",
+  "au": "WebRTC. Web Real-Time Communication."
+ },
+ {
+  "t": "P2P",
+  "m": [
+   "P2P"
+  ],
+  "full": "Peer-to-Peer",
+  "zh": "点对点",
+  "say": "读 \"P-to-P\"（P two P）",
+  "plain": "用户的设备之间直接传，不经过服务器。省服务器带宽，但每个人的网络好坏不一、难控制，人数多了连接数爆炸。",
+  "au": "P2P. Peer-to-Peer."
+ },
+ {
+  "t": "NAT",
+  "m": [
+   "NAT"
+  ],
+  "full": "Network Address Translation",
+  "zh": "网络地址转换",
+  "say": "读 \"nat\"（纳特）",
+  "plain": "家里的路由器让很多设备共用一个公网地址。副作用：外面的人没法直接连到你的设备，所以点对点要先「打洞」。",
+  "au": "NAT. Network Address Translation."
+ },
+ {
+  "t": "STUN / TURN",
+  "m": [
+   "STUN",
+   "TURN"
+  ],
+  "full": "STUN and TURN servers",
+  "zh": "打洞 / 中转服务器",
+  "say": "读 \"stun\" / \"turn\"",
+  "plain": "WebRTC 的两个帮手：STUN 告诉你自己的公网地址，好让两边直连；直连不上时 TURN 帮忙中转全部流量，花的是你的带宽。",
+  "au": "STUN and TURN servers."
+ },
+ {
+  "t": "轮询",
+  "m": [
+   "长轮询",
+   "短轮询",
+   "轮询",
+   "long polling",
+   "polling"
+  ],
+  "full": "Polling",
+  "zh": "反复问有没有新的",
+  "say": "polling 读 POH-ling（剖-令）",
+  "plain": "客户端每隔几秒问一次服务器。最简单，但大多数时候白问，而且会晚几秒。长轮询是服务器先不回，等有新东西或超时再回。",
+  "au": "Polling. Polling."
+ },
+ {
+  "t": "队头阻塞",
+  "m": [
+   "队头阻塞"
+  ],
+  "full": "Head-of-line blocking",
+  "zh": "前面堵住后面全等",
+  "say": "读 \"head of line blocking\"",
+  "plain": "排第一的没处理完，后面的都得等。TCP 丢一个包就会这样；消息队列里一条坏消息也会。",
+  "au": "Head-of-line blocking. Head-of-line blocking."
+ },
+ {
+  "t": "DNS",
+  "m": [
+   "DNS"
+  ],
+  "full": "Domain Name System",
+  "zh": "域名系统",
+  "say": "读字母 D-N-S",
+  "plain": "把网址（google.com）翻译成服务器 IP 的电话本。结果会被缓存一段时间，所以改了不会马上全网生效。",
+  "au": "DNS. Domain Name System."
+ },
+ {
+  "t": "TLS",
+  "m": [
+   "TLS",
+   "SSL"
+  ],
+  "full": "Transport Layer Security",
+  "zh": "传输加密",
+  "say": "读字母 T-L-S",
+  "plain": "给连接加密，防偷看和篡改，HTTPS 的 S 就是它。建连接时要多花一个来回握手。",
+  "au": "TLS. Transport Layer Security."
+ },
+ {
+  "t": "L4",
+  "m": [
+   "L4",
+   "四层"
+  ],
+  "full": "Layer 4 load balancing",
+  "zh": "四层负载均衡",
+  "say": "读 \"layer four\"",
+  "plain": "只看 IP 和端口就转发，不看内容。快，适合 WebSocket 这类长连接。",
+  "au": "L4. Layer 4 load balancing."
+ },
+ {
+  "t": "L7",
+  "m": [
+   "L7",
+   "七层"
+  ],
+  "full": "Layer 7 load balancing",
+  "zh": "七层负载均衡",
+  "say": "读 \"layer seven\"",
+  "plain": "能看懂 HTTP 内容，按网址、请求头、cookie 决定转给谁。功能多，但每个请求多花点 CPU。",
+  "au": "L7. Layer 7 load balancing."
+ },
+ {
+  "t": "负载均衡",
+  "m": [
+   "负载均衡",
+   "load balancer",
+   "LB"
+  ],
+  "full": "Load balancer",
+  "zh": "把请求分给多台机器",
+  "say": "读 \"load balancer\"",
+  "plain": "站在一排服务器前面分活，哪台坏了就不再分给它。",
+  "au": "Load balancer. Load balancer."
+ },
+ {
+  "t": "REST",
+  "m": [
+   "REST",
+   "RESTful"
+  ],
+  "full": "Representational State Transfer",
+  "zh": "最常见的 HTTP 接口风格",
+  "say": "读 \"rest\"",
+  "plain": "用网址表示东西，用 GET / POST / PUT / DELETE 表示动作。对外接口默认选它，谁都会用。",
+  "au": "REST. Representational State Transfer."
+ },
+ {
+  "t": "gRPC",
+  "m": [
+   "gRPC"
+  ],
+  "full": "gRPC remote procedure call",
+  "zh": "谷歌的服务间调用框架",
+  "say": "读 \"G-R-P-C\"",
+  "plain": "像调本地函数一样调别的服务，数据用二进制传，又小又快。常用在内部服务之间；浏览器不能直接用。",
+  "au": "gRPC. gRPC remote procedure call."
+ },
+ {
+  "t": "GraphQL",
+  "m": [
+   "GraphQL"
+  ],
+  "full": "Graph Query Language",
+  "zh": "客户端自己点菜的接口",
+  "say": "读 \"graph Q-L\"",
+  "plain": "客户端写清楚要哪些字段，服务器只回这些。适合页面多、字段需求各不相同；代价是缓存和限流更难，还容易 N+1。",
+  "au": "GraphQL. Graph Query Language."
+ },
+ {
+  "t": "POST",
+  "m": [
+   "POST"
+  ],
+  "full": "HTTP POST",
+  "zh": "提交 / 新建",
+  "say": "读 \"post\"",
+  "plain": "HTTP 里「帮我新建一个」的动作。重复发会建两份，所以付款、下单要配幂等键。",
+  "au": "Post. HTTP Post."
+ },
+ {
+  "t": "PUT",
+  "m": [
+   "PUT",
+   "PATCH"
+  ],
+  "full": "HTTP PUT",
+  "zh": "整个覆盖",
+  "say": "读 \"put\"",
+  "plain": "HTTP 里「把它整个换成这样」的动作，重复发结果一样（幂等）。PATCH 是只改其中几个字段。",
+  "au": "Put. HTTP Put."
+ },
+ {
+  "t": "JSON",
+  "m": [
+   "JSON"
+  ],
+  "full": "JavaScript Object Notation",
+  "zh": "文本数据格式",
+  "say": "读 JAY-son（杰-森）",
+  "plain": "用大括号写「字段: 值」的文本格式，人能看懂；比二进制格式大、解析慢。",
+  "au": "JSON. JavaScript Object Notation."
+ },
+ {
+  "t": "JWT",
+  "m": [
+   "JWT"
+  ],
+  "full": "JSON Web Token",
+  "zh": "自带身份信息的令牌",
+  "say": "读字母 J-W-T，或 \"jot\"",
+  "plain": "登录后发给用户的一张签了名的票，服务器验签名就知道是谁，不用查库。缺点是发出去就难提前作废。",
+  "au": "JWT. JSON Web Token."
+ },
+ {
+  "t": "webhook",
+  "m": [
+   "webhook",
+   "Webhook"
+  ],
+  "full": "Webhook",
+  "zh": "有事就回调你的网址",
+  "say": "读 \"web hook\"",
+  "plain": "你给对方一个网址，对方那边出了事（付款成功）就主动 POST 过来。可能重复、可能乱序，所以要验签名 + 去重。",
+  "au": "Webhook. Webhook."
+ },
+ {
+  "t": "CDN",
+  "m": [
+   "CDN"
+  ],
+  "full": "Content Delivery Network",
+  "zh": "内容分发网络",
+  "say": "读字母 C-D-N",
+  "plain": "把图片、视频、网页放到离用户近的机房，用户就近拿。快，还给源站减压；难点是内容更新后旧缓存要清。",
+  "au": "CDN. Content Delivery Network."
+ },
+ {
+  "t": "心跳",
+  "m": [
+   "心跳",
+   "heartbeat"
+  ],
+  "full": "Heartbeat",
+  "zh": "定时报平安",
+  "say": "读 \"heartbeat\"",
+  "plain": "每隔几秒发一次「我还活着」，几次没收到就当它挂了。",
+  "au": "Heartbeat. Heartbeat."
+ },
+ {
+  "t": "一致性哈希",
+  "m": [
+   "一致性哈希",
+   "一致性 hash",
+   "consistent hashing"
+  ],
+  "full": "Consistent hashing",
+  "zh": "加减机器时少搬数据",
+  "say": "读 \"consistent hashing\"",
+  "plain": "把机器和 key 放到同一个环上，key 归顺时针下一台。加减一台只搬一小部分数据；普通取模几乎要全部重搬。",
+  "au": "Consistent hashing. Consistent hashing."
+ },
+ {
+  "t": "Redis",
+  "m": [
+   "Redis"
+  ],
+  "full": "Redis in-memory store",
+  "zh": "内存数据库",
+  "say": "读 RED-iss（瑞-迪斯）",
+  "plain": "数据放内存里的键值库，读写不到 1 毫秒。常拿来做缓存、计数、排行榜、限流、分布式锁。内存贵，断电可能丢最近一点数据。",
+  "au": "Redis. Redis in-memory store."
+ },
+ {
+  "t": "Cassandra",
+  "m": [
+   "Cassandra"
+  ],
+  "full": "Apache Cassandra",
+  "zh": "写得特别快的分布式库",
+  "say": "读 kuh-SAN-druh（卡-三-德拉）",
+  "plain": "数据分到很多台，加机器就能加写入量。适合写多、按固定 key 查的数据（消息、日志）；不支持 join，查法要事先想好。",
+  "au": "Cassandra. Apache Cassandra."
+ },
+ {
+  "t": "ZooKeeper",
+  "m": [
+   "ZooKeeper",
+   "Zookeeper"
+  ],
+  "full": "Apache ZooKeeper",
+  "zh": "协调服务",
+  "say": "读 ZOO-kee-per（租-key-破）",
+  "plain": "一小组机器一起记几件重要的事：谁是主、有哪些机器活着、配置是什么。数据量很小，但绝不能错。",
+  "au": "ZooKeeper. Apache ZooKeeper."
+ },
+ {
+  "t": "MySQL",
+  "m": [
+   "MySQL"
+  ],
+  "full": "MySQL",
+  "zh": "关系型数据库",
+  "say": "读 \"my sequel\" 或 \"my S-Q-L\"",
+  "plain": "和 Postgres 一样是最常用的关系库：表、事务、join 都有。单机写到几千每秒左右就要想办法分担。",
+  "au": "MySQL. MySQL."
+ },
+ {
+  "t": "MongoDB",
+  "m": [
+   "MongoDB"
+  ],
+  "full": "MongoDB",
+  "zh": "文档数据库",
+  "say": "读 \"mongo D-B\"",
+  "plain": "一条记录就是一个 JSON，字段可以随时加，不用先定表结构。跨文档的 join 和事务比关系库弱。",
+  "au": "MongoDB. MongoDB."
+ },
+ {
+  "t": "SQL",
+  "m": [
+   "SQL"
+  ],
+  "full": "Structured Query Language",
+  "zh": "关系库查询语言",
+  "say": "读 \"sequel\" 或 S-Q-L",
+  "plain": "查关系型数据库用的语言。系统设计里说「用 SQL」多半是指选关系型库：有事务、能 join。",
+  "au": "SQL. Structured Query Language."
+ },
+ {
+  "t": "NoSQL",
+  "m": [
+   "NoSQL"
+  ],
+  "full": "Not only SQL",
+  "zh": "非关系型数据库",
+  "say": "读 \"no sequel\"",
+  "plain": "Cassandra、DynamoDB、MongoDB 这类。容易加机器扩容，代价是 join 和跨行事务弱，要按查询方式来设计数据。",
+  "au": "NoSQL. Not only SQL."
+ },
+ {
+  "t": "OLAP",
+  "m": [
+   "OLAP"
+  ],
+  "full": "Online Analytical Processing",
+  "zh": "分析型查询",
+  "say": "读 \"O-lap\"",
+  "plain": "一次扫很多行算汇总（上月各国销售额），用列式库。和它相对的 OLTP 是一次只读写几行的线上业务。",
+  "au": "OLAP. Online Analytical Processing."
+ },
+ {
+  "t": "OLTP",
+  "m": [
+   "OLTP"
+  ],
+  "full": "Online Transaction Processing",
+  "zh": "线上业务读写",
+  "say": "读 \"O-L-T-P\"",
+  "plain": "下单、改资料这种一次几行、要快、要准的读写，用 Postgres / MySQL。",
+  "au": "OLTP. Online Transaction Processing."
+ },
+ {
+  "t": "TimescaleDB",
+  "m": [
+   "TimescaleDB",
+   "InfluxDB",
+   "时序数据库"
+  ],
+  "full": "TimescaleDB time-series database",
+  "zh": "时序数据库",
+  "say": "读 \"time scale D-B\"",
+  "plain": "给 Postgres 加的时间序列扩展：按时间自动分块、压缩、预先汇总。InfluxDB 是同类。",
+  "au": "TimescaleDB. TimescaleDB time-series database."
+ },
+ {
+  "t": "PostGIS",
+  "m": [
+   "PostGIS"
+  ],
+  "full": "PostGIS extension",
+  "zh": "Postgres 的地图扩展",
+  "say": "读 \"post G-I-S\"",
+  "plain": "让 Postgres 会存经纬度、会查「附近 3 公里」。",
+  "au": "PostGIS. PostGIS extension."
+ },
+ {
+  "t": "ZippyDB",
+  "m": [
+   "ZippyDB"
+  ],
+  "full": "ZippyDB key-value store",
+  "zh": "Meta 内部的键值库",
+  "say": "读 \"zippy D-B\"",
+  "plain": "Meta 自己用的分布式键值数据库，底下是 RocksDB。面试里当成可扩展的 KV 存储理解就行。",
+  "au": "ZippyDB. ZippyDB key-value store."
+ },
+ {
+  "t": "索引",
+  "m": [
+   "二级索引",
+   "索引"
+  ],
+  "full": "Database index",
+  "zh": "数据库的目录",
+  "say": "index 读 IN-deks",
+  "plain": "像书的目录，查得快；代价是占空间，而且每次写都要顺便更新它。",
+  "au": "Database index. Database index."
+ },
+ {
+  "t": "B-tree",
+  "m": [
+   "B-tree",
+   "B+ 树",
+   "B 树",
+   "B-Tree"
+  ],
+  "full": "B-tree index",
+  "zh": "数据库默认索引",
+  "say": "读 \"bee tree\"",
+  "plain": "一棵矮胖的有序树，几步就能找到一行，范围查询（大于、介于）也快。Postgres、MySQL 默认就是它。",
+  "au": "B-tree. B-tree index."
+ },
+ {
+  "t": "LSM",
+  "m": [
+   "LSM"
+  ],
+  "full": "Log-Structured Merge tree",
+  "zh": "写优先的存储结构",
+  "say": "读字母 L-S-M",
+  "plain": "先写内存，攒满了整批按顺序写到磁盘，后台再合并。写很快，读要翻几个文件。Cassandra、RocksDB 用它。",
+  "au": "LSM. Log-Structured Merge tree."
+ },
+ {
+  "t": "SSTable",
+  "m": [
+   "SSTable"
+  ],
+  "full": "Sorted String Table",
+  "zh": "磁盘上排好序的文件",
+  "say": "读 \"S-S table\"",
+  "plain": "LSM 写到磁盘的那种文件：按 key 排好序、写完就不再改，改动靠新文件盖旧文件。",
+  "au": "SSTable. Sorted String Table."
+ },
+ {
+  "t": "memtable",
+  "m": [
+   "memtable",
+   "Memtable"
+  ],
+  "full": "Memtable",
+  "zh": "内存里的写缓冲",
+  "say": "读 \"mem table\"",
+  "plain": "LSM 里先接住写入的那块内存，满了就落成一个 SSTable。",
+  "au": "Memtable. Memtable."
+ },
+ {
+  "t": "倒排索引",
+  "m": [
+   "倒排索引",
+   "倒排",
+   "inverted index"
+  ],
+  "full": "Inverted index",
+  "zh": "从词找文章",
+  "say": "读 \"inverted index\"",
+  "plain": "记「这个词出现在哪几篇里」。全文搜索靠它，不用一篇篇翻。Elasticsearch 的核心。",
+  "au": "Inverted index. Inverted index."
+ },
+ {
+  "t": "geohash",
+  "m": [
+   "geohash",
+   "Geohash",
+   "GeoHash"
+  ],
+  "full": "Geohash",
+  "zh": "把经纬度变成一串字符",
+  "say": "读 JEE-oh-hash（吉欧-哈希）",
+  "plain": "地图切成格子，每格一个字符串，前缀一样多半挨得近，查附近就变成查前缀。边界上要连周围 8 格一起查。",
+  "au": "Geohash. Geohash."
+ },
+ {
+  "t": "quadtree",
+  "m": [
+   "quadtree",
+   "Quadtree",
+   "四叉树"
+  ],
+  "full": "Quadtree",
+  "zh": "四叉树",
+  "say": "读 \"quad tree\"",
+  "plain": "地图一格点太多就切成四格，一直切。市中心切得细、郊区切得粗，适合密度差别大的地方。",
+  "au": "Quadtree. Quadtree."
+ },
+ {
+  "t": "R-tree",
+  "m": [
+   "R-tree",
+   "R 树",
+   "GiST"
+  ],
+  "full": "R-tree spatial index",
+  "zh": "空间索引树",
+  "say": "读 \"R tree\"",
+  "plain": "用一层层矩形框把附近的点包起来，查范围时先看框。PostGIS 查地图就靠它（用 GiST 实现）。",
+  "au": "R-tree. R-tree spatial index."
+ },
+ {
+  "t": "Bloom filter",
+  "m": [
+   "Bloom filter",
+   "Bloom Filter",
+   "Bloom",
+   "布隆过滤器",
+   "布隆"
+  ],
+  "full": "Bloom filter",
+  "zh": "布隆过滤器",
+  "say": "读 \"bloom filter\"",
+  "plain": "一小块内存回答「见过没有」：说没见过就一定没有，说见过可能是误报。拿来省掉没必要的查库。",
+  "au": "Bloom filter. Bloom filter."
+ },
+ {
+  "t": "Count-Min",
+  "m": [
+   "Count-Min Sketch",
+   "Count-Min"
+  ],
+  "full": "Count-Min Sketch",
+  "zh": "省内存的近似计数",
+  "say": "读 \"count min sketch\"",
+  "plain": "用固定的一小块内存估每个东西出现几次，只会多估、不会少估。常用来找热门 Top K。",
+  "au": "Count-Min. Count-Min Sketch."
+ },
+ {
+  "t": "sorted set",
+  "m": [
+   "sorted set",
+   "Sorted Set",
+   "ZSET",
+   "有序集合"
+  ],
+  "full": "Redis sorted set",
+  "zh": "带分数的有序集合",
+  "say": "读 \"sorted set\"",
+  "plain": "Redis 里每个成员带一个分数，自动按分数排好。排行榜、滑动窗口限流、延时任务都用它。也叫 ZSET。",
+  "au": "Sorted set. Redis sorted set."
+ },
+ {
+  "t": "INCR",
+  "m": [
+   "INCR"
+  ],
+  "full": "Redis INCR",
+  "zh": "原子加一",
+  "say": "读 \"ink-er\"（increment 的缩写）",
+  "plain": "Redis 的加一命令，一步做完，多人同时加也不会少算。计数和限流常用。",
+  "au": "INCR. Redis increment."
+ },
+ {
+  "t": "SET NX",
+  "m": [
+   "SET NX",
+   "SETNX",
+   "NX"
+  ],
+  "full": "Set if not exists",
+  "zh": "不存在才写",
+  "say": "读 \"set N-X\"",
+  "plain": "Redis 命令：key 不存在才写进去，配上过期时间就是最简单的分布式锁——谁写成功谁拿到锁。",
+  "au": "Set NX. Set if not exists."
+ },
+ {
+  "t": "Lua",
+  "m": [
+   "Lua"
+  ],
+  "full": "Lua script",
+  "zh": "Redis 里跑的小脚本",
+  "say": "读 LOO-uh（卢-啊）",
+  "plain": "把几步 Redis 操作写成一段脚本，中间不会被别人插进来。限流「先看余额再扣」就靠它。",
+  "au": "Lua. Lua script."
+ },
+ {
+  "t": "LRU",
+  "m": [
+   "LRU"
+  ],
+  "full": "Least Recently Used",
+  "zh": "最久没用的先删",
+  "say": "读字母 L-R-U",
+  "plain": "缓存满了删谁？删最久没被用到的那个。实现是哈希表 + 双向链表。",
+  "au": "LRU. Least Recently Used."
+ },
+ {
+  "t": "cache-aside",
+  "m": [
+   "cache-aside",
+   "Cache-aside",
+   "旁路缓存"
+  ],
+  "full": "Cache-aside pattern",
+  "zh": "旁路缓存",
+  "say": "读 \"cache aside\"",
+  "plain": "先查缓存，没有再查库、顺手写回缓存；改数据时改库、删缓存。最常用的缓存写法。",
+  "au": "Cache-aside. Cache-aside pattern."
+ },
+ {
+  "t": "缓存击穿",
+  "m": [
+   "缓存击穿",
+   "缓存雪崩",
+   "stampede",
+   "惊群"
+  ],
+  "full": "Cache stampede",
+  "zh": "热 key 过期，请求全砸到库",
+  "say": "stampede 读 stam-PEED（斯丹-皮德）",
+  "plain": "一个很热的缓存刚过期，几千个请求同时去查库。解法：只放一个去查、其它等，或者提前刷新。",
+  "au": "Cache stampede. Cache stampede."
+ },
+ {
+  "t": "事务",
+  "m": [
+   "事务"
+  ],
+  "full": "Database transaction",
+  "zh": "要么全成要么全不成",
+  "say": "transaction 读 tran-ZAK-shun",
+  "plain": "几步操作捆成一个：扣库存 + 建订单，中间出错就全部撤回。",
+  "au": "Database transaction. Database transaction."
+ },
+ {
+  "t": "乐观锁",
+  "m": [
+   "乐观锁",
+   "乐观并发",
+   "OCC",
+   "optimistic"
+  ],
+  "full": "Optimistic concurrency control",
+  "zh": "先改，提交时再查有没有人动过",
+  "say": "optimistic 读 op-ti-MIS-tik",
+  "plain": "带个版本号，提交时版本没变才算成功，变了就重试。冲突少时快；冲突多时会一直重试。",
+  "au": "Optimistic concurrency control. Optimistic concurrency control."
+ },
+ {
+  "t": "悲观锁",
+  "m": [
+   "悲观锁",
+   "FOR UPDATE",
+   "pessimistic"
+  ],
+  "full": "Pessimistic locking",
+  "zh": "先锁住再改",
+  "say": "pessimistic 读 pes-i-MIS-tik",
+  "plain": "先把那一行锁住，别人只能等。冲突多时稳；锁太久会拖慢所有人。",
+  "au": "Pessimistic locking. Pessimistic locking."
+ },
+ {
+  "t": "分布式锁",
+  "m": [
+   "分布式锁",
+   "distributed lock"
+  ],
+  "full": "Distributed lock",
+  "zh": "跨机器的锁",
+  "say": "读 \"distributed lock\"",
+  "plain": "几台机器抢同一件事时，用 Redis 或 ZooKeeper 保证只有一台在做。一定要带过期时间，防止拿锁的机器挂了没人能再拿。",
+  "au": "Distributed lock. Distributed lock."
+ },
+ {
+  "t": "SKIP LOCKED",
+  "m": [
+   "SKIP LOCKED"
+  ],
+  "full": "FOR UPDATE SKIP LOCKED",
+  "zh": "跳过别人锁住的行",
+  "say": "读 \"skip locked\"",
+  "plain": "SQL 选项：碰到别人锁着的行就跳过、拿下一行。几个 worker 从同一张表抢任务时互不等待。",
+  "au": "Skip locked. For update, skip locked."
+ },
+ {
+  "t": "SERIALIZABLE",
+  "m": [
+   "SERIALIZABLE",
+   "可串行化"
+  ],
+  "full": "Serializable isolation level",
+  "zh": "最严格的事务隔离",
+  "say": "读 SEER-ee-uh-lie-zuh-bul",
+  "plain": "结果就像事务一个接一个跑的。最安全，但冲突时会被数据库打回来，要自己重试。",
+  "au": "SERIALIZABLE. Serializable isolation level."
+ },
+ {
+  "t": "最终一致",
+  "m": [
+   "最终一致"
+  ],
+  "full": "Eventual consistency",
+  "zh": "过一会儿才一致",
+  "say": "eventual 读 ih-VEN-choo-ul",
+  "plain": "刚写完去别的副本可能读到旧的，等一下就一样了。点赞数、动态流可以接受；余额、库存不行。",
+  "au": "Eventual consistency. Eventual consistency."
+ },
+ {
+  "t": "强一致",
+  "m": [
+   "强一致"
+  ],
+  "full": "Strong consistency",
+  "zh": "写完马上都能读到",
+  "say": "读 \"strong consistency\"",
+  "plain": "写成功后谁来读都是新值。代价是更慢，网络断开时可能干脆不让写。",
+  "au": "Strong consistency. Strong consistency."
+ },
+ {
+  "t": "CAP",
+  "m": [
+   "CAP"
+  ],
+  "full": "CAP theorem",
+  "zh": "断网时一致和可用二选一",
+  "say": "读 \"cap\"",
+  "plain": "机器之间断了网，要么拒绝服务保证数据不错（选 C），要么继续服务但可能读到旧的（选 A）。订票选 C，信息流选 A。",
+  "au": "CAP. CAP theorem."
+ },
+ {
+  "t": "quorum",
+  "m": [
+   "quorum",
+   "Quorum",
+   "多数派",
+   "法定人数"
+  ],
+  "full": "Quorum",
+  "zh": "过半数同意",
+  "say": "读 KWOR-um（阔-瑞姆）",
+  "plain": "3 个副本里写到 2 个才算成功，读也读 2 个，两边必有重叠，就能读到最新的。",
+  "au": "Quorum. Quorum."
+ },
+ {
+  "t": "选主",
+  "m": [
+   "选主",
+   "leader election",
+   "leader",
+   "Leader"
+  ],
+  "full": "Leader election",
+  "zh": "选一个说了算的",
+  "say": "读 \"leader election\"",
+  "plain": "几台机器里选一台当 leader 负责写或派活，它挂了再选新的。要防两台都以为自己是主（脑裂）。",
+  "au": "Leader election. Leader election."
+ },
+ {
+  "t": "两阶段提交",
+  "m": [
+   "两阶段提交",
+   "2PC"
+  ],
+  "full": "Two-phase commit",
+  "zh": "先问都行吗，再一起提交",
+  "say": "读 \"two phase commit\"",
+  "plain": "让几个库要么都成功、要么都不做。缺点：协调者挂在中间，大家都锁着等。",
+  "au": "Two-phase commit. Two-phase commit."
+ },
+ {
+  "t": "Saga",
+  "m": [
+   "Saga",
+   "saga"
+  ],
+  "full": "Saga pattern",
+  "zh": "拆成几步，失败就倒着补偿",
+  "say": "读 SAH-guh（萨-嘎）",
+  "plain": "跨服务的长流程拆成一步步各自提交；后面失败，就把前面的逐个撤回（退款、放库存）。",
+  "au": "Saga. Saga pattern."
+ },
+ {
+  "t": "outbox",
+  "m": [
+   "outbox",
+   "Outbox",
+   "发件箱"
+  ],
+  "full": "Transactional outbox",
+  "zh": "发件箱模式",
+  "say": "读 \"out box\"",
+  "plain": "把「要发的消息」和业务数据写进同一个数据库事务，再由另一个程序去发。避免库写成功了、消息却没发出去。",
+  "au": "Outbox. Transactional outbox."
+ },
+ {
+  "t": "broker",
+  "m": [
+   "broker",
+   "Broker"
+  ],
+  "full": "Message broker",
+  "zh": "消息队列的服务器",
+  "say": "读 BROH-ker（布肉-克）",
+  "plain": "收下、保存、分发消息的那台机器。一个 Kafka 集群就是好几台 broker。",
+  "au": "Broker. Message broker."
+ },
+ {
+  "t": "消费者",
+  "m": [
+   "消费者",
+   "consumer",
+   "Consumer"
+  ],
+  "full": "Consumer",
+  "zh": "从队列拿消息干活的程序",
+  "say": "consumer 读 kun-SOO-mer",
+  "plain": "队列另一头干活的。处理慢了就加几个，但 Kafka 里最多加到和分区一样多。",
+  "au": "Consumer. Consumer."
+ },
+ {
+  "t": "ack",
+  "m": [
+   "ack",
+   "ACK"
+  ],
+  "full": "Acknowledgement",
+  "zh": "确认收到",
+  "say": "读 \"ack\"（艾克）",
+  "plain": "告诉对方「我处理完了」。队列没收到 ack 会再发一次，所以处理逻辑要能重复跑。",
+  "au": "Ack. Acknowledgement."
+ },
+ {
+  "t": "FIFO",
+  "m": [
+   "FIFO"
+  ],
+  "full": "First In, First Out",
+  "zh": "先进先出",
+  "say": "读 FY-foh（fai-佛）",
+  "plain": "先来的先处理。SQS 的 FIFO 队列能保证顺序，代价是吞吐更低。",
+  "au": "FIFO. First In, First Out."
+ },
+ {
+  "t": "死信队列",
+  "m": [
+   "死信队列",
+   "死信",
+   "DLQ"
+  ],
+  "full": "Dead letter queue",
+  "zh": "放处理不了的消息",
+  "say": "读 \"dead letter queue\"，简称 D-L-Q",
+  "plain": "一条消息试了几次都失败，就挪到旁边的队列，别挡着后面的，人再来看。",
+  "au": "Dead letter queue. Dead letter queue."
+ },
+ {
+  "t": "cron",
+  "m": [
+   "cron",
+   "Cron",
+   "CRON"
+  ],
+  "full": "Cron job",
+  "zh": "定时任务",
+  "say": "读 \"kron\"（克朗）",
+  "plain": "到点就跑的任务，比如每天凌晨 2 点。最多按分钟触发；单机的挂了就没人跑。",
+  "au": "Cron. Cron job."
+ },
+ {
+  "t": "Temporal",
+  "m": [
+   "Temporal"
+  ],
+  "full": "Temporal workflow engine",
+  "zh": "长流程引擎",
+  "say": "读 TEM-pruh-rul（坦-破-若）",
+  "plain": "帮你记住流程走到哪一步，机器挂了从那一步接着跑，自动重试。适合要跑几分钟到几天的流程（打车、付款、发货）。",
+  "au": "Temporal. Temporal workflow engine."
+ },
+ {
+  "t": "Lambda",
+  "m": [
+   "Lambda"
+  ],
+  "full": "AWS Lambda",
+  "zh": "按次付费的函数",
+  "say": "读 LAM-duh（拉姆-达）",
+  "plain": "只写一个函数，来了请求才跑，不用管服务器。闲时不花钱；隔一阵没用，第一次会慢（冷启动），一次最多 15 分钟。",
+  "au": "Lambda. AWS Lambda."
+ },
+ {
+  "t": "Snowflake ID",
+  "m": [
+   "Snowflake",
+   "雪花 ID",
+   "雪花"
+  ],
+  "full": "Snowflake ID",
+  "zh": "雪花 ID",
+  "say": "读 \"snowflake I-D\"",
+  "plain": "64 位的编号 = 时间 + 机器号 + 序号。各机器自己发、不重复，还能按时间排序。",
+  "au": "Snowflake ID. Snowflake ID."
+ },
+ {
+  "t": "TPS",
+  "m": [
+   "TPS"
+  ],
+  "full": "Transactions Per Second",
+  "zh": "每秒事务数",
+  "say": "读字母 T-P-S",
+  "plain": "每秒完成多少笔写入或交易；QPS 多指查询。",
+  "au": "TPS. Transactions Per Second."
+ },
+ {
+  "t": "GSI",
+  "m": [
+   "GSI"
+  ],
+  "full": "Global Secondary Index",
+  "zh": "DynamoDB 的全局二级索引",
+  "say": "读字母 G-S-I",
+  "plain": "让 DynamoDB 能按另一个字段查。等于多存一份，写要多花钱，而且稍微滞后。",
+  "au": "GSI. Global Secondary Index."
+ },
+ {
+  "t": "synchronized",
+  "m": [
+   "synchronized"
+  ],
+  "full": "Java synchronized keyword",
+  "zh": "Java 的内置锁",
+  "say": "读 SING-kruh-nized（辛-可-奈兹德）",
+  "plain": "加在方法或代码块上，同一时间只放一个线程进来。简单，但锁的范围大了大家都排队。",
+  "au": "Synchronized. Java synchronized keyword."
+ },
+ {
+  "t": "volatile",
+  "m": [
+   "volatile"
+  ],
+  "full": "Java volatile keyword",
+  "zh": "改了马上让别的线程看到",
+  "say": "读 VOL-uh-tul（沃-勒-透）",
+  "plain": "保证别的线程读到最新值，但不保证「读-改-写」不被打断，所以 count++ 用它还是会错。",
+  "au": "Volatile. Java volatile keyword."
+ },
+ {
+  "t": "竞态",
+  "m": [
+   "竞态",
+   "race condition",
+   "竞争条件"
+  ],
+  "full": "Race condition",
+  "zh": "谁先谁后结果不一样",
+  "say": "读 \"race condition\"",
+  "plain": "两个线程同时看到「还剩 1 张票」，都卖了出去。解法是把「检查 + 修改」变成一步。",
+  "au": "Race condition. Race condition."
+ },
+ {
+  "t": "死锁",
+  "m": [
+   "死锁",
+   "deadlock"
+  ],
+  "full": "Deadlock",
+  "zh": "互相等，谁都动不了",
+  "say": "读 \"dead lock\"",
+  "plain": "A 拿着锁 1 等锁 2，B 拿着锁 2 等锁 1。解法：大家都按同一个顺序拿锁。",
+  "au": "Deadlock. Deadlock."
+ },
+ {
+  "t": "CAS",
+  "m": [
+   "CAS"
+  ],
+  "full": "Compare-And-Swap",
+  "zh": "比较并交换",
+  "say": "读 \"cas\" 或字母 C-A-S",
+  "plain": "「如果现在还是旧值，就换成新值」一步做完，不用锁。失败就重试。AtomicInteger 就靠它。",
+  "au": "CAS. Compare-And-Swap."
+ },
+ {
+  "t": "ConcurrentHashMap",
+  "m": [
+   "ConcurrentHashMap"
+  ],
+  "full": "Java ConcurrentHashMap",
+  "zh": "多线程能一起用的哈希表",
+  "say": "读 \"concurrent hash map\"",
+  "plain": "每个单独操作是安全的，但「先查再放」两步连起来不安全，要用 putIfAbsent 或 compute。",
+  "au": "ConcurrentHashMap. Java ConcurrentHashMap."
+ },
+ {
+  "t": "BlockingQueue",
+  "m": [
+   "BlockingQueue"
+  ],
+  "full": "Java BlockingQueue",
+  "zh": "空了会等的队列",
+  "say": "读 \"blocking queue\"",
+  "plain": "空的时候取会等，满的时候放会等。生产者和消费者之间最省事的写法。",
+  "au": "BlockingQueue. Java BlockingQueue."
+ },
+ {
+  "t": "Semaphore",
+  "m": [
+   "Semaphore",
+   "信号量"
+  ],
+  "full": "Semaphore",
+  "zh": "限制同时几个人",
+  "say": "读 SEM-uh-for（塞-么-佛）",
+  "plain": "一共发 N 张许可，拿到才能进，用完还回来。限制同时连数据库的数量就用它。",
+  "au": "Semaphore. Semaphore."
+ },
+ {
+  "t": "Singleton",
+  "m": [
+   "Singleton",
+   "单例"
+  ],
+  "full": "Singleton pattern",
+  "zh": "单例模式",
+  "say": "读 SING-gul-tun（辛-勾-吞）",
+  "plain": "全程序只有一个实例。方便，但不好测试，多线程第一次创建要小心。",
+  "au": "Singleton. Singleton pattern."
+ },
+ {
+  "t": "Factory",
+  "m": [
+   "Factory",
+   "工厂模式"
+  ],
+  "full": "Factory pattern",
+  "zh": "工厂模式",
+  "say": "读 FAK-tuh-ree（发-克-特瑞）",
+  "plain": "把「new 哪个类」集中到一个地方，调用的人只说要什么。",
+  "au": "Factory. Factory pattern."
+ },
+ {
+  "t": "Observer",
+  "m": [
+   "Observer",
+   "观察者"
+  ],
+  "full": "Observer pattern",
+  "zh": "观察者模式",
+  "say": "读 ub-ZUR-ver（额不-贼-沃）",
+  "plain": "一件事发生了，自动通知所有订阅的人；发的人不用认识他们。",
+  "au": "Observer. Observer pattern."
+ },
+ {
+  "t": "Strategy",
+  "m": [
+   "Strategy",
+   "策略模式"
+  ],
+  "full": "Strategy pattern",
+  "zh": "策略模式",
+  "say": "读 STRAT-uh-jee（斯转-特-几）",
+  "plain": "把会变的算法（计费方式、下棋策略）做成可以换的零件，加一种不用改老代码。",
+  "au": "Strategy. Strategy pattern."
+ },
+ {
+  "t": "embedding",
+  "m": [
+   "embedding",
+   "Embedding",
+   "向量表示"
+  ],
+  "full": "Embedding vector",
+  "zh": "把东西变成一串数字",
+  "say": "读 em-BED-ing（因-拜-叮）",
+  "plain": "把一句话、一张图、一个用户变成几百个数字，意思相近的离得近，于是「找相似」就变成算距离。",
+  "au": "Embedding. Embedding vector."
+ },
+ {
+  "t": "ANN",
+  "m": [
+   "ANN"
+  ],
+  "full": "Approximate Nearest Neighbor",
+  "zh": "近似最近邻搜索",
+  "say": "读字母 A-N-N",
+  "plain": "从几百万个向量里快速找最像的几个，允许漏掉一点点，换来快几百倍。",
+  "au": "ANN. Approximate Nearest Neighbor."
+ },
+ {
+  "t": "HNSW",
+  "m": [
+   "HNSW"
+  ],
+  "full": "Hierarchical Navigable Small World",
+  "zh": "最常用的向量索引",
+  "say": "读字母 H-N-S-W",
+  "plain": "把向量连成多层的图，从稀疏的上层一路走到最近的点。快而准，但很吃内存。",
+  "au": "HNSW. Hierarchical Navigable Small World."
+ },
+ {
+  "t": "Transformer",
+  "m": [
+   "Transformer"
+  ],
+  "full": "Transformer architecture",
+  "zh": "大模型的基本结构",
+  "say": "读 trans-FOR-mer",
+  "plain": "让序列里每个词都能直接看到其它所有词（注意力）。算得准，但计算量随长度的平方涨。",
+  "au": "Transformer. Transformer architecture."
+ },
+ {
+  "t": "recall",
+  "m": [
+   "recall",
+   "Recall",
+   "召回率"
+  ],
+  "full": "Recall",
+  "zh": "该找的找到了多少",
+  "say": "读 REE-kawl（瑞-扣）",
+  "plain": "真正的坏人有 100 个，抓到 80 个，recall 就是 80%。漏掉代价大时盯它。",
+  "au": "Recall. Recall."
+ },
+ {
+  "t": "precision",
+  "m": [
+   "precision",
+   "Precision",
+   "精确率"
+  ],
+  "full": "Precision",
+  "zh": "找出来的有多少是对的",
+  "say": "读 pri-SIZH-un（普瑞-西-真）",
+  "plain": "抓了 100 个，90 个真是坏人，precision 就是 90%。误伤代价大时盯它。",
+  "au": "Precision. Precision."
+ },
+ {
+  "t": "NDCG",
+  "m": [
+   "NDCG"
+  ],
+  "full": "Normalized Discounted Cumulative Gain",
+  "zh": "排序好不好的分数",
+  "say": "读字母 N-D-C-G",
+  "plain": "越相关的排得越靠前，分越高，满分 1。搜索和推荐用来评排序。",
+  "au": "NDCG. Normalized Discounted Cumulative Gain."
+ },
+ {
+  "t": "A/B 测试",
+  "m": [
+   "A/B 测试",
+   "A/B 实验",
+   "A/B"
+  ],
+  "full": "A/B testing",
+  "zh": "分两组比一比",
+  "say": "读 \"A B test\"",
+  "plain": "随机让一半人用新版、一半用旧版，看真实指标谁好。离线分数涨了，也要靠它确认。",
+  "au": "A/B test. A/B testing."
+ },
+ {
+  "t": "CTR",
+  "m": [
+   "CTR",
+   "点击率"
+  ],
+  "full": "Click-Through Rate",
+  "zh": "点击率",
+  "say": "读字母 C-T-R",
+  "plain": "看到的人里有多少点了。只追它容易推标题党，要配停留时长、举报一起看。",
+  "au": "CTR. Click-Through Rate."
+ },
+ {
+  "t": "RAG",
+  "m": [
+   "RAG"
+  ],
+  "full": "Retrieval-Augmented Generation",
+  "zh": "先查资料再回答",
+  "say": "读 \"rag\"（瑞格）",
+  "plain": "先从你的文档里找出相关段落，连同问题一起给大模型，让它照着答，减少胡编。",
+  "au": "RAG. Retrieval-Augmented Generation."
+ },
+ {
+  "t": "冷启动",
+  "m": [
+   "冷启动",
+   "cold start"
+  ],
+  "full": "Cold start",
+  "zh": "刚来什么都不知道",
+  "say": "读 \"cold start\"",
+  "plain": "新用户、新商品没有历史，推荐不准。先靠热门、内容特征、少量试探撑着。（Lambda 的冷启动是指第一次启动慢。）",
+  "au": "Cold start. Cold start."
+ },
+ {
+  "t": "双塔",
+  "m": [
+   "双塔",
+   "two-tower",
+   "Two-tower"
+  ],
+  "full": "Two-tower model",
+  "zh": "用户、物品各算一个向量",
+  "say": "读 \"two tower\"",
+  "plain": "用户一个网络、物品一个网络，各出一个向量，比距离。物品向量能提前算好，所以适合从几百万个里粗选。",
+  "au": "Two-tower model. Two-tower model."
+ },
+ {
+  "t": "影子模式",
+  "m": [
+   "影子模式",
+   "影子流量",
+   "影子",
+   "shadow"
+  ],
+  "full": "Shadow mode",
+  "zh": "新模型跟着跑但不生效",
+  "say": "读 \"shadow mode\"",
+  "plain": "真实流量也送给新模型，只记录结果、不影响用户。上线前先看会不会出错。",
+  "au": "Shadow mode. Shadow mode."
+ },
+ {
+  "t": "agent",
+  "m": [
+   "agent",
+   "Agent",
+   "智能体"
+  ],
+  "full": "AI agent",
+  "zh": "会自己用工具的大模型",
+  "say": "读 AY-junt（诶-准特）",
+  "plain": "大模型不只回答，还会自己决定下一步、调工具、看结果再继续。",
+  "au": "Agent. AI agent."
+ },
+ {
+  "t": "prompt",
+  "m": [
+   "prompt",
+   "Prompt",
+   "提示词"
+  ],
+  "full": "Prompt",
+  "zh": "给大模型的话",
+  "say": "读 \"prompt\"（普朗普特）",
+  "plain": "你写给大模型的全部文字：规则、资料、问题。",
+  "au": "Prompt. Prompt."
  }
 ]
