@@ -390,9 +390,10 @@ function render(el,sb,hooks){
     if(!ran)return `<p class="hint dayh">▶ 跑：按目标流量 ×${T} 跑一遍，告诉你扛没扛住、谁先撑不住。</p>`;
     const R=flowEval(sb,S),M=flowMetrics(sb,R.nodes,T,S.chaos,S.edges),B=BUD(sb,S);
     const red=Object.entries(M.L.util).filter(([id,u])=>u>1||(M.E[id].cap&&M.E[id].n<1)).sort((a,b)=>b[1]-a[1]);
-    const over=B&&R.cost>B;const bad=R.broken.length||red.length;const warn=!bad&&(over||R.spof.length||R.risks.length);
+    const over=B&&R.cost>B;const bad=R.broken.length||red.length;const warn=!bad&&(R.idle.length||over||R.spof.length||R.risks.length);
     const L=[];
     if(R.broken.length)L.push(`<b>请求走不通：</b>${esc(R.broken.map(b=>b.label).join('、'))} 到不了终点，先把线接上。`);
+    if(R.idle.length)L.push(`<b>加了但没接线：</b>${esc(R.idle.map(x=>R.nodes[x].label).join('、'))}。流量没经过，等于没加。`);
     if(red.length){const [id,u]=red[0],n=M.E[id],load=M.L.load[id]||0;
       L.push(n.n<1?`<b>${esc(n.label)}</b> 已经宕机，请求断在这里。`:`<b>先撑不住的是 ${esc(n.label)}：</b>要接 ${fmt(load)}/s，最多只能接 ${fmt(load/u)}/s，超了 ${u>=10?Math.round(u):u.toFixed(1)} 倍。`);
       if(red.length>1)L.push(`跟着红的：${esc(red.slice(1).map(([x])=>M.E[x].label).join('、'))}。`);
@@ -404,6 +405,7 @@ function render(el,sb,hooks){
       if(R.spof.length)L.push(`<b>但有单点：</b>${esc(R.spof.map(x=>R.nodes[x].label).join('、'))} 只有一台，挂了整条链路就断。`);
       if(R.risks.length)L.push(`<b>注意：</b>${esc(R.risks.join('；'))}`);
       if(!warn)L.push('没有组件超载，没有单点，也没超预算。到下面写理由交卷。')}
+    if(R.idle.length||R.broken.length)L.push('<button class="mc on" data-autowire="*">帮我把线都接好</button>');
     return `<div class="day res ${bad?'no':warn?'mid':'yes'}" role="status"><h3>${bad?`✗ 没扛住 ×${T}`:warn?`△ 扛住了 ×${T}，但还有问题`:`✓ 扛住了 ×${T}`}</h3>
       <p class="kv">失败的请求 <b>${pct(M.errRate)}</b> · 最慢 1% 的请求 <b>${ms(M.p99)}</b> · 每月 <b>${money(R.cost)}</b>${bad?` · 现在最多撑到 <b>×${R.best}</b>`:''}</p>${L.map(x=>`<p>${x}</p>`).join('')}</div>`;
   }
@@ -440,7 +442,7 @@ function render(el,sb,hooks){
     if(t.dataset.desel){sel=null;selEdge=null;return draw()}
     if(t.dataset.deledge){delEdge(t.dataset.deledge);return draw()}
     if(t.dataset.connect){connect=!connect;cfrom=null;return draw()}
-    if(t.dataset.autowire){const R0=applyUps(sb,S);let k=0;for(const w of wantEdges(t.dataset.autowire,R0))if(!S.edges.some(e=>e[0]===w[0]&&e[1]===w[1])){S.edges.push(w);k++}toast=`按标准接法补了 ${k} 根线`;return draw()}
+    if(t.dataset.autowire){const R0=applyUps(sb,S);let k=0;for(const w of t.dataset.autowire==='*'?canonEdges(sb,R0):wantEdges(t.dataset.autowire,R0))if(!S.edges.some(e=>e[0]===w[0]&&e[1]===w[1])){S.edges.push(w);k++}toast=`按标准接法补了 ${k} 根线`;return draw()}
     if(t.dataset.unplace){unplace(t.dataset.unplace);return draw()}
     if(t.dataset.m){S.m=+t.dataset.m;return draw()}
     if(t.dataset.crash){S.crash=!S.crash;return draw()}
