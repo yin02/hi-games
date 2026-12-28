@@ -24,7 +24,7 @@ function words(text,opts){const seen=new Set(),L=[];for(const g of [...Gloss.fin
 function talk(id){const t=TK[id];if(!t)return '';
   return `<details class="pm-talk" open><summary>面试怎么说：从原理讲到方案</summary>${t.zh.map(([h,ps])=>`<h4>${esc(h)}</h4>${ps.map(p=>`<p>${gl(p)}</p>`).join('')}`).join('')}
   <h4>追问怎么接</h4><dl>${t.follow.map(([q,a])=>`<dt>${esc(q)}</dt><dd>${gl(a)}</dd>`).join('')}</dl></details>
-  <details class="pm-talk" lang="en"><summary>Say it in English（约 2 分钟，逐句可听）</summary><ol>${t.en.map(x=>`<li>${esc(x)}${say(x)}</li>`).join('')}</ol></details>`}
+  <details class="pm-talk" lang="en"><summary>Say it in English（约 ${Math.max(1,Math.round(t.en.join(' ').split(' ').length/65)/2)} 分钟，逐句可听）</summary><ol>${t.en.map(x=>`<li>${esc(x)}${say(x)}</li>`).join('')}</ol></details>`}
 function card(c,open){if(c.cmp)return cmp(c,open);const e=c.en||{},en=(a,i)=>(e[a]||[])[i];
   return `<details class="pm-c" data-pmc="${esc(c.id)}"${open?' open':''}><summary><span class="pm-cat">${esc(c.cat)}</span><b>${esc(c.title)}</b>${e.title?`<span class="pm-en pm-ent" lang="en">${esc(e.title)}${say(e.title)}</span>`:''}</summary>
   <p class="pm-one">${gl(c.one)}${E(e.one)}</p>
