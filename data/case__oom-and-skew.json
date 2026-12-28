@@ -13,7 +13,7 @@
    "stage": "deep",
    "scene": "面试官：一个 Beam Python 批作业跑在 Dataflow 上，worker 是 n1-standard-4（4 vCPU、15 GB）。作业把一张 1 GB 的 Parquet 维表当 side input，转成 Python dict 后大约占 3 GB。Dataflow 默认每个 vCPU 起一个 SDK 进程。作业一开跑 worker 就被 OOM kill。",
    "ask": "先算一笔内存账：side input 一共占多少内存？为什么会爆？再给出至少三种修法，并说每种的代价。",
-   "answer": "每个 SDK 进程各自加载一份 side input：4 个进程 × 3 GB = 12 GB，再加上每个进程自己的运行内存和正在处理的数据，轻松超过 15 GB，于是 OOM。修法：①换 n1-highmem-4（26 GB），最快但每台贵约三成，而且维表再长大还会爆；②减少进程数：打开 no_use_multiple_sdk_containers 或限制 worker harness 线程数，让一台机器只存一份，代价是 Python 受 GIL 限制、CPU 用不满；③用 Shared 对象让同一进程里的线程共享一份；④维表大到几 GB 以上就别当 side input，改成按 key 的 CoGroupByKey join，或者放到 Bigtable 这类存储里按 key 查并加本地缓存，代价是多一次 shuffle 或多一次网络调用。",
+   "answer": "每个 SDK 进程各自加载一份 side input：4 个进程 × 3 GB = 12 GB，再加上每个进程自己的运行内存和正在处理的数据，轻松超过 15 GB，于是 OOM。修法：①换 n1-highmem-4（26 GB），最快但每台贵约三成，而且维表再长大还会爆；②减少进程数：打开 no_use_multiple_sdk_containers，一台机器只起一个进程、只存一份（只调小 worker harness 线程数没用，进程数没变，副本还在），代价是 Python 受 GIL 限制、CPU 用不满；③用 Shared 对象让同一进程里的线程共享一份（跨进程不共享，要配合②）；④维表大到几 GB 以上就别当 side input，改成按 key 的 CoGroupByKey join，或者放到 Bigtable 这类存储里按 key 查并加本地缓存，代价是多一次 shuffle 或多一次网络调用。",
    "num": {
     "value": 12,
     "unit": "GB",
@@ -27,7 +27,7 @@
    "must": [
     "算出 4 份 × 3 GB = 12 GB，接近 15 GB 机器上限，并指出是每个进程各存一份导致的",
     "给出换高内存机型并说出它治标不治本",
-    "给出减少每台进程/线程数或共享一份的办法",
+    "给出减少每台进程数、让一台只存一份的办法",
     "给出 side input 过大时改成 join（或外部 KV 查找）"
    ],
    "bonus": [
@@ -138,7 +138,7 @@
     }
    ],
    "correct": "b",
-   "answer": "热 key 的本质是一个 key 的工作只能在一台上做。加盐两阶段聚合：第一阶段 key 变成 (customer_id, rand % 64)，64 份并行做局部 sum/count；第二阶段去掉盐再合并 64 条。前提是聚合可结合（sum、count、max、HLL 这类），中位数这种要换近似算法。过滤测试账号可以作为补充，但通用方案还是 fanout。代价：多一轮 shuffle，非热 key 也被加盐会浪费，所以可以只对已知热 key 加盐。",
+   "answer": "热 key 的本质是一个 key 的工作只能在一台上做。加盐两阶段聚合：第一阶段 key 变成 (customer_id, rand % 64)，64 份并行做局部 sum/count；第二阶段去掉盐再合并 64 条。前提是聚合可结合（sum、count、max、HLL 这类），中位数这种要换近似算法。如果现在是 GroupByKey 之后自己求和，先换成 CombinePerKey，shuffle 前就会局部合并，热 key 传过去的数据少很多。过滤测试账号可以作为补充，但通用方案还是 fanout。代价：多一轮 shuffle，非热 key 也被加盐会浪费，所以可以只对已知热 key 加盐。",
    "must": [
     "指出根因是单 key 只能在一个 worker 上处理",
     "加盐/fanout 两阶段聚合把热 key 摊开",

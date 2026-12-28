@@ -107,7 +107,7 @@
     }
    ],
    "correct": "b",
-   "answer": "信号是『一个事件，多个对象要响应』——Observer。OrderService（Subject）只负责发布 order created，库存、邮件、分析、积分、风控各自实现 Observer 并订阅；新增模块不改 OrderService。代价：调用顺序和异常隔离要自己处理，调试时流程更分散。保持顺序调用在只有 2–3 个模块且稳定时没问题，但这里明确要继续增加；全局静态事件总线能用，但依赖变隐蔽、测试困难。",
+   "answer": "信号是『一个事件，多个对象要响应』——Observer。OrderService（Subject）只负责发布 order created，库存、邮件、分析、积分、风控各自实现 Observer 并订阅；新增模块不改 OrderService。前提是它们只做事后响应：如果风控或扣库存能拦下订单，就应在创建前直接调用、拿到结果再下单。代价：调用顺序和异常隔离要自己处理，调试时流程更分散。保持顺序调用在只有 2–3 个模块且稳定时没问题，但这里明确要继续增加；全局静态事件总线能用，但依赖变隐蔽、测试困难。",
    "must": [
     "识别『一个事件多个响应方』为 Observer",
     "新增订阅者不用改 OrderService",
@@ -176,7 +176,7 @@
     }
    ],
    "correct": "b",
-   "answer": "这是 State Machine 的场景：行为取决于当前状态，转换规则复杂，状态散落在 flags 里很容易出现非法组合（例如 has_coin 和 sold_out 同时为 true 时该怎么办没有人说清）。为每个状态建一个类（NoCoin、HasCoin、Dispense），每个状态自己决定每种动作是否合法以及下一个状态，机器委托给当前状态。再加上状态图在面试里很好沟通。继续加布尔会使组合数指数增长；Strategy 只能替换算法，不管状态转换；Singleton 与此无关。",
+   "answer": "这是 State Machine 的场景：行为取决于当前状态，转换规则复杂，状态散落在 flags 里很容易出现非法组合（例如 has_coin 和 sold_out 同时为 true 时该怎么办没有人说清）。为每个状态建一个类（NoCoin、HasCoin、Dispensing、SoldOut），每个状态自己决定每种动作是否合法以及下一个状态，机器委托给当前状态。再加上状态图在面试里很好沟通。继续加布尔会使组合数指数增长；Strategy 只能替换算法，不管状态转换；Singleton 与此无关。",
    "must": [
     "识别『行为随当前状态变化、转换规则多』为 State Machine",
     "每个状态封装自己的合法动作和下一个状态",

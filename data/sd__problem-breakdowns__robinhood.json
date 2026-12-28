@@ -166,7 +166,7 @@
     }
    ],
    "correct": "c",
-   "answer": "延迟和连接数两个约束一起选：同步调用没有排队延迟，用 NAT gateway 让大量 Order Service 实例对外表现为很少的出口 IP。队列方案在平稳时没问题，但开盘等尖峰时积压会让下单、尤其是撤单变慢，用户体验不可接受。代价是 Order Service 的职责更重，要对尖峰保持灵敏的自动扩容或过度预留，还可以考虑把多笔订单打包发给交易所。",
+   "answer": "延迟和连接数两个约束一起选：同步调用没有排队延迟，用 NAT gateway 让大量 Order Service 实例对外表现为很少的出口 IP。注意 NAT 只减少 IP，不减少连接（会话）数；交易所按会话计费或限制时，要加一个很薄的网关层，持有少量长连接同步转发。队列方案在平稳时没问题，但开盘等尖峰时积压会让下单、尤其是撤单变慢，用户体验不可接受。代价是 Order Service 的职责更重，要对尖峰保持灵敏的自动扩容或过度预留，还可以考虑把多笔订单打包发给交易所。",
    "must": [
     "指出直连交易所会让连接数等于用户数且无法追踪订单状态",
     "指出队列在尖峰积压会违反 200ms，尤其撤单",
@@ -256,7 +256,7 @@
    "stage": "deep",
    "scene": "面试官：成交 feed 里只有 externalOrderId，而你的订单库是按 userId 分区的。你为什么还要再引入一个 externalOrderId → (orderId, userId) 的 KV 存储？直接在订单库里按 externalOrderId 查不行吗？",
    "ask": "为这个额外组件辩护，并说它该是什么类型的存储、谁来写它。",
-   "answer": "订单库按 userId 分区，按 externalOrderId 查就得广播到每个分区（scatter-gather），而成交 feed 的量远大于下单量且要低延迟。所以单独建一个 KV：key = externalOrderId，value = (orderId, userId)，Trade Processor 一次点查就能判断这笔成交是不是我们的订单，再按 userId 直达分区更新。它可以用 RocksDB 这类本地/嵌入式 KV，由 Order Service 在同步下单拿到 externalOrderId 之后写入。代价：多一份要保持一致的数据，下单后写它也要放进失败恢复流程里。",
+   "answer": "订单库按 userId 分区，按 externalOrderId 查就得广播到每个分区（scatter-gather），而成交 feed 的量远大于下单量且要低延迟。所以单独建一个 KV：key = externalOrderId，value = (orderId, userId)，Trade Processor 一次点查就能判断这笔成交是不是我们的订单，再按 userId 直达分区更新。写它的和读它的在不同机器上，所以必须是共享的、有持久化和副本的 KV 服务（如 DynamoDB、Redis；RocksDB 是嵌入式库，单独用时别的机器读不到），由 Order Service 在同步下单拿到 externalOrderId 之后写入。代价：多一份要保持一致的数据，下单后写它也要放进失败恢复流程里。",
    "must": [
     "订单库按 userId 分区，按 externalOrderId 查会 scatter-gather 所有分区",
     "KV 让 Trade Processor 一次点查映射到 (orderId, userId) 再直达分区",
@@ -298,7 +298,7 @@
    "stage": "deep",
    "scene": "面试官：2000 万日活，人均每天 5 笔订单。美股常规交易时段 9:30–16:00，共 6.5 小时。",
    "ask": "先估：①每天多少笔订单？②交易时段平均每秒多少笔？③开盘最初几分钟是平均的 5–10 倍，峰值每秒多少？④它怎么影响你对订单库和 Order Service 的设计？",
-   "answer": "2000 万 × 5 = 1 亿笔/天。6.5 小时 = 23,400 秒，平均约 4,300 笔/秒。开盘 5–10 倍 → 约 2–4 万笔/秒。单个 Postgres 分区每笔订单至少两次写（pending → submitted），能稳定承受几千笔/秒，所以按 userId 分区后要有 ≥ 8 个分区量级；Order Service 每实例约 1,500 笔/秒，开盘需要十几个实例，自动扩容要对 CPU 灵敏或提前预留；订单库按 userId 分区，开盘热点用户不会集中。",
+   "answer": "2000 万 × 5 = 1 亿笔/天。6.5 小时 = 23,400 秒，平均约 4,300 笔/秒。开盘 5–10 倍 → 约 2–4 万笔/秒。单个 Postgres 分区每笔订单至少两次写（pending → submitted），能稳定承受几千笔/秒，所以按 userId 分区后要有 ≥ 8 个分区量级；Order Service 每实例约 1,500 笔/秒，开盘 2–4 万笔/秒需要约 14–27 个实例，自动扩容要对 CPU 灵敏或提前预留；订单库按 userId 分区，开盘热点用户不会集中。",
    "must": [
     "算出 1 亿笔/天、平均约 4,300 笔/秒",
     "开盘峰值按 5–10 倍估出 2–4 万笔/秒",

@@ -110,7 +110,7 @@
     "说多存一份 bookedSeats 一定更好，因为 O(1)",
     "没有提到同步两份状态的风险"
    ],
-   "pushback": "如果一个场次有上千个 reservation，你会怎么优化 isAvailable？",
+   "pushback": "如果一个场次快满了，有几百个 reservation，你会怎么优化 isAvailable？",
    "diff": 2
   },
   {
@@ -238,7 +238,7 @@
    "bonus": [],
    "traps": [
     "说在 catch 里打日志就行",
-    "说只要把整个 for 循环套上 synchronized(bookedSeats) 就解决了而不处理失败时的回滚（实际检查与写入仍交错）"
+    "说只要把整个 for 循环套上 synchronized(bookedSeats) 就解决了而不处理失败时的回滚（别的线程插不进来了，但中途失败时前面已占的座位仍然残留）"
    ],
    "pushback": "如果必须保留 bookedSeats，cancel 要怎么保证两份状态一致？",
    "diff": 2
@@ -249,7 +249,7 @@
    "stage": "deep",
    "scene": "候选人写的 BookingSystem.book：\nbook(showtimeId, seatIds)\n    showtime = showtimesById[showtimeId]\n    reservation = Reservation(genId(), showtime, seatIds)\n    reservationsById[reservation.id] = reservation\n    showtime.book(reservation)\n    return reservation",
    "ask": "这段代码在座位被占时留下了什么问题？还有哪些校验缺失？怎么改。",
-   "answer": "先把 reservation 登记进 reservationsById，再调用 showtime.book；当座位不可用时 showtime.book 抛异常，但索引里已经留下了一条从未真正生效的 reservation。之后如果有人拿这个确认号取消，会路由到 showtime.cancel，它在列表里找不到——要么静默失败，要么把别人的状态弄乱；索引也会不断积累垃圾。修法：把登记放到 showtime.book 成功返回之后（失败则不登记）。其它缺失：没有校验 showtimeId/seatIds 为空，showtime 为 null 会空指针，应抛 ShowtimeNotFound/InvalidRequest。cancel 也要对称：Showtime.cancel 成功后再移出索引。",
+   "answer": "先把 reservation 登记进 reservationsById，再调用 showtime.book；当座位不可用时 showtime.book 抛异常，但索引里已经留下了一条从未真正生效的 reservation。之后如果有人拿这个确认号取消，会路由到 showtime.cancel，它在列表里找不到——要么静默失败，要么把别人的状态弄乱；索引也会不断积累垃圾。修法：把登记放到 showtime.book 成功返回之后（失败则不登记）。其它缺失：没有校验 showtimeId/seatIds 为空，showtime 为 null 会空指针，应抛 ShowtimeNotFound/InvalidRequest。cancel 也要对称：Showtime.cancel 成功后再移出索引。reservationsById 会被不同场次的线程同时读写，要用线程安全的 map；重复取消以「谁先原子地移除成功」为准。",
    "must": [
     "指出先登记索引、后订座，失败时索引里留下幽灵 reservation",
     "修法：成功之后才登记 reservationsById",
@@ -269,7 +269,7 @@
    "stage": "deep",
    "scene": "面试官问：「per-showtime 一把锁，首映日会不会卡？」假设首映场 546 个座位，开票后 1 分钟内涌入 5000 人同时尝试订票；一次 Showtime.book（校验 + 扫描 reservations + 追加）持锁约 0.1 毫秒，请求串行通过这把锁。",
    "ask": "先算：①这把锁每秒最多处理多少次 book；②开票首分钟平均每秒有多少次尝试；③余量有多少倍，说明锁够不够，什么时候才需要每座位锁。",
-   "answer": "①持锁 0.1ms → 每秒最多 1000 / 0.1 = 10000 次；②5000 人 / 60 秒 ≈ 83 次/秒；③10000 / 83 ≈ 120 倍余量（即使瞬时峰值是平均的 10 倍仍有 10 倍以上余量）。所以单场次一把锁足够，等待会是微秒到毫秒级，用户感知不到；每座位锁要付出 Seat 变对象、排序加锁、两份状态同步的复杂度，只有当实测持锁时间变长（比如要远程调用）或并发到万级以上才值得。注意：真正的瓶颈在数据库，不在这把锁。",
+   "answer": "①持锁 0.1ms → 每秒最多 1000 / 0.1 = 10000 次；②5000 人 / 60 秒 ≈ 83 次/秒；③10000 / 83 ≈ 120 倍余量（即使瞬时峰值是平均的 10 倍仍有 10 倍以上余量）。所以单场次一把锁足够，平时等待是微秒到毫秒级；就算 5000 人同一瞬间到，排在最后的也只等 5000 × 0.1 ms ≈ 0.5 秒；每座位锁要付出 Seat 变对象、排序加锁、两份状态同步的复杂度，只有当实测持锁时间变长（比如要远程调用）或并发到万级以上才值得。注意：真正的瓶颈在数据库，不在这把锁。",
    "must": [
     "算出锁最大约 10000 次/秒、需求约 83 次/秒",
     "得出约 100 倍量级的余量，结论是按场次的粗锁足够",

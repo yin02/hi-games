@@ -264,11 +264,11 @@
    "stage": "concept",
    "scene": "面试官：同事说『我用了 ConcurrentHashMap，所以是线程安全的』。\n\nclass Cache {\n  private final ConcurrentHashMap<String,Value> map = new ConcurrentHashMap<>();\n  Value get(String key) {\n    if (!map.containsKey(key)) {\n      map.put(key, loadFromDb(key));   // 很贵，约 300 ms\n    }\n    return map.get(key);\n  }\n}",
    "ask": "指出哪两个线程按什么顺序交错会出问题，怎么修，为什么你的修法比『给 get 整个方法加 synchronized』好。",
-   "answer": "线程 A 和 B 同时请求同一个 key，都执行 containsKey 得到 false，于是各自调用 loadFromDb 并 put，数据库被查两次，后者覆盖前者；如果 loadFromDb 有副作用或结果不同，两个调用者拿到的对象还可能不一致。ConcurrentHashMap 保证每个单独方法是原子的，不保证两个方法组合起来是原子的，这是 check-then-act。修法：用 map.computeIfAbsent(key, this::loadFromDb)，由 map 内部对该 key 加锁，让检查和加载原子。比整个方法 synchronized 好：后者会让所有 key 的读都串行，300 ms 的加载会堵死所有线程；computeIfAbsent 只阻塞同一个 key 的其它线程。",
+   "answer": "线程 A 和 B 同时请求同一个 key，都执行 containsKey 得到 false，于是各自调用 loadFromDb 并 put，数据库被查两次，后者覆盖前者；如果 loadFromDb 有副作用或结果不同，两个调用者拿到的对象还可能不一致。ConcurrentHashMap 保证每个单独方法是原子的，不保证两个方法组合起来是原子的，这是 check-then-act。修法：用 map.computeIfAbsent(key, this::loadFromDb)，由 map 内部对该 key 所在的哈希桶加锁，让检查和加载原子。比整个方法 synchronized 好：后者会让所有 key 的读都串行，300 ms 的加载会堵死所有线程；computeIfAbsent 主要只阻塞同一个 key 的其它线程。注意同桶的其它 key 的更新也可能被挡，官方建议里面的计算要短；300 ms 不算短，更稳的是 map 里存 CompletableFuture，putIfAbsent 抢到的线程在锁外查库，其他人等这个 future。",
    "must": [
     "给出交错：A、B 都 containsKey 为 false，都去加载",
     "指出线程安全容器的单个方法原子不等于复合操作原子",
-    "修法 computeIfAbsent，并说明比全方法 synchronized 只阻塞同 key、吞吐更高"
+    "修法 computeIfAbsent，并说明比全方法 synchronized 主要只阻塞同 key、吞吐更高"
    ],
    "bonus": [
     "提到 computeIfAbsent 里不要做太久的操作或递归修改同一个 map"

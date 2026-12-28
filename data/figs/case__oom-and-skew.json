@@ -24,10 +24,10 @@
   "drop": ["p2", "p34"],
   "set": {
    "vm": {"sub": "原来 4 × 3 = 12 GB → OOM", "info": {"why": "每个 SDK 进程各存一份：12 GB，再加每个进程的运行内存和正在处理的数据，超过 15 GB。", "trap": "修法各有代价：highmem-4（26 GB）贵约三成，维表再长还会爆；单进程受 GIL 限制 CPU 用不满；维表几 GB 以上就该改 join 或外部 KV。"}},
-   "p1": {"label": "单 SDK 进程", "sub": "多线程共享一份 3 GB", "info": {"why": "no_use_multiple_sdk_containers 或 Shared 对象：一台机器只存一份。"}}
+   "p1": {"label": "单 SDK 进程", "sub": "多线程共享一份 3 GB", "info": {"why": "no_use_multiple_sdk_containers 只起一个进程，再用 Shared 对象让线程共用：一台机器只存一份。"}}
   },
   "eset": {"side>vm": {"lab": "一台只加载一份"}},
-  "note": "4 个进程各一份：4 × 3 GB = 12 GB，加运行内存就爆 15 GB。修法：换 highmem（治标）、一台只起一个进程或用 Shared 共享一份、维表太大就改 CoGroupByKey join 或外部 KV 查找。"
+  "note": "4 个进程各一份：4 × 3 GB = 12 GB，加运行内存就爆 15 GB。修法：换 highmem（治标）、一台只起一个进程、线程用 Shared 共享一份、维表太大就改 CoGroupByKey join 或外部 KV 查找。"
  },
  "follow": {
   "ask": "维表明年会长到 20 GB，你现在就选哪个方案？",

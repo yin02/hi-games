@@ -194,7 +194,7 @@
    "stage": "concept",
    "scene": "停车场里车型相关的 if-else 散落在 5 个方法：park、calc_fee、get_display_name、can_enter_ev_zone、get_gate_rule，每个方法里每种车型各一个分支。现在要新增 2 种车型：Bus 和 ElectricCar。",
    "ask": "先算：if-else 写法要新增多少处分支、修改多少个已有方法？再对比多态写法要改多少个已有类，并说明风险差别。",
-   "answer": "if-else：5 个方法 × 2 种新车型 = 10 处分支，要修改全部 5 个已有方法，每一处遗漏都是运行时 bug，且 else 兜底会让漏改悄悄通过。多态：新增 Bus、ElectricCar 两个类，各自实现车位大小等方法，已有类不需要改（0 个），错误在编译期就会暴露（未实现抽象方法）。代价是行为分散到多个类，排查时需要跳转；车型只有 2–3 种且长期稳定时，显式分支反而更直观。",
+   "answer": "if-else：5 个方法 × 2 种新车型 = 10 处分支，要修改全部 5 个已有方法，每一处遗漏都是运行时 bug，且 else 兜底会让漏改悄悄通过。多态：新增 Bus、ElectricCar 两个类，各自实现车位大小等方法，已有类不需要改（0 个），漏实现抽象方法会很早暴露（编译型语言在编译期，Python 抽象基类在创建对象时报错）。代价是行为分散到多个类，排查时需要跳转；车型只有 2–3 种且长期稳定时，显式分支反而更直观。",
    "must": [
     "算出 10 处分支、5 个已有方法",
     "多态写法 0 个已有类修改，新增 2 个类",
@@ -282,7 +282,7 @@
     "让 HybridCar 同时继承两个父类",
     "在 Car 里加 is_electric 标志加 if"
    ],
-   "pushback": "那 BankAccount 继承 Savings/Checking 为什么就是对的？",
+   "pushback": "那 SavingsAccount / CheckingAccount 继承 BankAccount 为什么就是对的？",
    "diff": 2
   },
   {
@@ -291,7 +291,7 @@
    "stage": "concept",
    "scene": "面试官：你一路都在说『优先组合，别继承』，但 SavingsAccount 和 CheckingAccount 继承 BankAccount，你也没反对。为什么这里可以继承？",
    "ask": "解释继承合理的条件，并说明如果不满足会发生什么。",
-   "answer": "这里共享的是稳定且完全相同的实现：余额、deposit、withdraw、交易记录对所有账户一致；子类只是增加字段（interest_rate / overdraft_limit），没有覆写成『完全不同』的行为，也没有破坏父类契约（满足 LSP）。条件：关系稳定、实现确实共享、子类不需要反转父类行为。如果子类开始覆写关键方法或抛 NotImplemented，就应改用组合；父类的任何改动会波及所有子类（fragile base class），所以层次要浅。",
+   "answer": "这里共享的是稳定且完全相同的实现：余额、deposit、withdraw、交易记录对所有账户一致；子类只是增加字段（interest_rate / overdraft_limit），没有覆写成『完全不同』的行为，也没有破坏父类契约（满足 LSP）。注意：overdraft_limit 只加字段不会自动生效，父类 withdraw 要通过一个可覆写的小方法（如 available_funds()）取可用额度，支票账户覆写成余额 + 透支额度。条件：关系稳定、实现确实共享、子类不需要反转父类行为。如果子类开始覆写关键方法或抛 NotImplemented，就应改用组合；父类的任何改动会波及所有子类（fragile base class），所以层次要浅。",
    "must": [
     "共享实现稳定且真实一致",
     "子类没有破坏父类契约（LSP）",

@@ -134,7 +134,7 @@
    ],
    "after": {
     "title": "原子 get_or_start + 完成即删除",
-    "set": {"mp": {"sub": "原子插入 · 完成即删", "info": {"why": "get_or_start 原子地拿到已有任务或创建新任务；任务结束（成功或失败）时删除条目。", "trap": "删除条目才保证合并只覆盖在途请求，不会返回旧结果或固化失败。"}}, "ds": {"sub": "get_or_start(key)"}},
+    "set": {"mp": {"sub": "原子插入 · 完成即删", "info": {"why": "get_or_start 原子地拿到已有任务或创建新任务；任务结束（成功或失败）时删除条目。", "trap": "删除条目才保证合并只覆盖在途请求，不会一直返回旧结果或固化失败。"}}, "ds": {"sub": "get_or_start(key)"}},
     "eset": {"ds>mp": {"lab": "原子 get-or-insert", "bad": false}, "ds>db": {"lab": "只查一次", "bad": false}},
     "note": "两个 bug：检查-插入要换成原子的 get_or_start；任务完成后必须移除条目，否则变成永久缓存并把失败固化。"
    },

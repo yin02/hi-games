@@ -128,7 +128,7 @@
    "stage": "concept",
    "scene": "面试官：消息写入平均 1 万条/s，晚高峰 6 万条/s，每条约 500 B，RF=3。一个 Cassandra 节点大约能扛 1.8 万次副本写/s，配 4 TB 盘，为了给 compaction 留空间只用一半。",
    "ask": "先写估算：①只看高峰吞吐，至少要几个节点？②一天新增多少磁盘？一年要多少节点才放得下？③这两个数谁说了算，怎么改变你的设计？",
-   "answer": "①每条写 3 个副本：6 万 × 3 = 18 万次副本写/s ÷ 1.8 万 ≈ 10 个节点，留 30% 余量约 13–14 个。②平均 1 万条/s × 500 B × 86,400 秒 ≈ 430 GB/天，× 3 副本 ≈ 1.3 TB/天；每节点可用 2 TB，一天的数据就要 0.65 个节点，一年约 470 TB 原始 × 3 ≈ 1.4 PB，要两百多个节点。③存储才是瓶颈，吞吐只要十几台。所以要设计数据生命周期：老 bucket 设 TTL 或者搬到冷存储（对象存储），分时间 bucket 的建模刚好让「整块删老分区」很便宜。只按吞吐估节点数，会在几个月后被磁盘打爆。",
+   "answer": "①每条写 3 个副本：6 万 × 3 = 18 万次副本写/s ÷ 1.8 万 ≈ 10 个节点，留 30% 余量约 13–14 个。②平均 1 万条/s × 500 B × 86,400 秒 ≈ 430 GB/天，× 3 副本 ≈ 1.3 TB/天；每节点可用 2 TB，一天的数据就要 0.65 个节点，一年约 470 TB（已含 3 副本，不能再乘 3），÷ 2 TB ≈ 235 个节点。③存储才是瓶颈，吞吐只要十几台。所以要设计数据生命周期：老 bucket 设 TTL 或者搬到冷存储（对象存储），分时间 bucket 的建模刚好让「整块删老分区」很便宜。只按吞吐估节点数，十几台几周就会被磁盘打爆。",
    "must": [
     "吞吐：6 万 × 3 副本 ÷ 1.8 万 ≈ 10 个节点（十台量级），说出要乘 RF",
     "存储：约 1.3 TB/天（含副本），一年要两百台量级",
@@ -228,7 +228,7 @@
    "stage": "concept",
    "scene": "候选人用 Cassandra 做任务队列：\n1. 表 tasks，PRIMARY KEY ((queue_id), created_at)\n2. 生产者 INSERT 新任务\n3. worker 每次 SELECT 该 queue_id 下最早的一条，处理完就 DELETE\n每秒几千个任务，跑了一周后读越来越慢，最后开始超时。",
    "ask": "指出问题、为什么会越来越慢、怎么修。",
-   "answer": "Cassandra 的删除不是真删，而是写一条 tombstone，等 compaction 才清掉。队列模式是「不停地删最旧的、再读最旧的」，每次读最早一条都得先扫过前面成千上万条 tombstone，读延迟线性变差直到超时；所有任务又压在一个 queue_id 分区上，还是个热分区。修法：队列别用 Cassandra，换 Kafka/SQS 这类专门的队列；如果非要用，按时间 bucket 分区、整块过期（TTL）而不是逐条删，并让读从已知位置开始而不是从头扫。",
+   "answer": "Cassandra 的删除不是真删，而是写一条 tombstone，等 compaction 才清掉。队列模式是「不停地删最旧的、再读最旧的」，每次读最早一条都得先扫过前面成千上万条 tombstone，读延迟线性变差直到超时；所有任务又压在一个 queue_id 分区上，还是个热分区。另外主键只有 created_at，同一毫秒的两个任务会互相覆盖，要再加 task_id。修法：队列别用 Cassandra，换 Kafka/SQS 这类专门的队列；如果非要用，按时间 bucket 分区、整块过期（TTL）而不是逐条删，并让读从已知位置开始而不是从头扫。",
    "must": [
     "删除会写 tombstone，读最早的数据要扫过大量 tombstone，所以越来越慢",
     "单个 queue_id 分区同时是热分区和无限增长的分区",
@@ -293,7 +293,7 @@
    "stage": "concept",
    "scene": "面试官：同一个聊天 app 还有两个需求：①在个人主页列出「我发过的所有消息」，按时间倒序；②每个用户在每个频道的未读数。消息主表已经按 ((channel_id, bucket), message_id) 建好了。",
    "ask": "为这两个查询分别写出表结构（partition key / clustering key），并说明每个选择的理由和代价。",
-   "answer": "①messages_by_user：PRIMARY KEY ((author_id, bucket), message_id) 倒序，消息写入时同时写这张表——Cassandra 没有 JOIN，按查询冗余是常态；同样要 bucket，否则高产用户分区无限增长。②unread：PRIMARY KEY ((user_id), channel_id)，一个用户的所有频道未读数在一个分区里一次读出；未读数允许略有偏差。代价：每条消息要写多张表，应用层负责双写（或用 materialized view 让数据库帮你写，但要接受它的局限），表之间短暂不一致。低频查询可以考虑 SAI 而不是再建一张表。",
+   "answer": "①messages_by_user：PRIMARY KEY ((author_id, bucket), message_id) 倒序，消息写入时同时写这张表——Cassandra 没有 JOIN，按查询冗余是常态；同样要 bucket，否则高产用户分区无限增长。②unread：PRIMARY KEY ((user_id), channel_id)，一个用户的所有频道未读数在一个分区里一次读出；未读数允许略有偏差。大频道别每条消息给每个成员加一（写放大太大），改存每人每频道读到的最后一条 message_id，读时现数、超过上限显示 99+。代价：每条消息要写多张表，应用层负责双写（或用 materialized view 让数据库帮你写，但要接受它的局限），表之间短暂不一致。低频查询可以考虑 SAI 而不是再建一张表。",
    "must": [
     "每个查询一张表，partition key 选该查询的过滤条件（author_id / user_id）",
     "按用户的消息表同样需要时间 bucket 控制分区大小",

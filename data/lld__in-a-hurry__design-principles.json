@@ -122,11 +122,11 @@
    "stage": "concept",
    "scene": "购物系统里到处都是 order.getCustomer().getAddress().getZipCode()，一共有 40 处调用，分布在运费、税务、统计 3 个服务里。现在地址模块要把 zipCode 改成 PostalCode 对象（含国家和邮编）。",
    "ask": "先算：如果不改设计，这次变更要改多少处调用？再说明违反了哪条原则，并算出改成委托方法后调用方要改几处。",
-   "answer": "链式调用让每个调用方都依赖了 Order→Customer→Address→Zip 的内部结构，Address 改一下就要改 40 处，还可能漏掉。违反 Law of Demeter。改法：Order 暴露 getCustomerZipCode()（内部再委托给 Customer / Address），调用方只和 Order 说话；地址结构变化时，只改委托链内部的 1–2 处实现，调用方的 40 处保持不变。注意：builder.setName().setAge().build() 这类返回同一对象的流式调用不算违反。",
+   "answer": "链式调用让每个调用方都依赖了 Order→Customer→Address→Zip 的内部结构，Address 改一下就要改 40 处，还可能漏掉。违反 Law of Demeter。改法：Order 暴露 getCustomerZipCode()（内部再委托给 Customer / Address），调用方只和 Order 说话。引入它要先把这 40 处替换一遍，是一次性投入；之后地址结构再变，只要方法的返回值不变，就只改委托链内部的 1–2 处实现，调用方改 0 处。注意：builder.setName().setAge().build() 这类返回同一对象的流式调用不算违反。",
    "must": [
     "算出需要改 40 处",
     "点出 Law of Demeter / 最少知识",
-    "委托方法把变更收敛到 1–2 处",
+    "引入委托方法后，以后的变更收敛到 1–2 处",
     "区分流式接口不违规"
    ],
    "bonus": [],

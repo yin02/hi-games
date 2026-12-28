@@ -190,11 +190,11 @@
    }
   },
   "pmsp-06": {
-   "title": "崩溃后，同一单既发货又退款",
+   "title": "崩溃后订单卡住，重置重跑后既发货又退款",
    "bad": [
     "stock"
    ],
-   "badWhy": "对：workflow 代码里直接查了库存，这不是 activity，不记进 history。崩溃后新 worker 重放时会重新查一次：第一次 qty>0 走了 shipOrder，重放时 qty=0 走进 refundPayment，决策和历史不一致，于是既发货又退款（或引擎报非确定性错误卡住）。",
+   "badWhy": "对：workflow 代码里直接查了库存，这不是 activity，不记进 history。崩溃后新 worker 重放时会重新查一次：第一次 qty>0 走了 shipOrder，重放时 qty=0 走进 refundPayment，决策和历史不一致，引擎报非确定性错误卡住；人工重置重跑后才变成既发货又退款。",
    "alt": {
     "wf": "编排的结构没错，错在它在 workflow 里直接碰了数据库。",
     "hist": "history 忠实记录了第一次的结果。",

@@ -649,7 +649,7 @@
      {
       "at": "pg",
       "ms": 8,
-      "note": "一个事务：检查三件库存都 > 0、全部扣减、写 Order 和 OrderItems，约 8 ms"
+      "note": "一个事务：检查三件库存都 >= 下单数量、全部扣减、写 Order 和 OrderItems，约 8 ms"
      },
      {
       "at": "u",

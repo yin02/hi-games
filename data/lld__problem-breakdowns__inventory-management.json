@@ -128,7 +128,7 @@
     }
    ],
    "correct": "c",
-   "answer": "同时持有两个仓库的锁，并按固定顺序（比如仓库 ID 字典序）获取，在两把锁内完成『扣源仓库、加目标仓库』。这样从外部看是一个原子步骤，没有哪个时刻库存同时不在两边，也不会重复；固定顺序避免 A→B 与 B→A 两个调拨互相等待的死锁。要求锁可重入，否则内部调用 Warehouse 方法会自锁。代价是持锁期间两个仓库的其它商品也被阻塞。先检查 checkAvailability 再扣减，检查和扣减之间锁已释放，是经典 TOCTOU。",
+   "answer": "同时持有两个仓库的锁，并按固定顺序（比如仓库 ID 字典序）获取，在两把锁内完成『扣源仓库、加目标仓库』。这样从外部看是一个原子步骤，没有哪个时刻库存同时不在两边，也不会重复；固定顺序避免 A→B 与 B→A 两个调拨互相等待的死锁。要求锁可重入，否则内部调用 Warehouse 方法会自锁。另外 removeStock 触发的低库存告警要先收集、带出来，等两把锁都放了再发，不能在 transfer 持锁时发。代价是持锁期间两个仓库的其它商品也被阻塞。先检查 checkAvailability 再扣减，检查和扣减之间锁已释放，是经典 TOCTOU。",
    "must": [
     "说出 check 与 remove 分离会产生 TOCTOU，不能只靠先检查",
     "说出需要同时持有两个仓库的锁才能原子",
@@ -237,7 +237,7 @@
    "stage": "hld",
    "scene": "候选人为了『在同一个临界区里保证告警不重复』，把监听器调用也放进了锁里：\n  removeStock(product, qty):\n    synchronized(this):\n      cur = inventory[product] ?: 0\n      if cur < qty: return false\n      inventory[product] = cur - qty\n      for cfg in alertConfigs[product]:\n        if cur >= cfg.threshold && cur - qty < cfg.threshold:\n          cfg.listener.onLowStock(id, product, cur - qty)   // EmailListener：同步调 SMTP，平均 800ms\n      return true",
    "ask": "这段代码在生产上会出什么问题？说出至少两个后果，并给出修法。",
-   "answer": "listener 在持锁时执行：①邮件/webhook 是网络 I/O，每次告警把仓库锁占 0.8 秒，期间这个仓库所有的收发货全部排队，库存操作的延迟被告警拖垮；②listener 如果回调仓库（比如 getStock 取库存做邮件正文，或调 manager.transfer 补货），在不可重入锁下直接自锁，在 transfer 涉及另一个仓库时还可能与别的线程形成死锁。修法：持锁时只做快速内存工作——更新库存并收集『要触发哪些告警』，放出锁之后再逐个调用 listener；也可以把告警投递到队列由独立线程消费。",
+   "answer": "listener 在持锁时执行：①邮件/webhook 是网络 I/O，每次告警把仓库锁占 0.8 秒，期间这个仓库所有的收发货全部排队，库存操作的延迟被告警拖垮；②listener 如果回调仓库（比如 getStock 取库存做邮件正文，或调 manager.transfer 补货），在不可重入锁下直接自锁，在 transfer 涉及另一个仓库时还可能与别的线程形成死锁。修法：持锁时只做快速内存工作——更新库存并收集『要触发哪些告警』，放出锁之后再逐个调用 listener（transfer 持着两把锁调 removeStock 时，要把告警带出去，等两把锁都放了再发）；也可以把告警投递到队列由独立线程消费。",
    "must": [
     "指出持锁调 I/O 会把仓库锁占满，阻塞所有收发货",
     "指出 listener 回调进库存会自锁或死锁",
@@ -259,7 +259,7 @@
    "stage": "deep",
    "scene": "面试官追问扩展：「加一个预留（reservation）。顾客点结算时先预留库存，付款成功才真扣，超时自动释放。」某商品仓库里有 20,000 件；结算开始速率平均 5 单/秒；其中 60% 的人放弃，放弃的人要占满预留超时 10 分钟才释放，另外 40% 平均 60 秒完成付款。",
    "ask": "先估算任何时刻平均有多少件库存处于被预留状态，占库存多少；再说如果超时改成 5 分钟会变成多少，以及你怎么选超时。",
-   "answer": "平均预留持有时间 = 0.6 × 600 s + 0.4 × 60 s = 384 s；稳态被预留件数 = 到达率 × 持有时间 = 5 × 384 ≈ 1,920 件，约占 20,000 的 9.6%。超时改 5 分钟：0.6×300+0.4×60 = 204 s，约 1,020 件，被占用的库存几乎减半。超时太短会掐断真实在付款的顾客，太长会把库存锁给放弃的人；一般 5–15 分钟，并考虑给『付款已在进行中』一个宽限。热销品（限量）的预留占比会远高于 10%，此时公平性比转化率更重要。",
+   "answer": "平均预留持有时间 = 0.6 × 600 s + 0.4 × 60 s = 384 s；稳态被预留件数（按一单一件算）= 到达率 × 持有时间 = 5 × 384 ≈ 1,920 件，约占 20,000 的 9.6%。超时改 5 分钟：0.6×300+0.4×60 = 204 s，约 1,020 件，被占用的库存几乎减半。超时太短会掐断真实在付款的顾客，太长会把库存锁给放弃的人；一般 5–15 分钟，并考虑给『付款已在进行中』一个宽限。热销品（限量）的预留占比会远高于 10%，此时公平性比转化率更重要。",
    "must": [
     "用 到达率×持有时间 估出约 1,900 件（量级对）",
     "算出换成 5 分钟后的占用，并比较",
@@ -291,10 +291,10 @@
    "stage": "deep",
    "scene": "你用『每个仓库一把锁』。面试官：「这个锁会不会成为瓶颈？拿数字说话。」临界区只有几次 map 操作，实测约 5 微秒；一个仓库的高峰是每秒 3,000 次库存操作（收货+发货+查询）。另外，有同事想在锁内同步调用平均 20 ms 的告警 webhook。",
    "ask": "算出锁的吞吐上限和利用率；再算同事的做法下吞吐上限会掉到多少，说明你的结论。",
-   "answer": "单锁吞吐上限 ≈ 1 ÷ 5 µs = 200,000 次/秒，3,000 次/秒的负载利用率只有 1.5%，不是瓶颈，所以粗粒度锁是对的。若告警 webhook 在锁内同步 20 ms，每次告警期间锁被占 20 ms，其间的操作都要排队：即使只有这一类操作，上限也降到 1 ÷ 20 ms = 50 次/秒，远低于 3,000，高峰期会排起长队。结论：保持粗锁，但锁内只做内存操作，把回调挪到锁外；而不是为了『性能』去拆细锁。",
+   "answer": "单锁吞吐上限 ≈ 1 ÷ 5 µs = 200,000 次/秒，3,000 次/秒的负载利用率只有 1.5%，不是瓶颈，所以粗粒度锁是对的。若告警 webhook 在锁内同步 20 ms，最坏情况每次操作都调一次，上限降到 1 ÷ 20 ms = 50 次/秒，远低于 3,000；实际只有告警才调，但每次告警都占锁 20 ms，高峰期会有约 3,000 × 0.02 = 60 个操作排队。结论：保持粗锁，但锁内只做内存操作，把回调挪到锁外；而不是为了『性能』去拆细锁。",
    "must": [
     "算出 ≈200,000 次/秒的上限和 ~1.5% 的利用率",
-    "算出锁内 20 ms 时上限 ≈50 次/秒",
+    "算出每次操作都在锁内调 20 ms 时上限 ≈50 次/秒",
     "结论：粗锁没问题，问题在锁内做 I/O，应该移到锁外"
    ],
    "bonus": [],
@@ -321,7 +321,7 @@
    "stage": "deep",
    "scene": "面试官：「现在两个顾客都看到『还剩 1 件』，都在填支付信息，第一个付了，第二个 45 秒后才被告知缺货。怎么改？」",
    "ask": "写出你的预留（reservation）设计：加哪些状态和方法、可用库存怎么算、过期怎么处理、确认和超时的竞争怎么处理。",
-   "answer": "Warehouse 增加 reserved: productId→数量，以及 reservations: id→(productId, quantity, expiresAt)。available = inventory − reserved，checkAvailability 和 reserveStock 都按 available 判断，第二个顾客点结算时立刻看到缺货。reserveStock 在锁内检查 available 并写入 reservation；confirmReservation 在锁内检查未过期，才真正扣 inventory 并减 reserved；releaseReservation 只减 reserved 并删记录。过期靠后台任务定期扫描释放，扫描和 release 都要在同一把锁里，并且 confirm 要自行检查 expiresAt，避免扫描器还没跑到时就确认了一个已过期的预留。超时是业务取舍，常见 5–15 分钟。",
+   "answer": "Warehouse 增加 reserved: productId→数量，以及 reservations: id→(productId, quantity, expiresAt)。available = inventory − reserved，checkAvailability、reserveStock、普通扣减和调拨都按 available 判断（否则预留的货会被别的路径拿走），第二个顾客点结算时立刻看到缺货。reserveStock 在锁内检查 available 并写入 reservation；confirmReservation 在锁内检查未过期，才真正扣 inventory 并减 reserved；releaseReservation 只减 reserved 并删记录。过期靠后台任务定期扫描释放，扫描和 release 都要在同一把锁里，并且 confirm 要自行检查 expiresAt，避免扫描器还没跑到时就确认了一个已过期的预留。超时是业务取舍，常见 5–15 分钟。",
    "must": [
     "available = inventory − reserved，检查与预留在同一临界区",
     "confirm 扣真实库存并释放预留，release 只释放预留",
@@ -342,7 +342,7 @@
    "stage": "deep",
    "scene": "面试官：「调拨你做成了『原子瞬移』，可现实里货在卡车上要 3–5 天。这期间库存算谁的？」",
    "ask": "你怎么建模在途库存？为什么比『调拨只是一个操作』更好？",
-   "answer": "把 Transfer 建成一个可以暂存库存的一等实体，和 Warehouse 一起实现 InventoryHolder 接口：发起调拨时从源仓库 removeStock，并创建 Transfer 持有这批货；到货时对目标仓库 addStock 并删除 Transfer；取消则退回源仓库。好处：任何时刻 sum(所有仓库 + 所有在途 Transfer) 等于系统总库存，库存永远有归属，不会『消失』；在途货不计入任何仓库的可用库存，避免被超卖；还能查每件货在哪。代价是多了一个实体和状态流转（创建/完成/取消）。",
+   "answer": "把 Transfer 建成一个可以暂存库存的一等实体，和 Warehouse 一起实现 InventoryHolder 接口：发起调拨时从源仓库 removeStock，并创建 Transfer 持有这批货；到货时对目标仓库 addStock 并删除 Transfer；取消则退回源仓库。扣源和创建 Transfer 要原子完成；到货时先原子地取走 Transfer 再加货，否则重复的到货回调会加两次。好处：任何时刻 sum(所有仓库 + 所有在途 Transfer) 等于系统总库存，库存永远有归属，不会『消失』；在途货不计入任何仓库的可用库存，避免被超卖；还能查每件货在哪。代价是多了一个实体和状态流转（创建/完成/取消）。",
    "must": [
     "说出库存在途时既不属于源也不属于目标，需要有归属的容器",
     "Transfer 与 Warehouse 共用 InventoryHolder，总量守恒可核对",

@@ -305,7 +305,7 @@
     }
    ],
    "correct": "c",
-   "answer": "用 Redis sorted set：key 形如 leaderboard:run:global、leaderboard:run:USA，活动保存成功后 ZINCRBY 给这个用户加上本次距离，读的时候 ZREVRANGE 取前 N。按时间范围筛选（比如最近 24 小时）要换一种结构：一个以时间戳为 score 的 sorted set 存活动 id，加一个 hash 存每条活动的用户和距离，查询时 ZRANGEBYSCORE 取范围内的活动再在内存里聚合，结果用短 TTL 缓存。代价：Redis 与主库的一致性要靠重试/对账；筛选维度组合多了内存会膨胀，只常驻热门榜单。",
+   "answer": "用 Redis sorted set：key 形如 leaderboard:run:global、leaderboard:run:USA，活动保存成功后 ZINCRBY 给这个用户加上本次距离，读的时候 ZREVRANGE 取前 N。按时间范围筛选（比如最近 24 小时）要换一种结构：一个以时间戳为 score 的 sorted set 存活动 id，加一个 hash 存每条活动的用户和距离，查询时 ZRANGEBYSCORE 取范围内的活动再在内存里聚合，结果用短 TTL 缓存；每天上亿条活动时现场聚合扛不住，要按天（或小时）给每人预先加总，查询只合并几个桶。代价：Redis 与主库的一致性要靠重试/对账；筛选维度组合多了内存会膨胀，只常驻热门榜单。",
    "must": [
     "活动保存时 ZINCRBY 增量更新，读 Top N，不再现算",
     "按国家筛选：每个国家一个 sorted set，写入时同时更新全局和国家",

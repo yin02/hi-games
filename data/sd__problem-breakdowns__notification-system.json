@@ -236,7 +236,7 @@
     }
    ],
    "correct": "b",
-   "answer": "选 b：先检查、发送成功后再记录。每条通知有稳定 id（由 idempotency key 派生，campaign 里用 campaignId:userId）；worker 发送前 GET sent:{id}，存在就丢弃；provider 接受后才 SET sent:{id} EX 48h（覆盖 DLQ 重放），Redis 前面挡，数据库结果表是权威来源。这样 worker 在发之前崩溃，重新投递时没有标记，会正常发送，不会丢。a 在发送前 SET NX 抢锁：worker 抢到后死了，什么都没发，之后每次重投都因为锁存在而被丢弃，把至少一次变成了最多一次。窗口：provider 已接受但 worker 在写标记前死掉，会重复发一次，我们接受『偶尔重复』也不要『绝不丢』；Redis 挂了就回落到查结果表，再不行就直接发并监控跳过检查的比例。",
+   "answer": "选 b：先检查、发送成功后再记录。每条通知有稳定 id（由 idempotency key 派生，campaign 里用 campaignId:userId）；worker 发送前 GET sent:{id}，存在就丢弃；provider 接受后才 SET sent:{id} EX 48h（覆盖 DLQ 重放），Redis 前面挡，数据库结果表是权威来源。这样 worker 在发之前崩溃，重新投递时没有标记，会正常发送，不会丢。a 在发送前 SET NX 抢锁：worker 抢到后死了，什么都没发，之后每次重投都因为锁存在而被丢弃，把至少一次变成了最多一次。窗口：provider 已接受但 worker 在写标记前死掉，会重复发一次；两个 worker 同时拿到同一条、都没查到标记，也会各发一次。我们接受『偶尔重复』，换『不丢』；Redis 挂了就回落到查结果表，再不行就直接发并监控跳过检查的比例。",
    "must": [
     "说出必须有稳定 id（idempotency key 派生），重试和 campaign 重放才能被识别",
     "说明为什么先 SET NX 再发送会在 worker 崩溃后丢通知（变成 at-most-once）",

@@ -272,7 +272,7 @@
     }
    ],
    "correct": "b",
-   "answer": "选 Redis Stream：worker 把每个 token delta XADD 到以 runId 为键的 Stream，Chat Service 用阻塞 XREAD 从客户端最后看到的 entry ID 往后读。重连到任意实例，只要带上 last-seen ID 就能补发缺失的部分再接着直播；MAXLEN 限制长度，TTL 在结束后回收。Pub/Sub 不存消息，订阅者掉线期间发布的 token 永久丢失，只有生成结束后重新拉全文才能补。Stream 只是短期工作态，完成后的助手消息仍写 Postgres 作为权威副本。要发 delta，不要发累积全文，否则带宽是平方级。",
+   "answer": "选 Redis Stream：worker 把每个 token delta XADD 到以 runId 为键的 Stream，Chat Service 用阻塞 XREAD 从客户端最后看到的 entry ID 往后读。重连到任意实例，只要带上 last-seen ID 就能补发缺失的部分再接着直播；MAXLEN 限制长度（要大于最长的回答，否则从头回放会缺开头），TTL 在结束后回收。Pub/Sub 不存消息，订阅者掉线期间发布的 token 永久丢失，只有生成结束后重新拉全文才能补。Stream 只是短期工作态，完成后的助手消息仍写 Postgres 作为权威副本。要发 delta，不要发累积全文，否则带宽是平方级。",
    "must": [
     "说出 Pub/Sub 无缓冲，断线窗口里的 token 会永久丢失",
     "Stream 带 entry ID，可以从 last-seen 位置回放再接直播",

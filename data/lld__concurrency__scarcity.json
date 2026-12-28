@@ -155,9 +155,9 @@
    "stage": "concept",
    "scene": "面试官：做一个全局 ModelLoader，加载模型要 8 秒、占 4 GB 内存，必须全进程只加载一次。\n\nclass ModelLoader {\n  private static ModelLoader instance;   // 注意：没有 volatile\n  private final Model model;\n  private ModelLoader() { this.model = Model.load(); }   // 8 秒\n\n  static ModelLoader get() {\n    if (instance == null) {\n      synchronized (ModelLoader.class) {\n        if (instance == null) instance = new ModelLoader();\n      }\n    }\n    return instance;\n  }\n}\n\n上线后偶发地看到 model 字段为 null 导致空指针，也偶尔看到加载了两次（日志里两次『loading model』）。",
    "ask": "说出哪两个线程按什么顺序交错会出错（两个现象分别解释），怎么修，以及为什么你的修法比『把 get() 整个方法 synchronized』更好。",
-   "answer": "现象一（空指针）：线程 A 在 synchronized 里执行 new ModelLoader()，对象构造包含分配内存、写字段、把引用赋给 instance 这几步，JIT/CPU 可以重排，使得 instance 引用先被赋值而构造函数还没执行完；线程 B 在锁外第一次 if (instance == null) 看到非空，直接返回一个未完全构造的对象，使用时 model 为 null。现象二（加载两次）：如果去掉里层的 null 检查或者只保留外层检查，A、B 同时通过外层检查，各自 new 一次。修法：把 instance 声明为 volatile，禁止重排并保证可见性，保留双重检查；或者更简单：用静态内部类 holder（由类加载机制保证线程安全的懒加载）或枚举。比整个方法 synchronized 好：get() 被所有请求高频调用，加整个方法的锁让每次读取都要竞争锁，初始化完成后其实不需要同步；DCL+volatile 和 holder 只在第一次初始化付出同步成本，之后读取无锁。",
+   "answer": "现象一（空指针）：线程 A 在 synchronized 里执行 new ModelLoader()，包含分配内存、写字段、把引用赋给 instance 这几步；没有 volatile 时，线程 B 在锁外第一次 if (instance == null) 可能先看到引用非空、却还没看到字段的写入，直接返回后读到 null。要说准：这是普通字段的情况，这里 model 是 final，Java 对 final 字段有初始化安全保证，单凭这段代码不会读到 null，线上若真出现，先核对部署的版本是不是没有 final。现象二（加载两次）：内层检查在锁内，同一个类加载器里建不出两个实例；日志两次更可能是第一次加载抛异常后重试、有多个类加载器，或别处也调了 Model.load()（去掉内层检查才会 A、B 各 new 一次）。修法：把 instance 声明为 volatile，禁止重排并保证可见性，保留双重检查；或者更简单：用静态内部类 holder（由类加载机制保证线程安全的懒加载）或枚举。比整个方法 synchronized 好：get() 被所有请求高频调用，加整个方法的锁让每次读取都要竞争锁，初始化完成后其实不需要同步；DCL+volatile 和 holder 只在第一次初始化付出同步成本，之后读取无锁。",
    "must": [
-    "说出没有 volatile 时发布未完全构造的对象，另一个线程看到非空引用但字段为 null",
+    "说出没有 volatile 时另一个线程可能看到非空引用却看不到字段的写入（普通字段读到 null；final 字段有初始化安全保证）",
     "说出外层检查是为了避免每次加锁，内层检查是为了避免重复创建",
     "修法：volatile + 双重检查，或静态内部类 holder，并说明初始化后无锁读更优"
    ],

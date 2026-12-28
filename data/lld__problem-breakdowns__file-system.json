@@ -320,7 +320,7 @@
    "stage": "deep",
    "scene": "候选人写的 move：\nmove(src, dest)\n    srcParent = resolveParent(src);  name = extractName(src)\n    entry = srcParent.removeChild(name)\n    destParent = resolveParent(dest)\n    if destParent.hasChild(extractName(dest))\n        throw AlreadyExistsException\n    entry.setName(extractName(dest))\n    destParent.addChild(entry)\n",
    "ask": "找出这段代码至少两个问题，各举一个会触发的调用，并给出修法。",
-   "answer": "问题一：状态已被修改后才校验。先 removeChild 再检查目标冲突，冲突时异常抛出，源节点已经从原目录删掉，文件凭空消失。问题二：没有环检测。move(\"/home\", \"/home/user/stuff\")：先把 /home 从 root 摘下，目标父目录 /home/user 在被摘下的子树里，把 /home 加进自己的后代，整棵子树脱离 root、成为不可达的环。问题三：没有检查 src 不存在/是 root。修法：先做全部校验（src 存在且非 root、目标父目录存在、目标无冲突、沿目标父目录一路向上看是否遇到 entry 本身），最后再 remove → setName → add。",
+   "answer": "问题一：状态已被修改后才校验。先 removeChild 再检查目标冲突，冲突时异常抛出，源节点已经从原目录删掉，文件凭空消失。问题二：没有环检测。move(\"/home\", \"/home/user/stuff\")：这段代码先把 /home 从 root 摘下，再解析目标父目录 /home/user 时已经走不到，抛 NotFound，整棵子树丢失；如果只把顺序改成先解析目标、仍不查环，/home 就会被加进自己的后代，脱离 root、成为不可达的环。问题三：没有检查 src 不存在/是 root。修法：先做全部校验（src 存在且非 root、目标父目录存在、目标无冲突、沿目标父目录一路向上看是否遇到 entry 本身），最后再 remove → setName → add。",
    "must": [
     "指出先修改后校验，冲突时源节点丢失",
     "指出缺少环检测并给出例子（把 /home 移入自己后代）",

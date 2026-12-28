@@ -94,7 +94,7 @@
     "说明 Temporal 提供的是 at-least-once 的 Activity 执行"
    ],
    "traps": [
-    "说把 Activity 的重试次数设成 0 就安全了（失败就丢了，问题没解决）"
+    "说把 Activity 的最大尝试次数设成 1（关掉重试）就安全了（失败就丢了，问题没解决；设成 0 反而是不限次数）"
    ],
    "pushback": "如果下游接口不支持幂等键，你在 Activity 里怎么自己做去重？",
    "diff": 2
@@ -170,7 +170,7 @@
    "stage": "concept",
    "scene": "面试官：大促峰值每秒新下 1,000 单。每个订单 Workflow 在下单后的头一分钟里大约有 8 次状态推进（Workflow Task 完成、Activity 调度/完成等，每次在 History 里是一个多行事务）。自建 Temporal 用一台 Postgres 做持久化，压测约 2,500 次状态推进/s。同事提议把 Activity worker 从 20 台加到 100 台。每个 Workflow 的 Event History 大约 20 KB，平均存活 4 天。",
    "ask": "先复述，再算：①峰值每秒多少次状态推进？②Postgres 差多少？③加 worker 有没有用？④在途 Workflow 的历史大约占多少存储？",
-   "answer": "①1,000 单/s × 8 = 8,000 次状态推进/s。②单台 Postgres 2,500/s，差 3 倍多，延迟会飙升、任务积压。③加 worker 没用：worker 只是执行代码，每次状态推进都要由 History 服务写进持久化层，瓶颈在 History 和它的数据库；要扩 History 实例（它们分摊固定数量的 History Shard），并把持久化换成可水平扩的 Cassandra（或用托管服务）。④在途数 ≈ 平均每秒新单 × 4 天；按全天平均约 300 单/s 算 ≈ 300 × 86,400 × 4 ≈ 1 亿个，× 20 KB ≈ 2 TB 量级（关闭后的历史还要按保留期另算）。数量级比精确值重要。",
+   "answer": "①1,000 单/s × 8 = 8,000 次状态推进/s。②单台 Postgres 2,500/s，差 3 倍多，延迟会飙升、任务积压。③加 worker 没用：worker 只是执行代码，每次状态推进都要由 History 服务写进持久化层，瓶颈在 History 和它的数据库；要扩 History 实例（它们分摊固定数量的 History Shard），并把持久化换成可水平扩的 Cassandra（或用托管服务）。④在途数 ≈ 平均每秒新单 × 4 天；题目没给日均量，假设全天平均约 300 单/s（先跟面试官确认）≈ 300 × 86,400 × 4 ≈ 1 亿个，× 20 KB ≈ 2 TB 量级（关闭后的历史还要按保留期另算）。数量级比精确值重要。",
    "must": [
     "算出约 8,000 次状态推进/s，并指出单台 Postgres 差约 3 倍",
     "明确说加 worker 没用，瓶颈在 History/持久化层",
@@ -264,7 +264,7 @@
     "说 Temporal 会保存进程内存快照并恢复",
     "说重放时会把所有 Activity 再执行一遍"
    ],
-   "pushback": "一个 Workflow 跑了一年、历史有几十万个事件，重放会很慢，怎么办？",
+   "pushback": "一个 Workflow 要跑一年，历史已经积到几万个事件，重放很慢，还快撞上单个历史约 5.1 万个事件的硬上限，怎么办？",
    "diff": 1
   },
   {

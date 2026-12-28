@@ -925,7 +925,7 @@
       "info": {
        "why": "worker XADD 每个 token delta；Chat Service 从 last-seen ID 阻塞 XREAD。",
        "cap": "一个分片约 10 万写入/s，折合 500 个 prompt/s。",
-       "trap": "只是短期工作态：MAXLEN 限长，结束后 TTL 回收；权威副本仍在 Postgres。"
+       "trap": "只是短期工作态：MAXLEN 限长（要大于最长回答），结束后 TTL 回收；权威副本仍在 Postgres。"
       }
      }
     ],

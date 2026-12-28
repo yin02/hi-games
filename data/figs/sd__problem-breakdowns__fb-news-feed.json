@@ -151,12 +151,12 @@
      },
      "gw>fd": {
       "lab": "GET /feed?cursor → next",
-      "info": "返回 {items, nextCursor}；cursor = 已看到的最旧那条帖子的时间戳，下一页取比它更旧的 N 条。"
+      "info": "返回 {items, nextCursor}；cursor 指向已看到的最旧那条帖子，下一页取比它更旧的 N 条。"
      }
     },
     "set": {
      "fd": {
-      "sub": "cursor = 最旧时间戳"
+      "sub": "cursor = 最旧那条"
      }
     },
     "note": "POST /posts；PUT /users/{id}/follow（DELETE 取关，当前用户来自 JWT）；GET /feed?pageSize=&cursor= → {items, nextCursor}。"

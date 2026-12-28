@@ -13,7 +13,7 @@
    "stage": "concept",
    "scene": "面试官：做一个演出售票系统。功能是：浏览演出列表（可以按城市、日期筛选）、看某场演出还剩哪些票、下单订票、查看自己的订单。把对外 API 写一下。",
    "ask": "写出 4–6 个 endpoint，并说明哪些参数放 path、哪些放 query、哪些放 body，为什么。",
-   "answer": "资源就是核心实体：events、tickets、bookings。GET /events?city=NYC&date=2024-01-01&cursor=…&limit=20；GET /events/{id}；GET /events/{id}/tickets；POST /events/{id}/bookings，body 里放票的分区、数量；GET /bookings/{id}。演出 id 是定位资源必需的，所以放 path；城市、日期是可选筛选，放 query；订单内容是要创建的数据，放 body。用户身份从 token 里取，不放 body。不写 /bookTicket 这种动作名。",
+   "answer": "资源就是核心实体：events、tickets、bookings。GET /events?city=NYC&date=2024-01-01&cursor=…&limit=20；GET /events/{id}；GET /events/{id}/tickets；POST /events/{id}/bookings，body 里放票的分区、数量；GET /bookings（我的订单列表，也分页）；GET /bookings/{id}。演出 id 是定位资源必需的，所以放 path；城市、日期是可选筛选，放 query；订单内容是要创建的数据，放 body。用户身份从 token 里取，不放 body。不写 /bookTicket 这种动作名。",
    "must": [
     "endpoint 围绕名词资源（events / tickets / bookings），不用动词式路径",
     "必需的标识放 path，可选筛选/分页放 query，要创建的数据放 body",

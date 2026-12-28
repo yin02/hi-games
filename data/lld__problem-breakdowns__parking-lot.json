@@ -97,7 +97,7 @@
     }
    ],
    "correct": "c",
-   "answer": "选 c：ParkingLot 里维护 occupiedSpotIds 这个 Set，ParkingSpot 保持只含 id 和类型的纯数据。占用其实是「某张 ticket 指向了这个车位」这种关系状态，由编排者管；Set 是一个维护出来的索引，O(1) 判断，并且之后做多入口并发时可以只锁这个 Set 而不是整个 tickets map。代价是 Set 与 ticket 数据冗余，必须在 enter/exit 里同步更新；a 把状态放 spot 上同样是冗余，还把「关系」塞进了「属性」。",
+   "answer": "选 c：ParkingLot 里维护 occupiedSpotIds 这个 Set，ParkingSpot 保持只含 id 和类型的纯数据。占用其实是「某张 ticket 指向了这个车位」这种关系状态，由编排者管；Set 是一个维护出来的索引，O(1) 判断，并且之后做多入口并发时可以只锁「找空位 + 占位」这一小段，不必锁住整个入场流程（activeTickets 自己也要用线程安全的 map，或放在同一把锁里）。代价是 Set 与 ticket 数据冗余，必须在 enter/exit 里同步更新；a 把状态放 spot 上同样是冗余，还把「关系」塞进了「属性」。",
    "must": [
     "说出占用是 ParkingLot/ticket 关系产生的状态，不是车位的固有属性",
     "说出索引 Set 的收益（O(1)、并发时的锁边界）和代价（要与 ticket 同步）",

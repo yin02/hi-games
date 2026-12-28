@@ -40,7 +40,7 @@
     }
    ],
    "correct": "b",
-   "answer": "Anthropic RSP、OpenAI Preparedness、DeepMind Frontier Safety Framework 的共同点：先定义能力阈值（如 ASL 级别、High/Critical、CCL），用能力评测去量；评测越线就必须上对应的部署防护（分类器、可信访问、封号）和安全防护（防权重被偷），否则暂停。代价是评测本身要花钱、阈值定得准不准有争议；好处是防护跟着能力走，不依赖人情和日历。",
+   "answer": "Anthropic RSP、OpenAI Preparedness、DeepMind Frontier Safety Framework 的共同点：先定义能力阈值（如 ASL 级别、High/Critical、CCL），用能力评测去量；评测越线就必须上对应的部署防护（分类器、可信访问、封号）和安全防护（防权重被偷），做不到就该暂停或不发布（这一条各家承诺强弱不同，框架也会改版，面试前看一眼最新版）。代价是评测本身要花钱、阈值定得准不准有争议；好处是防护跟着能力走，不依赖人情和日历。",
    "must": [
     "说出「能力评测越过预设阈值才触发」而不是按时间或参数量",
     "说明防护分两类：部署防护（防滥用）和安全防护（防权重泄露）",

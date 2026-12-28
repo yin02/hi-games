@@ -24,7 +24,7 @@ function words(text,opts){const seen=new Set(),L=[];for(const g of [...Gloss.fin
   if(!L.length)return '';const it=g=>`<div class="pm-w">${Gloss.card(g)}</div>`;
   return `<div class="pm-h pm-wh">这题里的词</div>${L.slice(0,6).map(it).join('')}${L.length>6?`<details class="pm-more"><summary>还有 ${L.length-6} 个词</summary>${L.slice(6).map(it).join('')}</details>`:''}`}
 /* 参考答案里的「面试怎么说」：原理 → 方案 → 代价 → 追问，英文一句一句能听 */
-function talk(id){const t=TK[id];if(!t)return '';
+function talk(id,f){let t=TK[id];if(!t)return '';if(f)t={...t,zh:t.zh.map(([h,ps])=>[f(h),ps.map(f)]),follow:t.follow.map(a=>a.map(f))};
   return `<details class="pm-talk" open><summary>面试怎么说：从原理讲到方案</summary>${t.zh.map(([h,ps])=>`<h4>${esc(h)}</h4>${ps.map(p=>`<p>${gl(p)}</p>`).join('')}`).join('')}
   <h4>追问怎么接</h4><dl>${t.follow.map(([q,a])=>`<dt>${esc(q)}</dt><dd>${gl(a)}</dd>`).join('')}</dl></details>
   <details class="pm-talk" lang="en"><summary>Say it in English（约 ${Math.max(1,Math.round(t.en.join(' ').split(' ').length/65)/2)} 分钟，逐句可听）</summary><ol>${t.en.map(x=>`<li>${esc(x)}${say(x)}</li>`).join('')}</ol></details>`}

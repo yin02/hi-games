@@ -323,7 +323,7 @@ select{font:16px var(--tx);background:var(--panel);color:var(--ink);border:1px s
 <script src="pipeline.js?v=2"></script>
 <script src="say.js?v=1"></script>
 <script src="glossary.js?v=3"></script>
-<script src="primer.js?v=10"></script>
+<script src="primer.js?v=11"></script>
 <script src="figs.js?v=11"></script>
 
 <script>
@@ -518,13 +518,25 @@ function startRun(queue,label){
   run={queue,i:0,results:[],label,from:location.hash.slice(1)};nav('play');
   snap();renderQ();
 }
+/* 选项每次打乱，屏幕上的 A/B/C/D 和题库里的 id 不是一回事：显示前把答案、理由、追问里的「选 b」换成屏幕上看到的字母 */
+function optMap(q,it){
+  if(!q.options)return s=>s;
+  it.order=it.order||shuffle(q.options).map(o=>o.id);
+  const m={};it.order.forEach((id,i)=>m[id]='ABCD'[i]);
+  return s=>typeof s==='string'?s.replace(/(^|[^A-Za-z0-9_.\-(（])([a-e])(?![A-Za-z0-9_.()\-+=])/g,(x,p,c)=>m[c]?p+m[c]:x):s;
+}
+function pickQ(ch,it){
+  const q=ch.challenges.find(x=>x.id===it.id);if(!q||!q.options)return q;
+  const f=optMap(q,it),L=a=>a&&a.map(f);
+  return {...q,answer:f(q.answer),must:L(q.must),bonus:L(q.bonus),traps:L(q.traps),pushback:f(q.pushback),options:q.options.map(o=>({...o,why:f(o.why)})),_f:f};
+}
 async function renderQ(){
   const v=$('v-play');show('v-play');window.scrollTo(0,0);
   if(run.i>=run.queue.length)return renderSum();
   const it=run.queue[run.i];
   v.innerHTML=`<p class="hint"><span class="spin"></span> 正在读取题目…</p>`;
   let ch;try{ch=await getCh(it.key)}catch(e){run.i++;return renderQ()}
-  const q=ch.challenges.find(x=>x.id===it.id);if(!q){run.i++;return renderQ()}
+  const q=pickQ(ch,it);if(!q){run.i++;return renderQ()}
   const l=lineOf(it.key);
   it.tries=it.tries||0;
   const opts=q.options?shuffle(q.options):null;it.order=it.order||(opts&&opts.map(o=>o.id));
@@ -552,7 +564,7 @@ async function renderQ(){
 function choose(id){const it=run.queue[run.i];it.pick=id;document.querySelectorAll('.opt').forEach(b=>b.setAttribute('aria-pressed',b.dataset.opt===id));snap()}
 
 async function submit(){
-  const it=run.queue[run.i];const ch=CH[it.key];const q=ch.challenges.find(x=>x.id===it.id);
+  const it=run.queue[run.i];const ch=CH[it.key];const q=pickQ(ch,it);
   const ans=($('ans').value||'').trim();
   if(q.options&&!it.pick){flash('先选一个选项。');return}
   if(ans.length<(q.kind==='quiz'?4:12)){flash('理由写得太短了，面试官要听你为什么。');return}
@@ -620,7 +632,7 @@ function showVerdict(q,it,res){
   if(pass){$('submit').disabled=true;$('ans').readOnly=true}
 }
 async function answerPushback(btn){
-  const it=run.queue[run.i];const ch=CH[it.key];const q=ch.challenges.find(x=>x.id===it.id);
+  const it=run.queue[run.i];const ch=CH[it.key];const q=pickQ(ch,it);
   const ans=($('pb').value||'').trim();if(ans.length<8)return;
   btn.disabled=true;btn.innerHTML='<span class="spin"></span> 面试官在看…';
   try{
@@ -633,8 +645,8 @@ async function answerPushback(btn){
 }
 function refBlock(q){
   if(window.Figs)setTimeout(()=>Figs.reveal(),0);
-  const opt=q.options&&q.kind==='pick'?`<p><b>各选项：</b></p><ul class="pts">${q.options.map(o=>`<li class="${o.id===q.correct?'h':'w'}">${Gloss.link(esc(o.text)+(o.why?' —— '+esc(o.why):''))}</li>`).join('')}</ul>`:'';
-  return `<details class="ref" ${q.kind==='quiz'?'':'open'}><summary>参考答案</summary><p>${Gloss.link(esc(q.answer))}</p>${Primer.talk(q.id)}${opt}<p class="hint">必须说到：${q.must.map(esc).join('；')}</p>${q.bonus&&q.bonus.length?`<p class="hint">加分：${q.bonus.map(esc).join('；')}</p>`:''}</details>`;
+  const opt=q.options&&q.kind==='pick'?`<p><b>各选项：</b></p><ul class="pts">${q.options.map(o=>[q._f?q._f(o.id):'',o]).sort((x,y)=>x[0]<y[0]?-1:1).map(([L,o])=>`<li class="${o.id===q.correct?'h':'w'}">${L?`<b>${L}</b> `:''}${Gloss.link(esc(o.text)+(o.why?' —— '+esc(o.why):''))}</li>`).join('')}</ul>`:'';
+  return `<details class="ref" ${q.kind==='quiz'?'':'open'}><summary>参考答案</summary><p>${Gloss.link(esc(q.answer))}</p>${Primer.talk(q.id,q._f)}${opt}<p class="hint">必须说到：${q.must.map(esc).join('；')}</p>${q.bonus&&q.bonus.length?`<p class="hint">加分：${q.bonus.map(esc).join('；')}</p>`:''}</details>`;
 }
 function selfCheck(q,it){
   sprite($('boss-play'),'think');
@@ -643,13 +655,13 @@ function selfCheck(q,it){
    ${refBlock(q)}<div class="acts"><button class="go" data-act="selfdone">确认</button></div></div>`;
 }
 function selfDone(){
-  const it=run.queue[run.i];const q=CH[it.key].challenges.find(x=>x.id===it.id);
+  const it=run.queue[run.i];const q=pickQ(CH[it.key],it);
   const all=[...document.querySelectorAll('.ck')].every(c=>c.checked);
   const res={verdict:all?'pass':'partial',hit:all?q.must:[],missed:all?[]:q.must.filter((m,i)=>!$('ck'+i).checked),wrong:[],feedback:all?'自评通过。':'还有没说到的理由，补上再交。',nudge:''};
   it.last=res;showVerdict(q,it,res);if(all)record(it,q,true);
 }
 function reveal(){
-  const it=run.queue[run.i];const q=CH[it.key].challenges.find(x=>x.id===it.id);
+  const it=run.queue[run.i];const q=pickQ(CH[it.key],it);
   it.revealed=true;record(it,q,false);
   sprite($('boss-play'),'idle');
   $('out').innerHTML=`<div class="verdict fail"><h3>这题记为没过</h3><p>明天会再出现。先把参考答案的理由读懂，下次用自己的话说出来。</p>${refBlock(q)}<div class="acts"><button class="go" data-act="next">下一题 →</button></div></div>`;

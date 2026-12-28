@@ -142,7 +142,7 @@
     }
    ],
    "correct": "a",
-   "answer": "时序数据两个强规律：时间戳等间隔，delta 恒为 10、delta-of-delta 几乎全为 0，Gorilla 的实践中平均约 1 bit；相邻值接近，XOR 之后只剩中间几个有效位，平均约 1.37 字节。合起来从 16 字节降到 1–2 字节，约 10 倍。代价和失效条件：采样不规律、值剧烈跳变（比如随机 id、哈希值）时压缩率大幅下降；解码要从块头顺序往后解，不能随机访问单个点，所以按块组织。",
+   "answer": "时序数据两个强规律：时间戳等间隔，delta 恒为 10、delta-of-delta 几乎全为 0，Gorilla 的实践中平均约 1 bit；相邻值接近，XOR 之后只剩中间几个有效位，值没变时只要 1 bit。Gorilla 实测时间戳加数值合起来平均约 1.37 字节/点，从 16 字节降到 1–2 字节，约 10 倍。代价和失效条件：采样不规律、值剧烈跳变（比如随机 id、哈希值）时压缩率大幅下降；解码要从块头顺序往后解，不能随机访问单个点，所以按块组织。",
    "must": [
     "说明 delta-of-delta 利用了等间隔采样",
     "说明 XOR 利用了相邻值相近",
@@ -329,7 +329,7 @@
    "stage": "concept",
    "scene": "面试官：API 网关要上报请求延迟。每条记录有：服务名（约 200 个）、region（6 个）、HTTP 方法、状态码、延迟毫秒数、请求体字节数、request_id、user_id。你来定时序库的数据模型。",
    "ask": "写出 measurement、哪些是 tag、哪些是 field，每个决定一句理由。",
-   "answer": "measurement：http_request。tag（建索引、用来过滤和分组）：service、region、method、status_code——都是低基数，组合约 200 × 6 × 5 × 十几个 ≈ 几万到十几万条 series，内存索引扛得住。field（实际的值，不建索引）：latency_ms、body_bytes。request_id 和 user_id 绝不能当 tag：每个取值都会生成新的 series，基数几千万到几十亿，内存索引直接爆掉；要么当 field 存（能写但没法高效按它查），要么根本不进时序库，放到日志/链路追踪系统里按 id 查。",
+   "answer": "measurement：http_request。tag（建索引、用来过滤和分组）：service、region、method、status_code——都是低基数，组合约 200 × 6 × 5 × 十几个 ≈ 几万到十几万条 series，内存索引扛得住。field（实际的值，不建索引）：latency_ms、body_bytes。request_id 和 user_id 绝不能当 tag：每个取值都会生成新的 series，基数几千万到几十亿，内存索引直接爆掉；要么当 field 存（能写但没法高效按它查），要么根本不进时序库，放到日志/链路追踪系统里按 id 查。还要注意：InfluxDB 这类库里 tag 和时间戳完全相同的两个点会互相覆盖，请求量大时用更细的时间精度，或在上报端先聚合成直方图。",
    "must": [
     "service / region / method / status_code 做 tag，理由是低基数且需要过滤分组",
     "latency_ms / body_bytes 做 field",

@@ -62,7 +62,7 @@
    "stage": "concept",
    "scene": "面试官：一次营销邮件发出后，5 万人在 0.5 秒内点击链接，每次点击往后台队列塞一个任务。8 个 worker 总共每秒能处理约 100 个。代码如下。\n\nclass ClickService {\n  private final BlockingQueue<ClickTask> q = new LinkedBlockingQueue<>();\n  void onClick(ClickTask t) { q.put(t); }\n  void worker() {\n    while (true) { process(q.take()); }\n  }\n}\n\n服务在突发之后几分钟内 OutOfMemoryError 崩溃重启，队列里的任务全丢了。",
    "ask": "说出哪一侧（哪类线程）在什么情况下把系统推到崩溃，怎么修，以及为什么你的修法比『把 worker 数加到 100 个』更好。",
-   "answer": "生产者（请求线程）的速度远大于消费者：0.5 秒内入队 5 万个，而 worker 每秒只处理 100 个，队列在几百秒里一直保持几万个对象；LinkedBlockingQueue() 默认无界，put 永远不会阻塞，堆内存被积压任务占满，最终 OOM，进程重启，队列里没处理的任务全部丢失。修法：给队列设容量，例如 new LinkedBlockingQueue<>(1000)，请求线程用 offer(task, 100ms) 失败就返回 503 或丢弃（分析类事件可丢），让压力反馈给上游，这叫背压。比加到 100 个 worker 好：worker 加多后每个 worker 处理的仍是同一个下游（数据库/外部服务），下游吞吐未必能跟上，只会把压力转移到下游并增加上下文切换；而且突发再大 10 倍，无界队列依旧会爆。有界队列从根本上限制了内存占用。",
+   "answer": "生产者（请求线程）的速度远大于消费者：0.5 秒内入队 5 万个，而 worker 每秒只处理 100 个，队列在几百秒里一直保持几万个对象；LinkedBlockingQueue() 默认无界，put 永远不会阻塞，堆内存被积压任务占满，最终 OOM（5 万个几百字节的小任务只有几十 MB，通常撑不爆；多半是每个任务还拖着请求数据，比如 100 KB × 5 万 ≈ 5 GB），进程重启，队列里没处理的任务全部丢失。修法：给队列设容量，例如 new LinkedBlockingQueue<>(1000)，请求线程用 offer(task, 100ms) 失败就返回 503 或丢弃（分析类事件可丢），让压力反馈给上游，这叫背压。比加到 100 个 worker 好：worker 加多后每个 worker 处理的仍是同一个下游（数据库/外部服务），下游吞吐未必能跟上，只会把压力转移到下游并增加上下文切换；而且突发再大 10 倍，无界队列依旧会爆。有界队列从根本上限制了内存占用。",
    "must": [
     "指出生产者远快于消费者，无界队列让积压无限增长直到 OOM",
     "修法：有界队列 + offer 超时/拒绝，给出队列满时的处理策略",
@@ -84,7 +84,7 @@
    "stage": "concept",
    "scene": "面试官：有候选人手写了一个有界缓冲区，用 synchronized + wait/notify。\n\nclass Buf {\n  private final Queue<Task> q = new LinkedList<>();\n  private final int cap = 10;\n  synchronized void put(Task t) throws InterruptedException {\n    if (q.size() == cap) wait();\n    q.add(t);\n    notify();\n  }\n  synchronized Task take() throws InterruptedException {\n    if (q.isEmpty()) wait();\n    Task t = q.remove();\n    notify();\n    return t;\n  }\n}\n\n多生产者多消费者下偶尔抛 NoSuchElementException，偶尔所有线程都在 wait 里卡住。",
    "ask": "说出哪几个线程按什么顺序交错会出错（两类错各给一种），怎么修，以及为什么你的修法比『只把 notify 改成 notifyAll』更好。",
-   "answer": "错一（NoSuchElementException）：队列空，消费者 C1 和 C2 都在 wait。生产者 P 放入一个任务并 notify 唤醒 C1；在 C1 重新拿到锁之前，另一个消费者 C3 先进入 take，看到非空，把任务取走；C1 拿到锁后因为用的是 if，不再检查，直接 q.remove()，队列为空，抛异常。错二（卡死）：同一个对象上既有生产者又有消费者在等，notify 只唤醒任意一个线程：队列满时消费者取走一个并 notify，可能唤醒的是另一个消费者而不是生产者，生产者继续睡；之后所有线程都在 wait，卡死。修法：用 while 循环重新检查条件，并给『不空』和『不满』用两个 Condition（ReentrantLock），消费者只在 notEmpty 上等待，生产者只在 notFull 上等待，信号精准。更好的做法是直接用 ArrayBlockingQueue。比只改 notifyAll 好：notifyAll 能防卡死但会唤醒所有等待者，几十个线程里只有一个能继续，其余白白抢锁再睡，上下文切换浪费；而且 if 的错一不会因为 notifyAll 消失，仍必须改成 while。",
+   "answer": "错一（NoSuchElementException）：队列空，消费者 C1 和 C2 都在 wait。生产者 P 放入一个任务并 notify 唤醒 C1；在 C1 重新拿到锁之前，另一个消费者 C3 先进入 take，看到非空，把任务取走；C1 拿到锁后因为用的是 if，不再检查，直接 q.remove()，队列为空，抛异常。错二（卡死）：同一个对象上既有生产者又有消费者在等，notify 只唤醒任意一个线程。为好讲假设容量是 1：队列满，生产者 P 在等，C1 取走任务后 notify，叫醒的却是另一个消费者 C2；C2 用 if 不复查，对空队列 remove 抛异常，没走到 notify（换成 while 则是醒来又睡回去），这个信号就丢了；P 继续睡，C1 再来取时队列空也睡下，所有线程都在 wait，卡死。修法：用 while 循环重新检查条件，并给『不空』和『不满』用两个 Condition（ReentrantLock），消费者只在 notEmpty 上等待，生产者只在 notFull 上等待，信号精准。更好的做法是直接用 ArrayBlockingQueue。比只改 notifyAll 好：notifyAll 能防卡死但会唤醒所有等待者，几十个线程里只有一个能继续，其余白白抢锁再睡，上下文切换浪费；而且 if 的错一不会因为 notifyAll 消失，仍必须改成 while。",
    "must": [
     "说出 if 在被唤醒后不重新检查条件，会被其它线程抢先消费（用 while）",
     "说出共用一个条件时 notify 可能唤醒错类线程导致全部等待",
@@ -106,10 +106,10 @@
    "stage": "concept",
    "scene": "面试官：看这个 worker 和关闭逻辑。\n\nprivate boolean running = true;   // 注意：没有 volatile\nvoid workerLoop() {\n  while (running) {\n    try {\n      Task t = queue.take();\n      handle(t);\n    } catch (InterruptedException e) {\n      // ignore\n    }\n  }\n}\nvoid shutdown() {\n  running = false;\n  for (Thread w : workers) w.interrupt();\n}\n\n发布时调用 shutdown() 之后，进程一直不退出，线程 dump 里 worker 都还活着。",
    "ask": "说出哪几个线程按什么顺序导致关不掉，怎么修，以及为什么你的修法比『用 System.exit 强杀』更好。",
-   "answer": "关闭线程把 running 置为 false 后对 worker 调用 interrupt。worker 当时阻塞在 take()，被中断后抛出 InterruptedException，但被空 catch 吞掉，中断状态也随之清除，然后回到 while 判断：这里 running 是 false 才会退出，但如果 running 没有声明 volatile，worker 线程可能看不到这次修改，继续循环再次 take()，又永远阻塞，进程关不掉。（两个问题叠加：吞掉中断；running 缺少 volatile。）修法：声明 running 为 volatile，并在 catch 里恢复中断标记 Thread.currentThread().interrupt() 然后 break 退出循环，或者让异常向上传播。要求队列里已有任务不丢的话用毒丸（每个 worker 一个 poison pill）。比 System.exit 好：强杀会中断正在处理的任务，丢数据、不释放资源、不能执行收尾；优雅关闭让正在执行的任务跑完。",
+   "answer": "关闭线程把 running 置为 false 后对 worker 调用 interrupt。worker 当时阻塞在 take()，被中断后抛出 InterruptedException，但被空 catch 吞掉，中断状态也随之清除，然后回到 while 判断：这里 running 是 false 才会退出，而 running 没有声明 volatile，一般情况下不保证 worker 看得到这次修改；一旦读到旧值就会再次 take()，又永远阻塞。（两个问题叠加：吞掉中断；running 缺少 volatile。）严格说，Java 内存模型规定线程发现自己被中断后，能看到中断之前的写入，所以从这个异常里出来的 worker 应该读到 false；修完仍不退出，就看线程栈是不是卡在 handle() 里不响应中断的调用上，或有线程不在 workers 列表里。修法：声明 running 为 volatile，并在 catch 里恢复中断标记 Thread.currentThread().interrupt() 然后 break 退出循环，或者让异常向上传播。要求队列里已有任务不丢的话用毒丸（每个 worker 一个 poison pill）。比 System.exit 好：强杀会中断正在处理的任务，丢数据、不释放资源、不能执行收尾；优雅关闭让正在执行的任务跑完。",
    "must": [
-    "指出吞掉 InterruptedException 会让中断信号丢失，worker 继续阻塞",
-    "指出 running 缺少 volatile 时对 worker 不可见",
+    "指出吞掉 InterruptedException 会让中断信号丢失，worker 再走到 take() 就会重新阻塞",
+    "指出 running 缺少 volatile 时，不保证 worker 能看到修改",
     "修法：恢复中断/退出循环，必要时毒丸或 poll(timeout)，并说明优雅关闭优于强杀"
    ],
    "bonus": [

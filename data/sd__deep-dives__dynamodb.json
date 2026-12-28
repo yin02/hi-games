@@ -204,11 +204,11 @@
    "stage": "concept",
    "scene": "候选人的商品详情：\n1. API 读写都通过 DAX 客户端\n2. 另有一个夜间批处理 Lambda，用普通 DynamoDB SDK 直接批量改价\n3. 第二天早上，很多用户看到的还是旧价格，过了很久才变",
    "ask": "指出原因，并给出修法。",
-   "answer": "DAX 是读穿/写穿缓存，只有经过 DAX 的写才会让它的缓存失效。批处理绕过 DAX 直接写表，DAX 里缓存的旧 item 和旧 query 结果会一直留到 TTL 过期或被淘汰，所以用户看到旧价格。修法：让批处理也通过 DAX 客户端写；或者用 DynamoDB Streams 捕获变更再主动刷新/失效缓存；或者把 DAX 的 TTL 调短，接受更多回源。价格这类敏感数据还可以在下单时用强一致读核对（DAX 会直接透传强一致读）。",
+   "answer": "DAX 是读穿/写穿缓存，只有经过 DAX 的写才会更新它的 item 缓存（query 缓存连经过 DAX 的写也不刷新，只能等 TTL）。批处理绕过 DAX 直接写表，DAX 里缓存的旧 item 和旧 query 结果会一直留到 TTL 过期或被淘汰，所以用户看到旧价格。修法：让批处理也通过 DAX 客户端写，列表页用的 query 缓存另设短 TTL；或者用 DynamoDB Streams 捕获变更，再把最新值经 DAX 重写一次（DAX 没有单独的失效接口）；或者把 DAX 的 TTL 调短，接受更多回源。价格这类敏感数据还可以在下单时用强一致读核对（DAX 会直接透传强一致读）。",
    "must": [
-    "DAX 只对经过它的写自动失效，绕过 DAX 的写会留下旧缓存",
+    "DAX 只对经过它的写自动更新缓存，绕过 DAX 的写会留下旧缓存",
     "旧数据要等 TTL 过期或被淘汰才消失",
-    "修法：所有写都走 DAX，或用 Streams 触发失效，或缩短 TTL"
+    "修法：所有写都走 DAX，或用 Streams 触发经 DAX 重写，或缩短 TTL"
    ],
    "bonus": [
     "下单时用强一致读核对价格，DAX 不缓存强一致读"
@@ -335,9 +335,9 @@
    "stage": "concept",
    "scene": "面试官：群聊表明天上线（partition key chat_id，sort key message_id）。产品现在说：①群里要能按附件数排序找消息；②以后可能要按用户查所有消息；③可能还有我们没想到的查询。",
    "ask": "写出你今天建表时要定下哪些索引、哪些可以以后再加，并说清理由和限制。",
-   "answer": "①在同一个群内换排序维度，用 LSI（partition key 仍是 chat_id，sort key 换成 num_attachments），它支持强一致读、和主表同步更新；但 LSI 只能建表时定义、以后删不掉，同一个 partition key 下数据总量上限 10GB，还和主表共用容量——所以必须今天就定。②按用户查是换 partition key，用 GSI，可以上线后随时加。③未知查询不要预先堆索引：每个索引都增加写入成本，最多 5 个 LSI、20 个 GSI；如果发现需要很多索引和 ad-hoc 查询，说明访问模式不适合 DynamoDB，应考虑 Postgres。",
+   "answer": "①在同一个群内换排序维度，用 LSI（partition key 仍是 chat_id，sort key 换成 num_attachments），它支持强一致读、和主表同步更新；但 LSI 只能建表时定义、以后删不掉，同一个 partition key 下数据总量上限 10GB，还和主表共用容量——所以要强一致读就必须今天定；能接受稍微滞后的话，用 chat_id + num_attachments 的 GSI 也行，可以以后加，也没有 10GB 限制。②按用户查是换 partition key，用 GSI，可以上线后随时加。③未知查询不要预先堆索引：每个索引都增加写入成本，最多 5 个 LSI、20 个 GSI；如果发现需要很多索引和 ad-hoc 查询，说明访问模式不适合 DynamoDB，应考虑 Postgres。",
    "must": [
-    "群内按附件数排序用 LSI，且必须建表时定义",
+    "群内按附件数排序用 LSI，且必须建表时定义（能接受最终一致时，以后加 GSI 也算对）",
     "说出 LSI 的限制：单 partition key 10GB 上限、和主表共享容量",
     "按用户查用 GSI，可以以后再加；不要为未知查询预建索引"
    ],
